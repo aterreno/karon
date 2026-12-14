@@ -73,6 +73,7 @@ const overviewPayload = {
   total_components: 6,
   total_vuln_instances: 2,
   unique_cves: 2,
+  kev_count: 1,
   eol_processes: 2,
   eol_hosts: 1,
   shadow_processes: 0,
@@ -159,6 +160,37 @@ const componentsPayload = [
 
 const vulnsPayload = [
   {
+    id: 'CVE-2021-44228',
+    aliases: ['GHSA-jfh8-c2jp-5v3q'],
+    severity: 'CRITICAL',
+    cvss_score: 10.0,
+    summary: 'Apache Log4j2 JNDI RCE (Log4Shell)',
+    details: 'Actively exploited remote code execution vulnerability in log4j-core.',
+    references: ['https://nvd.nist.gov/vuln/detail/CVE-2021-44228'],
+    published_at: '2021-12-10T00:00:00Z',
+    source: 'osv.dev',
+    is_kev: true,
+    affected_apps: 1,
+    affected_hosts: 1,
+    blast_radius: [
+      {
+        app_id: 'order-fulfilment-api::prod',
+        app_name: 'order-fulfilment-api',
+        environment: 'prod',
+        team: 'fulfilment-eng',
+        host_id: 'k8s-pod-1',
+        hostname: 'order-fulfilment-pod',
+        platform: 'kubernetes',
+        package_name: 'log4j-core',
+        installed_version: '2.14.1',
+        fixed_version: '2.17.1',
+        ecosystem: 'Maven',
+        source_dir: '/opt/fulfilment',
+        purl: 'pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1',
+      },
+    ],
+  },
+  {
     id: 'CVE-2020-11022',
     aliases: ['GHSA-gxr4-xjj5-5px2'],
     severity: 'MEDIUM',
@@ -168,6 +200,7 @@ const vulnsPayload = [
     references: ['https://nvd.nist.gov/vuln/detail/CVE-2020-11022'],
     published_at: '2020-04-29T00:00:00Z',
     source: 'osv.dev',
+    is_kev: false,
     affected_apps: 1,
     affected_hosts: 1,
     blast_radius: [
@@ -242,7 +275,7 @@ beforeEach(() => {
           hosts: [hostsPayload[0]],
           processes: [],
           components: componentsPayload,
-          vulnerabilities: vulnsPayload,
+          vulnerabilities: [vulnsPayload[1]],
         });
       }
       if (url.includes('/api/v1/apps/')) {
@@ -358,6 +391,27 @@ describe('End-to-End Karon UI Flows', () => {
     fireEvent.click(screen.getByText('Sync CVEs'));
     await waitFor(() => {
       expect(screen.getByText(/Synced OSV\.dev CVEs \(2 matches\)/)).toBeInTheDocument();
+    });
+  });
+
+  it('surfaces CISA KEV badges on Overview & Vulnerabilities and filters by KEV', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('1 KEV')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByText('Vulnerabilities (CVEs)')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('CISA KEV · EXPLOITED')).toBeInTheDocument();
+      expect(screen.getByText('CVE-2021-44228')).toBeInTheDocument();
+      expect(screen.getByText('CVE-2020-11022')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('CISA KEV (1)'));
+    await waitFor(() => {
+      expect(screen.getByText('CVE-2021-44228')).toBeInTheDocument();
+      expect(screen.queryByText('CVE-2020-11022')).not.toBeInTheDocument();
     });
   });
 });

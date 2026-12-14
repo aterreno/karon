@@ -15,6 +15,15 @@ import (
 	"github.com/toni/karon/internal/version"
 )
 
+func envDuration(key string, fallback time.Duration) time.Duration {
+	if raw := os.Getenv(key); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil {
+			return d
+		}
+	}
+	return fallback
+}
+
 func main() {
 	defaultAddr := ":8080"
 	if p := os.Getenv("PORT"); p != "" {
@@ -30,20 +39,53 @@ func main() {
 		defaultGrype = false
 	}
 
+	defaultPodTTL := 2 * time.Hour
+	defaultHostTTL := 72 * time.Hour
+	if defaultSeed {
+		// Keep demo seeded hosts alive indefinitely unless explicitly overridden
+		defaultPodTTL = 0
+		defaultHostTTL = 0
+	}
+
 	var (
-		showVersion     = flag.Bool("version", false, "Print karon-server version and exit")
-		addr            = flag.String("addr", defaultAddr, "HTTP listen address (defaults to :$PORT or :8080)")
-		dbPath          = flag.String("db", defaultDB, "Path to SQLite database file")
-		apiKey          = flag.String("api-key", os.Getenv("KARON_API_KEY"), "Optional Bearer token required for agent ingestion")
-		webDir          = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
-		seedDemo        = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
-		enableGrype     = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
-		cveSyncInterval = flag.Duration("cve-sync-interval", 6*time.Hour, "Periodic OSV.dev/Grype CVE refresh interval (0 to disable)")
+		showVersion       = flag.Bool("version", false, "Print karon-server version and exit")
+		addr              = flag.String("addr", defaultAddr, "HTTP listen address (defaults to :$PORT or :8080)")
+		dbPath            = flag.String("db", defaultDB, "Path to SQLite database file")
+		apiKey            = flag.String("api-key", os.Getenv("KARON_API_KEY"), "Optional Bearer token required for agent ingestion")
+		readAPIKey        = flag.String("read-api-key", os.Getenv("KARON_READ_API_KEY"), "Optional Bearer token required for read APIs, /metrics, and manual CVE sync")
+		corsOrigin        = flag.String("cors-origin", os.Getenv("KARON_CORS_ORIGIN"), "Optional Access-Control-Allow-Origin value (empty disables cross-origin CORS)")
+		webhookURL        = flag.String("webhook-url", os.Getenv("KARON_WEBHOOK_URL"), "Optional Slack/Teams/JSON webhook URL for new CRITICAL & CISA KEV alerts")
+		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
+		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
+		enableGrype       = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
+		cveSyncInterval   = flag.Duration("cve-sync-interval", envDuration("KARON_CVE_SYNC_INTERVAL", 6*time.Hour), "Periodic OSV.dev/Grype/CISA KEV refresh interval (0 to disable)")
+		podTTL            = flag.Duration("pod-ttl", envDuration("KARON_POD_TTL", defaultPodTTL), "TTL before stale ephemeral kubernetes/docker pods are pruned (0 to disable)")
+		hostTTL           = flag.Duration("host-ttl", envDuration("KARON_HOST_TTL", defaultHostTTL), "TTL before stale VMs/bare-metal hosts are pruned (0 to disable)")
+		snapshotRetention = flag.Duration("snapshot-retention", envDuration("KARON_SNAPSHOT_RETENTION", 168*time.Hour), "Retention duration for historical snapshots (always keeps latest per app/host)")
 	)
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("karon-server v%s\n", version.Normalized())
 		return
+	}
+
+	// If --seed-demo was passed on CLI (not env), disable automatic host/pod pruning unless explicitly overridden
+	if *seedDemo && !defaultSeed {
+		explicitPodTTL, explicitHostTTL := false, false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "pod-ttl" {
+				explicitPodTTL = true
+			}
+			if f.Name == "host-ttl" {
+				explicitHostTTL = true
+			}
+		})
+		if !explicitPodTTL && os.Getenv("KARON_POD_TTL") == "" {
+			*podTTL = 0
+		}
+		if !explicitHostTTL && os.Getenv("KARON_HOST_TTL") == "" {
+			*hostTTL = 0
+		}
 	}
 
 	store, err := server.OpenStore(*dbPath)
@@ -64,7 +106,17 @@ func main() {
 
 	enricher := server.NewCVEEnricher(store)
 	enricher.SetGrypeEnabled(*enableGrype)
-	srv := server.NewServer(store, enricher, *apiKey, *webDir)
+	if *webhookURL != "" {
+		enricher.SetNotifier(server.NewAlertNotifier(*webhookURL))
+		log.Printf("[karon-server] CRITICAL/KEV webhook alerting enabled")
+	}
+
+	srv := server.NewServerWithOptions(store, enricher, server.ServerOptions{
+		APIKey:     *apiKey,
+		ReadAPIKey: *readAPIKey,
+		CORSOrigin: *corsOrigin,
+		WebDir:     *webDir,
+	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -72,7 +124,7 @@ func main() {
 	// Warm up Anchore Grype vulnerability DB asynchronously on startup (if installed & enabled)
 	enricher.WarmupGrypeDB(ctx)
 
-	// Background periodic CVE sync
+	// Background periodic CVE + CISA KEV sync
 	if *cveSyncInterval > 0 {
 		go func() {
 			ticker := time.NewTicker(*cveSyncInterval)
@@ -82,7 +134,7 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					syncCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					syncCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 					n, err := enricher.SyncAll(syncCtx)
 					cancel()
 					if err != nil {
@@ -95,10 +147,37 @@ func main() {
 		}()
 	}
 
+	// Background retention janitor (prunes stale ephemeral pods, decommissioned hosts, and expired snapshots)
+	if *podTTL > 0 || *hostTTL > 0 || *snapshotRetention > 0 {
+		go func() {
+			ticker := time.NewTicker(15 * time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					res, err := store.PruneStaleData(pruneCtx, *hostTTL, *podTTL, *snapshotRetention)
+					cancel()
+					if err != nil {
+						log.Printf("[karon-server] retention janitor warning: %v", err)
+					} else if res.PrunedHosts > 0 || res.PrunedSnapshots > 0 || res.PrunedApps > 0 {
+						log.Printf("[karon-server] retention janitor pruned hosts=%d apps=%d snapshots=%d",
+							res.PrunedHosts, res.PrunedApps, res.PrunedSnapshots)
+					}
+				}
+			}
+		}()
+	}
+
 	httpServer := &http.Server{
 		Addr:              *addr,
 		Handler:           srv,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	displayURL := "http://" + *addr
@@ -106,8 +185,9 @@ func main() {
 		displayURL = "http://localhost" + *addr
 	}
 	go func() {
-		log.Printf("[karon-server] v%s listening on %s (db=%s, web=%q, grype=%v)",
-			version.Normalized(), displayURL, *dbPath, *webDir, enricher.Status().GrypeAvailable)
+		log.Printf("[karon-server] v%s listening on %s (db=%s, web=%q, grype=%v, read_auth=%v, pod_ttl=%s, host_ttl=%s, snap_retention=%s)",
+			version.Normalized(), displayURL, *dbPath, *webDir, enricher.Status().GrypeAvailable, *readAPIKey != "",
+			podTTL.String(), hostTTL.String(), snapshotRetention.String())
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("karon-server: listen error: %v", err)
 		}

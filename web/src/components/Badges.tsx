@@ -178,3 +178,14 @@ export function ShadowBadge() {
     </span>
   );
 }
+
+export function KEVBadge() {
+  return (
+    <span
+      title="Listed in CISA Known Exploited Vulnerabilities (actively exploited in the wild)"
+      className="inline-flex items-center gap-1 rounded border border-rose-400/70 bg-rose-600/25 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-rose-200"
+    >
+      CISA KEV · EXPLOITED
+    </span>
+  );
+}

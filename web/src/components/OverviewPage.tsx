@@ -121,7 +121,14 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
             <span className="text-xs font-medium uppercase tracking-wider">Active CVEs</span>
             <ShieldAlert className="h-4 w-4 text-rose-400" />
           </div>
-          <div className="mt-2 text-3xl font-bold text-white">{data.unique_cves}</div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-3xl font-bold text-white">{data.unique_cves}</span>
+            {(data.kev_count || 0) > 0 && (
+              <span className="rounded border border-rose-400/70 bg-rose-600/25 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-rose-200">
+                {data.kev_count} KEV
+              </span>
+            )}
+          </div>
           <div className="mt-1 flex items-center gap-2 font-mono text-xs">
             <span className="text-rose-400">{crit}C</span>
             <span className="text-orange-400">{high}H</span>

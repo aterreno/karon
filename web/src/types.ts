@@ -32,6 +32,7 @@ export interface OverviewResponse {
   total_components: number;
   total_vuln_instances: number;
   unique_cves: number;
+  kev_count?: number;
   eol_processes?: number;
   eol_hosts?: number;
   shadow_processes?: number;
@@ -166,6 +167,7 @@ export interface VulnerabilitySummary {
   references: string[];
   published_at: string;
   source: string;
+  is_kev?: boolean;
   affected_apps: number;
   affected_hosts: number;
   blast_radius: VulnImpactTarget[];

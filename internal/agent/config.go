@@ -12,23 +12,32 @@ import (
 
 // Config configures the karon-agent daemon.
 type Config struct {
-	AgentID        string          `yaml:"agent_id"`
-	ServerURL      string          `yaml:"server_url"`
-	APIKey         string          `yaml:"api_key"`
-	Interval       time.Duration   `yaml:"interval"`
-	App            model.AppMeta   `yaml:"app"`
-	Scan           ScanConfig      `yaml:"scan"`
-	AppMappings    []AppMapping    `yaml:"app_mappings"`
-	ZOSMFTargets   []ZOSMFTarget   `yaml:"zosmf_targets,omitempty"`
-	ZOSMFOnly      bool            `yaml:"zosmf_only,omitempty"`
-	VCenterTargets   []VCenterTarget   `yaml:"vcenter_targets,omitempty"`
-	VCenterOnly      bool              `yaml:"vcenter_only,omitempty"`
+	AgentID               string                 `yaml:"agent_id"`
+	ServerURL             string                 `yaml:"server_url"`
+	APIKey                string                 `yaml:"api_key"`
+	TLS                   TLSConfig              `yaml:"tls,omitempty"`
+	Interval              time.Duration          `yaml:"interval"`
+	App                   model.AppMeta          `yaml:"app"`
+	Scan                  ScanConfig             `yaml:"scan"`
+	AppMappings           []AppMapping           `yaml:"app_mappings"`
+	ZOSMFTargets          []ZOSMFTarget          `yaml:"zosmf_targets,omitempty"`
+	ZOSMFOnly             bool                   `yaml:"zosmf_only,omitempty"`
+	VCenterTargets        []VCenterTarget        `yaml:"vcenter_targets,omitempty"`
+	VCenterOnly           bool                   `yaml:"vcenter_only,omitempty"`
 	AWSLambdaTargets      []AWSLambdaTarget      `yaml:"aws_lambda_targets,omitempty"`
 	AWSLambdaOnly         bool                   `yaml:"aws_lambda_only,omitempty"`
 	GCPServerlessTargets  []GCPServerlessTarget  `yaml:"gcp_serverless_targets,omitempty"`
 	GCPOnly               bool                   `yaml:"gcp_only,omitempty"`
 	AzureFunctionsTargets []AzureFunctionsTarget `yaml:"azure_functions_targets,omitempty"`
 	AzureOnly             bool                   `yaml:"azure_only,omitempty"`
+}
+
+// TLSConfig configures optional enterprise PKI (custom root CA and mTLS client certificate) for karon-server connections.
+type TLSConfig struct {
+	CACert             string `yaml:"ca_cert,omitempty"`
+	ClientCert         string `yaml:"client_cert,omitempty"`
+	ClientKey          string `yaml:"client_key,omitempty"`
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty"`
 }
 
 // ZOSMFTarget configures agentless remote discovery of an IBM z/OS LPAR via z/OSMF or Zowe REST APIs.
@@ -110,6 +119,18 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if v := os.Getenv("KARON_API_KEY"); v != "" {
 		cfg.APIKey = v
+	}
+	if v := os.Getenv("KARON_CA_CERT"); v != "" {
+		cfg.TLS.CACert = v
+	}
+	if v := os.Getenv("KARON_CLIENT_CERT"); v != "" {
+		cfg.TLS.ClientCert = v
+	}
+	if v := os.Getenv("KARON_CLIENT_KEY"); v != "" {
+		cfg.TLS.ClientKey = v
+	}
+	if strings.EqualFold(os.Getenv("KARON_TLS_INSECURE"), "true") || os.Getenv("KARON_TLS_INSECURE") == "1" {
+		cfg.TLS.InsecureSkipVerify = true
 	}
 	if v := os.Getenv("KARON_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {

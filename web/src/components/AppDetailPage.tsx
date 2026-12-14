@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Download, FolderOpen, Server, Terminal, ShieldAlert, Layers } from 'lucide-react';
 import { api } from '../api';
 import type { AppDetailResponse } from '../types';
-import { EnvBadge, PlatformBadge, RuntimeBadge, SeverityBadge, VulnCountPills } from './Badges';
+import { EnvBadge, KEVBadge, PlatformBadge, RuntimeBadge, SeverityBadge, VulnCountPills } from './Badges';
 
 interface Props {
   appId: string;
@@ -173,8 +173,9 @@ export function AppDetailPage({ appId, onBack }: Props) {
           {vulnerabilities.map((v) => (
             <div key={v.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <SeverityBadge severity={v.severity} score={v.cvss_score} />
+                  {v.is_kev && <KEVBadge />}
                   <span className="font-mono text-sm font-bold text-white">{v.id}</span>
                   {v.aliases && v.aliases.length > 0 && (
                     <span className="font-mono text-xs text-slate-500">({v.aliases.join(', ')})</span>

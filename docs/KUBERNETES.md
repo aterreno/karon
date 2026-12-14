@@ -98,11 +98,18 @@ spec:
 
 ---
 
-## Hardening & Security Checklist
+## Hardening, Observability & Security Checklist
 
-1. **Authenticate agent ingestion**: Create a shared Bearer token Secret and wire `KARON_API_KEY` on both `karon-server` and `karon-agent`:
+1. **Authenticate agent ingestion & read APIs (constant-time Bearer auth)**: Create a Secret with separate ingest (`KARON_API_KEY`) and optional read/metrics (`KARON_READ_API_KEY`) tokens:
    ```bash
-   kubectl -n karon-system create secret generic karon-auth --from-literal=api-key="$(openssl rand -hex 24)"
+   kubectl -n karon-system create secret generic karon-auth \
+     --from-literal=api-key="$(openssl rand -hex 24)" \
+     --from-literal=read-api-key="$(openssl rand -hex 24)"
    ```
-2. **Expose UI via Ingress + TLS + SSO**: Put `karon-server` behind your corporate Ingress / OAuth2 Proxy (OIDC/SAML).
-3. **App Attribution on Shared Nodes**: Configure `app_mappings` in `karon-agent-config` ConfigMap to map served paths or command substrings to named apps — any unmatched process automatically appears under **Shadow / Unmapped** in Karon's **Legacy & EOL Radar**.
+2. **Corporate PKI & mTLS**: Mount your internal CA and client certs into `karon-agent` and set `KARON_CA_CERT`, `KARON_CLIENT_CERT`, and `KARON_CLIENT_KEY`. Process command-line secrets (`-D...Password=`, URL credentials, `--token`) are automatically redacted on the agent before transmission.
+3. **Ephemeral Pod & Snapshot Retention**: `karon-server` automatically prunes terminated K8s/Docker pods after `KARON_POD_TTL` (default `2h`), decommissioned VMs after `KARON_HOST_TTL` (default `72h`), and old snapshots after `KARON_SNAPSHOT_RETENTION` (default `168h`), while deduplicating unchanged SBOMs via SHA-256.
+4. **Prometheus Scraping & Webhook Alerting**:
+   - Scrape `GET /metrics` (Prometheus text exposition format) for `karon_eol_processes_total`, `karon_kev_vulnerabilities_total`, `karon_vulnerabilities_total{severity="CRITICAL"}`, and `karon_snapshots_ingested_total`.
+   - Set `KARON_WEBHOOK_URL` on `karon-server` to dispatch deduplicated Slack/Teams/JSON alerts whenever new `CRITICAL` or actively exploited **CISA KEV** vulnerabilities are detected.
+5. **Expose UI via Ingress + TLS + SSO**: Put `karon-server` behind your corporate Ingress / OAuth2 Proxy (OIDC/SAML). Cross-origin CORS is disabled by default unless `KARON_CORS_ORIGIN` is explicitly set.
+6. **App Attribution on Shared Nodes**: Configure `app_mappings` in `karon-agent-config` ConfigMap to map served paths or command substrings to named apps — any unmatched process automatically appears under **Shadow / Unmapped** in Karon's **Legacy & EOL Radar**.

@@ -22,6 +22,7 @@ type CVEEnricher struct {
 	store          *Store
 	httpClient     *http.Client
 	osvBaseURL     string
+	notifier       *AlertNotifier
 	grypeAvailable bool
 	grypeEnabled   bool
 	mu             sync.Mutex
@@ -40,6 +41,13 @@ func NewCVEEnricher(store *Store) *CVEEnricher {
 		grypeAvailable: grypeErr == nil,
 		grypeEnabled:   true,
 	}
+}
+
+// SetNotifier attaches an AlertNotifier to dispatch webhooks when new CRITICAL or CISA KEV CVEs appear.
+func (e *CVEEnricher) SetNotifier(n *AlertNotifier) {
+	e.mu.Lock()
+	e.notifier = n
+	e.mu.Unlock()
 }
 
 // SetGrypeEnabled toggles whether Anchore Grype is used when installed on the server.
@@ -115,7 +123,8 @@ func (e *CVEEnricher) TriggerAsyncSync() {
 	}()
 }
 
-// SyncAll queries OSV.dev and Anchore Grype (when installed & enabled) for every distinct component PURL stored in Karon.
+// SyncAll queries OSV.dev and Anchore Grype (when installed & enabled) for every distinct component PURL stored in Karon,
+// refreshes the CISA KEV catalog, and dispatches optional webhook alerts for new CRITICAL / KEV findings.
 func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	e.mu.Lock()
 	if e.syncing {
@@ -124,6 +133,7 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	}
 	e.syncing = true
 	useGrype := e.grypeAvailable && e.grypeEnabled
+	notifier := e.notifier
 	e.mu.Unlock()
 
 	defer func() {
@@ -132,6 +142,15 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 		e.lastSyncAt = time.Now().UTC()
 		e.mu.Unlock()
 	}()
+
+	// 0. Refresh CISA Known Exploited Vulnerabilities (KEV) catalog (12h cached, gracefully offline-safe)
+	if kev := e.store.KEV(); kev != nil {
+		kevCtx, kevCancel := context.WithTimeout(ctx, 15*time.Second)
+		if _, err := kev.Refresh(kevCtx, e.httpClient); err == nil {
+			_ = e.store.RefreshKEVFlags(ctx)
+		}
+		kevCancel()
+	}
 
 	comps, err := e.store.ListUniqueQueryableComponents(ctx)
 	if err != nil {
@@ -145,7 +164,7 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	var warnings []string
 
 	// 1. OSV.dev Batch API first (fast, ~1-2s, never blocked by Grype DB hydration)
-	osvCtx, osvCancel := context.WithTimeout(ctx, 45*time.Second)
+	osvCtx, osvCancel := context.WithTimeout(ctx, 2*time.Minute)
 	osvMatched, osvErr := e.syncWithOSV(osvCtx, comps)
 	osvCancel()
 	totalMatched += osvMatched
@@ -169,6 +188,19 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	e.lastSyncCount = totalMatched
 	e.mu.Unlock()
 
+	// 3. Fire deduplicated webhook alerts for newly discovered CRITICAL or CISA KEV vulnerabilities
+	if notifier != nil {
+		if vulns, vErr := e.store.ListVulnerabilities(ctx, "", "", ""); vErr == nil {
+			alertCtx, alertCancel := context.WithTimeout(ctx, 15*time.Second)
+			if sent, aErr := notifier.NotifyNewCriticalOrKEV(alertCtx, vulns); aErr != nil {
+				log.Printf("[cve-enricher] alert webhook warning: %v", aErr)
+			} else if sent > 0 {
+				log.Printf("[cve-enricher] dispatched webhook alert for %d new CRITICAL/KEV findings", sent)
+			}
+			alertCancel()
+		}
+	}
+
 	if len(warnings) > 0 && totalMatched == 0 {
 		return totalMatched, fmt.Errorf("%s", strings.Join(warnings, "; "))
 	}
@@ -182,9 +214,13 @@ func buildConsolidatedBOM(comps []DistinctQueryComponent) model.CycloneDXBOM {
 		Version:     1,
 	}
 	for _, c := range comps {
+		compType := c.Type
+		if compType == "" {
+			compType = "library"
+		}
 		bom.Components = append(bom.Components, model.CycloneDXComponent{
 			BOMRef:  c.PURL,
-			Type:    "library",
+			Type:    compType,
 			Name:    c.Name,
 			Version: c.Version,
 			PURL:    c.PURL,
@@ -415,26 +451,65 @@ func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComp
 		}
 	}
 
-	// Fetch details for each unique vulnerability ID (capped reasonably per sync)
-	detailsCache := map[string]*osvVulnDetail{}
+	// Reuse recently cached vulnerabilities in SQLite (24h freshness) so repeat syncs avoid redundant HTTP calls.
+	freshMap, _ := e.store.ListFreshVulnerabilityIDs(ctx, 24*time.Hour)
+	var toFetch []string
 	for vid := range uniqueVulnIDs {
-		if len(detailsCache) >= 150 {
-			break
+		if _, cached := freshMap[vid]; !cached {
+			toFetch = append(toFetch, vid)
 		}
-		if d, err := e.fetchOSVVuln(ctx, vid); err == nil && d != nil {
-			detailsCache[vid] = d
+	}
+
+	// Fetch uncached vulnerability details concurrently via a bounded worker pool (no silent 150-CVE cap).
+	detailsCache := map[string]*osvVulnDetail{}
+	if len(toFetch) > 0 {
+		const maxWorkers = 8
+		workers := maxWorkers
+		if len(toFetch) < workers {
+			workers = len(toFetch)
 		}
+		jobs := make(chan string, len(toFetch))
+		for _, vid := range toFetch {
+			jobs <- vid
+		}
+		close(jobs)
+
+		var (
+			cacheMu sync.Mutex
+			wg      sync.WaitGroup
+		)
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for vid := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					if d, err := e.fetchOSVVuln(ctx, vid); err == nil && d != nil {
+						cacheMu.Lock()
+						detailsCache[vid] = d
+						cacheMu.Unlock()
+					}
+				}
+			}()
+		}
+		wg.Wait()
 	}
 
 	saved := 0
 	for _, m := range matches {
-		d, ok := detailsCache[m.vulnID]
-		if !ok {
+		if d, ok := detailsCache[m.vulnID]; ok {
+			rec := osvDetailToRecord(d, m.comp)
+			if err := e.store.UpsertVulnerability(ctx, rec); err == nil {
+				saved++
+			}
 			continue
 		}
-		rec := osvDetailToRecord(d, m.comp)
-		if err := e.store.UpsertVulnerability(ctx, rec); err == nil {
-			saved++
+		if canonicalID, ok := freshMap[m.vulnID]; ok {
+			if err := e.store.LinkComponentVulnerability(ctx, m.comp, canonicalID); err == nil {
+				saved++
+			}
 		}
 	}
 	return saved, nil

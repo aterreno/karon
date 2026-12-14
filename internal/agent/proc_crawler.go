@@ -184,7 +184,7 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		PID:     pid,
 		Name:    name,
 		Exe:     exe,
-		Cmdline: truncate(cmdline, 1024),
+		Cmdline: truncate(RedactCmdline(cmdline), 1024),
 		Cwd:     cwd,
 	}
 

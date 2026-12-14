@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink, FolderOpen, Search } from 'lucide-react';
 import type { VulnerabilitySummary } from '../types';
-import { EnvBadge, PlatformBadge, SeverityBadge } from './Badges';
+import { EnvBadge, KEVBadge, PlatformBadge, SeverityBadge } from './Badges';
 
 interface Props {
   vulns: VulnerabilitySummary[];
@@ -13,8 +13,14 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
   const [sevFilter, setSevFilter] = useState('ALL');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
+  const kevCount = vulns.filter((v) => v.is_kev).length;
+
   const filtered = vulns.filter((v) => {
-    if (sevFilter !== 'ALL' && v.severity.toUpperCase() !== sevFilter) return false;
+    if (sevFilter === 'KEV') {
+      if (!v.is_kev) return false;
+    } else if (sevFilter !== 'ALL' && v.severity.toUpperCase() !== sevFilter) {
+      return false;
+    }
     if (search.trim()) {
       const q = search.toLowerCase();
       return (
@@ -47,18 +53,22 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
             className="w-full rounded-lg border border-slate-800 bg-slate-900 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
           />
         </div>
-        <div className="flex items-center gap-1.5">
-          {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((sev) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {['ALL', 'KEV', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((sev) => (
             <button
               key={sev}
               onClick={() => setSevFilter(sev)}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 sevFilter === sev
-                  ? 'bg-indigo-600 text-white'
+                  ? sev === 'KEV'
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-indigo-600 text-white'
+                  : sev === 'KEV'
+                  ? 'border border-rose-500/40 bg-rose-950/30 text-rose-300 hover:bg-rose-900/40'
                   : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              {sev}
+              {sev === 'KEV' ? `CISA KEV (${kevCount})` : sev}
             </button>
           ))}
         </div>
@@ -68,7 +78,12 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
         {filtered.map((v) => {
           const isOpen = !!expanded[v.id];
           return (
-            <div key={v.id} className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
+            <div
+              key={v.id}
+              className={`overflow-hidden rounded-xl border bg-slate-900/60 ${
+                v.is_kev ? 'border-rose-500/40' : 'border-slate-800'
+              }`}
+            >
               <button
                 onClick={() => toggle(v.id)}
                 className="flex w-full items-start justify-between gap-4 px-5 py-4 text-left transition hover:bg-slate-800/40"
@@ -84,6 +99,7 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <SeverityBadge severity={v.severity} score={v.cvss_score} />
+                      {v.is_kev && <KEVBadge />}
                       <span className="font-mono text-sm font-bold text-white">{v.id}</span>
                       {(v.aliases || []).map((a) => (
                         <span key={a} className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">
@@ -125,7 +141,7 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/60">
-                          {v.blast_radius.map((b, idx) => (
+                          {(v.blast_radius || []).map((b, idx) => (
                             <tr key={idx} className="hover:bg-slate-900/40">
                               <td className="px-3 py-2.5">
                                 <button

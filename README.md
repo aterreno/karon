@@ -76,9 +76,11 @@ flowchart LR
   - Automatically invokes **Anchore Syft** on discovered served folders/JARs when installed (bundled in `deploy/Dockerfile.agent`).
   - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`, AIX `lslpp`).
   - **Static Frontend & SPA Library Scanner**: Automatically parses Nginx `root` and Apache `DocumentRoot` directives and scans served web directories for versioned `.js`/`.css` assets, minified license banners (`jQuery`, `React`, `AngularJS`, `Vue`, `Bootstrap`, `Lodash`, `Moment`, `DOMPurify`, `Chart.js`, `Handlebars`, `DataTables`), and HTML CDN `<script>`/`<link>` tags (`jsdelivr`, `unpkg`, `cdnjs`, `code.jquery.com`) — emitting standard `pkg:npm/...` PURLs matched live against OSV.dev & Grype.
-- **Vulnerability Enrichment & Org Blast Radius** (`internal/server/cve.go`):
-  - Joins collected PURLs with **OSV.dev** (Batch API) and **Anchore Grype** (bundled in `deploy/Dockerfile.server`).
-  - Visualizes blast radius in the Web UI: affected apps, environments, teams, hosts, served folders, and fixed package versions.
+- **Vulnerability Enrichment, CISA KEV & Alerting** (`internal/server/cve.go`, `internal/server/kev.go`, `internal/server/webhook.go`):
+  - Joins collected PURLs with **OSV.dev** (concurrent uncapped batch API with 24h SQLite alias caching) and **Anchore Grype** (bundled in `deploy/Dockerfile.server`).
+  - Automatically flags actively exploited vulnerabilities from the **CISA Known Exploited Vulnerabilities (KEV)** catalog, sorting KEV findings to the top of the UI and `/api/v1/vulnerabilities?severity=KEV`.
+  - Dispatches deduplicated **Slack / MS Teams / JSON webhook alerts** (`--webhook-url` / `KARON_WEBHOOK_URL`) whenever new `CRITICAL` or `CISA KEV` vulnerabilities appear across the estate.
+  - Exposes native **Prometheus metrics** at `GET /metrics` (`karon_apps_total`, `karon_hosts_total`, `karon_eol_processes_total`, `karon_kev_vulnerabilities_total`, `karon_vulnerabilities_total{severity="..."}`, `karon_snapshots_ingested_total`).
 
 ---
 
@@ -143,7 +145,9 @@ Karon includes unit tests, integration tests, frontend component tests, and a fu
 
 `karon-agent` is engineered to be safe on critical legacy VMs, production Kubernetes nodes, and mainframes:
 
-- **Strictly read-only**: Never mutates application files, never attaches debuggers, and never signals target workloads.
+- **Strictly read-only & secret-redacted**: Never mutates application files, never attaches debuggers, and never signals target workloads. Automatically scrubs passwords, API keys, bearer tokens, JVM `-D...Password=` flags, and DB URL credentials from captured process command lines **before** snapshots leave the host.
+- **Enterprise PKI, mTLS & resilient transport**: Supports custom corporate CAs and client certificates (`tls.ca_cert`, `tls.client_cert`, `tls.client_key` / `KARON_CA_CERT`), with exponential-backoff retry on transient network/5xx/429 errors.
+- **Hardened server & fleet scale**: Constant-time Bearer token auth (`KARON_API_KEY` for ingestion + optional `KARON_READ_API_KEY` for read APIs/`/metrics`), explicit opt-in CORS (`KARON_CORS_ORIGIN`), 64 MiB gzip-bomb cap, `/vulnerabilities/sync` rate limiting, SHA-256 SBOM snapshot deduplication, batched O(1) SQLite queries, and automatic ephemeral pod/host TTL pruning (`KARON_POD_TTL`, `KARON_HOST_TTL`, `KARON_SNAPSHOT_RETENTION`).
 - **Hardened least-privilege systemd unit** ([deploy/systemd/karon-agent.service](./deploy/systemd/karon-agent.service)): Runs as unprivileged user `karon` with `ProtectSystem=strict`, `NoNewPrivileges=true`, `Nice=19`, `IOSchedulingClass=idle`, `CPUQuota=10%`, and `MemoryMax=128M`.
 - **Bounded runtime resources**: Enforces `GOMAXPROCS(1)`, `debug.FreeOSMemory()` after each sweep, `±15%` fleet jitter, `16 MiB` manifest read caps, and `nice -n 19` when invoking Syft.
 - **Measured real-world footprint**:

@@ -6,6 +6,14 @@ server_url: "http://localhost:8080"
 # api_key: "secret-token-matching-server"
 interval: 60s
 
+# Optional: enterprise corporate PKI & mutual TLS (mTLS) when reporting over internal HTTPS
+# Can also be configured via env vars: KARON_CA_CERT, KARON_CLIENT_CERT, KARON_CLIENT_KEY
+# tls:
+#   ca_cert: "/etc/karon/certs/corp-ca.crt"
+#   client_cert: "/etc/karon/certs/agent.crt"
+#   client_key: "/etc/karon/certs/agent.key"
+#   insecure_skip_verify: false
+
 # Default application metadata for processes discovered on this host/container
 app:
   name: "my-service"

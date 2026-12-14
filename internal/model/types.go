@@ -141,6 +141,7 @@ type VulnerabilityRecord struct {
 	InstalledVersion string   `json:"installed_version"`
 	PURL             string   `json:"purl"`
 	Source           string   `json:"source"` // osv.dev, grype
+	IsKEV            bool     `json:"is_kev,omitempty"`
 	References       []string `json:"references,omitempty"`
 	PublishedAt      string   `json:"published_at,omitempty"`
 }

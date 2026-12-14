@@ -282,7 +282,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   <Check className="h-3.5 w-3.5 text-emerald-400" /> CycloneDX 1.5 SBOMs
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Syft · Grype · OSV.dev
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Syft · Grype · OSV.dev · CISA KEV
                 </span>
               </div>
             </div>
@@ -369,7 +369,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 <h3 className="mt-4 text-base font-semibold text-white">Standard CycloneDX 1.5 SBOMs</h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">
                   Automatically leverages <strong className="text-slate-200">Anchore Syft</strong> on every served folder
-                  and falls back seamlessly to native Go parsers for npm, Maven/JAR, PyPI, Go, dpkg, apk, and rpm.
+                  and falls back seamlessly to native Go parsers for npm, Yarn, pnpm, static frontend bundles, Maven/JAR,
+                  PyPI, Go, dpkg, apk, rpm, and AIX <code className="text-slate-300">lslpp</code>.
                 </p>
               </div>
 
@@ -377,11 +378,13 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 text-rose-300">
                   <ShieldAlert className="h-5 w-5" />
                 </div>
-                <h3 className="mt-4 text-base font-semibold text-white">Instant CVE Blast Radius</h3>
+                <h3 className="mt-4 text-base font-semibold text-white">CISA KEV &amp; Instant Blast Radius</h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Joins every live component PURL with <strong className="text-slate-200">OSV.dev</strong> &amp;{' '}
-                  <strong className="text-slate-200">Grype</strong> so security &amp; platform teams see affected apps,
-                  owners, hosts, served paths, and fix versions immediately.
+                  Joins every live component PURL with <strong className="text-slate-200">OSV.dev</strong>,{' '}
+                  <strong className="text-slate-200">Grype</strong>, and the{' '}
+                  <strong className="text-rose-300">CISA KEV</strong> exploited catalog — with Slack/Teams webhooks,
+                  Prometheus <code className="text-slate-300">/metrics</code>, mTLS, and automatic cmdline secret
+                  redaction.
                 </p>
               </div>
             </div>

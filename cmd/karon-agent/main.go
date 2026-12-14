@@ -130,7 +130,10 @@ func main() {
 
 	crawler := agent.NewProcessCrawler(cfg)
 	sbomCollector := agent.NewSBOMCollector(cfg)
-	client := agent.NewClient(cfg.ServerURL, cfg.APIKey)
+	client, err := agent.NewClientWithTLS(cfg.ServerURL, cfg.APIKey, cfg.TLS)
+	if err != nil {
+		log.Fatalf("karon-agent: tls setup error: %v", err)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

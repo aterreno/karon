@@ -2,74 +2,167 @@ package server
 
 import (
 	"compress/gzip"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/toni/karon/internal/model"
 	"github.com/toni/karon/internal/version"
 )
 
-// Server wires HTTP routes to Store and CVEEnricher.
-type Server struct {
-	store    *Store
-	enricher *CVEEnricher
-	apiKey   string
-	webDir   string
-	mux      *http.ServeMux
+const (
+	maxCompressedPayloadBytes   = 32 << 20 // 32 MiB wire payload limit
+	maxDecompressedPayloadBytes = 64 << 20 // 64 MiB decompressed limit (prevents gzip bombs)
+	defaultSyncCooldown         = 15 * time.Second
+)
+
+// ServerOptions configures HTTP security, CORS, static UI serving, and operational rate limits.
+type ServerOptions struct {
+	APIKey       string        // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
+	ReadAPIKey   string        // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
+	CORSOrigin   string        // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
+	WebDir       string        // Optional directory containing built frontend SPA assets
+	SyncCooldown time.Duration // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
 }
 
+// Server wires HTTP routes to Store and CVEEnricher.
+type Server struct {
+	store             *Store
+	enricher          *CVEEnricher
+	apiKey            string
+	readAPIKey        string
+	corsOrigin        string
+	webDir            string
+	absWebDir         string
+	syncCooldown      time.Duration
+	syncMu            sync.Mutex
+	lastManualSync    time.Time
+	ingestedSnapshots atomic.Int64
+	mux               *http.ServeMux
+}
+
+// NewServer constructs a Server using basic options (kept for backward compatibility).
 func NewServer(store *Store, enricher *CVEEnricher, apiKey, webDir string) *Server {
+	return NewServerWithOptions(store, enricher, ServerOptions{
+		APIKey: apiKey,
+		WebDir: webDir,
+	})
+}
+
+// NewServerWithOptions constructs a production-hardened Server with explicit auth, CORS, and rate-limit policies.
+func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOptions) *Server {
+	cooldown := opts.SyncCooldown
+	if cooldown == 0 {
+		cooldown = defaultSyncCooldown
+	}
+	absWeb := ""
+	if opts.WebDir != "" {
+		if resolved, err := filepath.Abs(opts.WebDir); err == nil {
+			absWeb = resolved
+		}
+	}
 	s := &Server{
-		store:    store,
-		enricher: enricher,
-		apiKey:   apiKey,
-		webDir:   webDir,
-		mux:      http.NewServeMux(),
+		store:        store,
+		enricher:     enricher,
+		apiKey:       opts.APIKey,
+		readAPIKey:   opts.ReadAPIKey,
+		corsOrigin:   strings.TrimSpace(opts.CORSOrigin),
+		webDir:       opts.WebDir,
+		absWebDir:    absWeb,
+		syncCooldown: cooldown,
+		mux:          http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// CORS headers for local development
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Content-Encoding")
-	if r.Method == http.MethodOptions {
+	// Baseline HTTP security headers
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+
+	// Explicit opt-in CORS (no implicit wildcard * in production)
+	if s.corsOrigin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", s.corsOrigin)
+		if s.corsOrigin != "*" {
+			w.Header().Add("Vary", "Origin")
+		}
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Content-Encoding")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	} else if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+
 	s.mux.ServeHTTP(w, r)
 }
 
 func (s *Server) registerRoutes() {
+	// Health endpoints remain open for Kubernetes liveness/readiness probes and load balancers
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+
+	// Agent ingestion (protected by APIKey when configured)
 	s.mux.HandleFunc("POST /api/v1/snapshots", s.handleIngestSnapshot)
-	s.mux.HandleFunc("GET /api/v1/overview", s.handleOverview)
-	s.mux.HandleFunc("GET /api/v1/apps", s.handleListApps)
-	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.handleGetApp)
-	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.handleGetAppSBOM)
-	s.mux.HandleFunc("GET /api/v1/runtimes", s.handleListRuntimes)
-	s.mux.HandleFunc("GET /api/v1/legacy", s.handleListLegacyRadar)
-	s.mux.HandleFunc("GET /api/v1/export/inventory.csv", s.handleExportInventoryCSV)
-	s.mux.HandleFunc("GET /api/v1/hosts", s.handleListHosts)
-	s.mux.HandleFunc("GET /api/v1/components", s.handleListComponents)
-	s.mux.HandleFunc("GET /api/v1/vulnerabilities", s.handleListVulnerabilities)
-	s.mux.HandleFunc("GET /api/v1/vulnerabilities/status", s.handleSyncStatus)
-	s.mux.HandleFunc("POST /api/v1/vulnerabilities/sync", s.handleSyncVulnerabilities)
+
+	// Prometheus metrics & read/query APIs (protected by ReadAPIKey when configured)
+	s.mux.HandleFunc("GET /metrics", s.withReadAuth(s.handleMetrics))
+	s.mux.HandleFunc("GET /api/v1/overview", s.withReadAuth(s.handleOverview))
+	s.mux.HandleFunc("GET /api/v1/apps", s.withReadAuth(s.handleListApps))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.withReadAuth(s.handleGetApp))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.withReadAuth(s.handleGetAppSBOM))
+	s.mux.HandleFunc("GET /api/v1/runtimes", s.withReadAuth(s.handleListRuntimes))
+	s.mux.HandleFunc("GET /api/v1/legacy", s.withReadAuth(s.handleListLegacyRadar))
+	s.mux.HandleFunc("GET /api/v1/export/inventory.csv", s.withReadAuth(s.handleExportInventoryCSV))
+	s.mux.HandleFunc("GET /api/v1/hosts", s.withReadAuth(s.handleListHosts))
+	s.mux.HandleFunc("GET /api/v1/components", s.withReadAuth(s.handleListComponents))
+	s.mux.HandleFunc("GET /api/v1/vulnerabilities", s.withReadAuth(s.handleListVulnerabilities))
+	s.mux.HandleFunc("GET /api/v1/vulnerabilities/status", s.withReadAuth(s.handleSyncStatus))
+	s.mux.HandleFunc("POST /api/v1/vulnerabilities/sync", s.withReadAuth(s.handleSyncVulnerabilities))
 
 	// Static SPA web UI fallback
 	s.mux.HandleFunc("/", s.handleSPA)
+}
+
+func validBearerToken(authHeader, expected string) bool {
+	if expected == "" {
+		return true
+	}
+	const prefix = "Bearer "
+	if !strings.HasPrefix(authHeader, prefix) {
+		return false
+	}
+	provided := authHeader[len(prefix):]
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}
+
+func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.readAPIKey != "" && !validBearerToken(r.Header.Get("Authorization"), s.readAPIKey) {
+			writeError(w, http.StatusUnauthorized, "invalid read api key")
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -81,28 +174,72 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
-	if s.apiKey != "" {
-		auth := r.Header.Get("Authorization")
-		if auth != "Bearer "+s.apiKey {
-			writeError(w, http.StatusUnauthorized, "invalid api key")
-			return
-		}
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	ov, err := s.store.GetOverview(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to gather metrics")
+		return
 	}
 
-	var reader io.Reader = io.LimitReader(r.Body, 32<<20) // 32MB cap
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	var b strings.Builder
+	writeGauge := func(name, help string, val int64) {
+		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s gauge\n%s %d\n", name, help, name, name, val)
+	}
+	writeGauge("karon_apps_total", "Total tracked applications in Karon inventory", int64(ov.TotalApps))
+	writeGauge("karon_hosts_total", "Total tracked hosts, VMs, containers, and mainframes", int64(ov.TotalHosts))
+	writeGauge("karon_processes_total", "Total live runtime processes currently discovered", int64(ov.TotalProcesses))
+	writeGauge("karon_components_total", "Total SBOM components tracked across hosts", int64(ov.TotalComponents))
+	writeGauge("karon_eol_processes_total", "Live processes running an end-of-life runtime version", int64(ov.EOLProcesses))
+	writeGauge("karon_eol_hosts_total", "Hosts running an end-of-life operating system", int64(ov.EOLHosts))
+	writeGauge("karon_shadow_processes_total", "Unmapped or shadow IT processes detected", int64(ov.ShadowProcesses))
+	writeGauge("karon_legacy_processes_total", "Processes with legacy deployment artifacts (>1 year old)", int64(ov.LegacyProcesses))
+	writeGauge("karon_unique_cves_total", "Distinct CVEs currently affecting deployed components", int64(ov.UniqueCVEs))
+	writeGauge("karon_kev_vulnerabilities_total", "Actively exploited CISA KEV vulnerabilities currently affecting deployed components", int64(ov.KEVCount))
+
+	fmt.Fprintf(&b, "# HELP karon_vulnerabilities_total Vulnerability instances grouped by severity\n# TYPE karon_vulnerabilities_total gauge\n")
+	for _, sev := range []string{"CRITICAL", "HIGH", "MEDIUM", "LOW"} {
+		fmt.Fprintf(&b, "karon_vulnerabilities_total{severity=%q} %d\n", sev, ov.SeverityCounts[sev])
+	}
+
+	fmt.Fprintf(&b, "# HELP karon_snapshots_ingested_total Total agent snapshots ingested since server start\n# TYPE karon_snapshots_ingested_total counter\nkaron_snapshots_ingested_total %d\n",
+		s.ingestedSnapshots.Load())
+
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
+	if !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
+		writeError(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+
+	wireLimited := &io.LimitedReader{R: r.Body, N: maxCompressedPayloadBytes + 1}
+	var reader io.Reader = wireLimited
+	var decompLimited *io.LimitedReader
+
 	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
-		gz, err := gzip.NewReader(reader)
+		gz, err := gzip.NewReader(wireLimited)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid gzip body")
 			return
 		}
 		defer gz.Close()
-		reader = gz
+		decompLimited = &io.LimitedReader{R: gz, N: maxDecompressedPayloadBytes + 1}
+		reader = decompLimited
 	}
 
 	var snap model.Snapshot
-	if err := json.NewDecoder(reader).Decode(&snap); err != nil {
+	err := json.NewDecoder(reader).Decode(&snap)
+	if wireLimited.N == 0 {
+		writeError(w, http.StatusRequestEntityTooLarge, "snapshot payload exceeds 32MB compressed limit")
+		return
+	}
+	if decompLimited != nil && decompLimited.N == 0 {
+		writeError(w, http.StatusRequestEntityTooLarge, "decompressed snapshot payload exceeds 64MB limit")
+		return
+	}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid snapshot JSON: "+err.Error())
 		return
 	}
@@ -119,6 +256,7 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to store snapshot")
 		return
 	}
+	s.ingestedSnapshots.Add(1)
 
 	log.Printf("[karon-server] ingested snapshot agent=%s app=%s host=%s procs=%d components=%d",
 		snap.AgentID, appID, snap.Host.Hostname, len(snap.Processes), len(snap.SBOM.Components))
@@ -189,7 +327,8 @@ func (s *Server) handleGetAppSBOM(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	w.Header().Set("Content-Disposition", `attachment; filename="sbom-`+strings.ReplaceAll(appID, "::", "-")+`.cdx.json"`)
+	safeName := strings.NewReplacer("::", "-", "/", "_", "\\", "_", "\"", "").Replace(appID)
+	w.Header().Set("Content-Disposition", `attachment; filename="sbom-`+safeName+`.cdx.json"`)
 	writeJSON(w, http.StatusOK, bom)
 }
 
@@ -239,7 +378,9 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListComponents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	comps, err := s.store.ListComponents(r.Context(), q.Get("q"), q.Get("ecosystem"), q.Get("app_id"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	comps, err := s.store.ListComponentsPaged(r.Context(), q.Get("q"), q.Get("ecosystem"), q.Get("app_id"), limit, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -268,6 +409,22 @@ func (s *Server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSyncVulnerabilities(w http.ResponseWriter, r *http.Request) {
+	if s.syncCooldown > 0 {
+		s.syncMu.Lock()
+		if !s.lastManualSync.IsZero() {
+			elapsed := time.Since(s.lastManualSync)
+			if elapsed < s.syncCooldown {
+				waitSec := int(math.Ceil((s.syncCooldown - elapsed).Seconds()))
+				s.syncMu.Unlock()
+				w.Header().Set("Retry-After", strconv.Itoa(waitSec))
+				writeError(w, http.StatusTooManyRequests, fmt.Sprintf("CVE sync rate-limited; retry after %ds", waitSec))
+				return
+			}
+		}
+		s.lastManualSync = time.Now().UTC()
+		s.syncMu.Unlock()
+	}
+
 	count, err := s.enricher.SyncAll(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -286,21 +443,49 @@ func (s *Server) handleSyncVulnerabilities(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
-	if s.webDir == "" {
+	if s.webDir == "" || s.absWebDir == "" {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"service": "karon-server",
 			"message": "API is running. Start the web UI dev server or pass --web-dir=web/dist.",
 		})
 		return
 	}
-	cleaned := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-	target := filepath.Join(s.webDir, cleaned)
-	if info, err := os.Stat(target); err == nil && !info.IsDir() {
-		http.ServeFile(w, r, target)
+
+	// Reject explicit path traversal segments before joining with absWebDir
+	rawPath := r.URL.Path
+	for _, seg := range strings.Split(rawPath, "/") {
+		if seg == ".." {
+			writeError(w, http.StatusBadRequest, "invalid path")
+			return
+		}
+	}
+
+	cleaned := filepath.Clean(strings.TrimPrefix(rawPath, "/"))
+	target := filepath.Join(s.absWebDir, cleaned)
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid path")
 		return
 	}
-	indexPath := filepath.Join(s.webDir, "index.html")
+	rel, err := filepath.Rel(s.absWebDir, absTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		writeError(w, http.StatusBadRequest, "invalid path")
+		return
+	}
+
+	if info, err := os.Stat(absTarget); err == nil && !info.IsDir() {
+		if strings.HasPrefix(rel, "assets"+string(filepath.Separator)) {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else if rel == "index.html" {
+			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		}
+		http.ServeFile(w, r, absTarget)
+		return
+	}
+
+	indexPath := filepath.Join(s.absWebDir, "index.html")
 	if _, err := os.Stat(indexPath); err == nil {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		http.ServeFile(w, r, indexPath)
 		return
 	}

@@ -122,7 +122,23 @@ docker run --rm \
 
 ---
 
-## 5. Central `karon-server` Hosting Recommendations
+## 5. Central `karon-server` Hosting & Production Configuration
 
 - **Enterprise Production**: Run `ghcr.io/aterreno/karon-server:latest` on a single internal VM, Docker host, or Kubernetes Deployment with `1 GiB` RAM, a persistent volume (`/data`), `KARON_ENABLE_GRYPE=true`, `KARON_API_KEY=<secret>`, and HTTPS/OIDC reverse proxy.
 - **Public / Free Cloud Demo**: 1-click Docker deployment via [render.yaml](../render.yaml) (Render free tier, `KARON_ENABLE_GRYPE=false` to stay under 512 MiB RAM) or [fly.toml](../fly.toml).
+
+### Production Environment Variables (`karon-server`)
+
+| Env Var / Flag | Default | Purpose |
+| :--- | :--- | :--- |
+| `KARON_API_KEY` / `--api-key` | *(none)* | Required Bearer token for agent `POST /api/v1/snapshots` (constant-time compared) |
+| `KARON_READ_API_KEY` / `--read-api-key` | *(none)* | Optional Bearer token guarding read APIs, `/metrics`, and manual CVE sync (`/healthz` stays open) |
+| `KARON_CORS_ORIGIN` / `--cors-origin` | *(disabled)* | Explicit `Access-Control-Allow-Origin` header (empty = strict same-origin) |
+| `KARON_WEBHOOK_URL` / `--webhook-url` | *(none)* | Slack / MS Teams / JSON webhook URL for deduplicated new `CRITICAL` & **CISA KEV** alerts |
+| `KARON_POD_TTL` / `--pod-ttl` | `2h` | Auto-prune terminated ephemeral `kubernetes` / `docker` pods (`0` disables; disabled with `--seed-demo`) |
+| `KARON_HOST_TTL` / `--host-ttl` | `72h` | Auto-prune decommissioned VMs / bare-metal hosts (`0` disables; disabled with `--seed-demo`) |
+| `KARON_SNAPSHOT_RETENTION` / `--snapshot-retention` | `168h` | Historical snapshot retention (always keeps latest snapshot per app/host; identical SBOMs are SHA-256 deduplicated) |
+| `KARON_ENABLE_GRYPE` / `--enable-grype` | `true` | Enable Anchore Grype distro/NVD matching alongside OSV.dev & CISA KEV |
+
+- **Observability**: Point Prometheus at `GET /metrics` (`karon_apps_total`, `karon_hosts_total`, `karon_eol_processes_total`, `karon_kev_vulnerabilities_total`, `karon_vulnerabilities_total{severity="..."}`, `karon_snapshots_ingested_total`).
+- **Agent mTLS**: On `karon-agent`, configure `KARON_CA_CERT`, `KARON_CLIENT_CERT`, and `KARON_CLIENT_KEY` (or YAML `tls:`) for corporate PKI and mutual TLS.

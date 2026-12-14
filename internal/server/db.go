@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,13 +21,14 @@ import (
 
 // Store wraps SQLite persistence for Karon's tech landscape & CVE inventory.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	kev *KEVCatalog
 }
 
 func OpenStore(dbPath string) (*Store, error) {
 	dsn := dbPath
 	if !strings.Contains(dsn, "?") {
-		dsn += "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+		dsn += "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=auto_vacuum(INCREMENTAL)"
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -33,12 +36,17 @@ func OpenStore(dbPath string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1) // SQLite serializes writes cleanly with single writer conn
 
-	s := &Store{db: db}
+	s := &Store{db: db, kev: NewKEVCatalog()}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// KEV returns the CISA Known Exploited Vulnerabilities catalog attached to this store.
+func (s *Store) KEV() *KEVCatalog {
+	return s.kev
 }
 
 func (s *Store) Close() error {
@@ -159,6 +167,11 @@ func (s *Store) migrate() error {
 		PRIMARY KEY (purl, vuln_id)
 	);
 	CREATE INDEX IF NOT EXISTS idx_comp_vulns_vuln ON component_vulnerabilities(vuln_id);
+	CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(host_id);
+	CREATE INDEX IF NOT EXISTS idx_components_host ON components(host_id);
+	CREATE INDEX IF NOT EXISTS idx_snapshots_app_host ON snapshots(app_id, host_id, id DESC);
+	CREATE INDEX IF NOT EXISTS idx_snapshots_collected ON snapshots(collected_at);
+	CREATE INDEX IF NOT EXISTS idx_hosts_platform_seen ON hosts(platform, last_seen_at);
 	`
 	_, err := s.db.Exec(schema)
 	if err != nil {
@@ -167,6 +180,8 @@ func (s *Store) migrate() error {
 	// Idempotent column migrations for pre-existing SQLite databases
 	_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN artifact_modified_at TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN is_unmapped INTEGER NOT NULL DEFAULT 0`)
+	_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN sbom_sha256 TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN is_kev INTEGER NOT NULL DEFAULT 0`)
 	return nil
 }
 
@@ -246,7 +261,15 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		}
 	}
 
-	// 2. Upsert Apps & clear stale processes/components for (app_id, host_id)
+	// 2. Upsert Apps & clear stale processes/components atomically
+	// Full host sweeps clear all prior processes/components for host_id so stopped apps on shared VMs never linger as ghosts.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM processes WHERE host_id = ?`, hostID); err != nil {
+		return "", err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM components WHERE host_id = ?`, hostID); err != nil {
+		return "", err
+	}
+
 	tagsJSON, _ := json.Marshal(snap.App.Tags)
 	if snap.App.Tags == nil {
 		tagsJSON = []byte("{}")
@@ -265,13 +288,6 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		`, aid, meta.Name, meta.Environment, meta.Team, meta.Owner, meta.BusinessUnit, crit, string(tagsJSON), nowStr)
 		if err != nil {
 			return "", fmt.Errorf("upsert app %s: %w", aid, err)
-		}
-
-		if _, err = tx.ExecContext(ctx, `DELETE FROM processes WHERE app_id = ? AND host_id = ?`, aid, hostID); err != nil {
-			return "", err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM components WHERE app_id = ? AND host_id = ?`, aid, hostID); err != nil {
-			return "", err
 		}
 	}
 
@@ -329,16 +345,31 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		}
 	}
 
-	// 5. Record Snapshot history (keep latest raw SBOM)
+	// 5. Record Snapshot history with SBOM SHA-256 deduplication (avoids unbounded disk growth on steady-state fleets)
 	sbomJSON, _ := json.Marshal(snap.SBOM)
+	sum := sha256.Sum256(sbomJSON)
+	sbomHash := hex.EncodeToString(sum[:])
+
+	var prevHash string
+	_ = tx.QueryRowContext(ctx, `
+		SELECT sbom_sha256 FROM snapshots
+		WHERE app_id = ? AND host_id = ?
+		ORDER BY id DESC LIMIT 1
+	`, defaultAppID, hostID).Scan(&prevHash)
+
+	storedSBOM := string(sbomJSON)
+	if prevHash != "" && prevHash == sbomHash {
+		storedSBOM = "" // Unchanged SBOM since previous sweep; omit duplicate blob
+	}
+
 	syftInt := 0
 	if snap.Scanner.SyftAvailable {
 		syftInt = 1
 	}
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO snapshots (agent_id, app_id, host_id, collected_at, syft_available, syft_version, duration_ms, raw_sbom_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, snap.AgentID, defaultAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, string(sbomJSON))
+		INSERT INTO snapshots (agent_id, app_id, host_id, collected_at, syft_available, syft_version, duration_ms, raw_sbom_json, sbom_sha256)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, snap.AgentID, defaultAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, storedSBOM, sbomHash)
 	if err != nil {
 		return "", fmt.Errorf("insert snapshot: %w", err)
 	}
@@ -364,6 +395,7 @@ type OverviewResponse struct {
 	TotalComponents    int            `json:"total_components"`
 	TotalVulnInstances int            `json:"total_vuln_instances"`
 	UniqueCVEs         int            `json:"unique_cves"`
+	KEVCount           int            `json:"kev_count"`
 	EOLProcesses       int            `json:"eol_processes"`
 	EOLHosts           int            `json:"eol_hosts"`
 	ShadowProcesses    int            `json:"shadow_processes"`
@@ -503,6 +535,7 @@ type VulnerabilitySummary struct {
 	References    []string           `json:"references"`
 	PublishedAt   string             `json:"published_at"`
 	Source        string             `json:"source"`
+	IsKEV         bool               `json:"is_kev"`
 	AffectedApps  int                `json:"affected_apps"`
 	AffectedHosts int                `json:"affected_hosts"`
 	BlastRadius   []VulnImpactTarget `json:"blast_radius"`
@@ -568,6 +601,13 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		FROM components c
 		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
 	`).Scan(&ov.UniqueCVEs)
+	_ = s.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT v.id)
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		WHERE v.is_kev = 1
+	`).Scan(&ov.KEVCount)
 
 	ov.RuntimeBreakdown = s.queryCounts(ctx, `
 		SELECT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END AS lbl, COUNT(*)
@@ -677,6 +717,7 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 	defer rows.Close()
 
 	apps := []AppSummary{}
+	appIdx := make(map[string]int)
 	for rows.Next() {
 		var a AppSummary
 		var tagsRaw string
@@ -690,78 +731,129 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 		a.Runtimes = []string{}
 		a.Platforms = []string{}
 		a.VulnCounts = map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+		appIdx[a.ID] = len(apps)
 		apps = append(apps, a)
 	}
+	if len(apps) == 0 {
+		return apps, nil
+	}
 
-	for i := range apps {
-		aid := apps[i].ID
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT host_id) FROM (SELECT host_id FROM processes WHERE app_id=? UNION SELECT host_id FROM components WHERE app_id=?)`, aid, aid).Scan(&apps[i].HostCount)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM processes WHERE app_id=?`, aid).Scan(&apps[i].ProcessCount)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM components WHERE app_id=?`, aid).Scan(&apps[i].ComponentCount)
-
-		// Distinct runtimes
-		rRows, err := s.db.QueryContext(ctx, `
-			SELECT DISTINCT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
-			FROM processes WHERE app_id=? AND runtime != '' ORDER BY 1
-		`, aid)
-		if err == nil {
-			for rRows.Next() {
-				var rt string
-				if rRows.Scan(&rt) == nil {
-					apps[i].Runtimes = append(apps[i].Runtimes, rt)
+	// Batched O(1) SQL rollups across all apps (eliminates 7xN per-app queries at 2,500+ host scale)
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT app_id, COUNT(DISTINCT host_id) FROM (
+			SELECT app_id, host_id FROM processes
+			UNION
+			SELECT app_id, host_id FROM components
+		) GROUP BY app_id
+	`); err == nil {
+		for r.Next() {
+			var aid string
+			var cnt int
+			if r.Scan(&aid, &cnt) == nil {
+				if idx, ok := appIdx[aid]; ok {
+					apps[idx].HostCount = cnt
 				}
 			}
-			rRows.Close()
 		}
+		r.Close()
+	}
 
-		// Distinct platforms
-		pRows, err := s.db.QueryContext(ctx, `
-			SELECT DISTINCT h.platform FROM hosts h
-			WHERE h.id IN (SELECT host_id FROM processes WHERE app_id=? UNION SELECT host_id FROM components WHERE app_id=?)
-			AND h.platform != ''
-		`, aid, aid)
-		if err == nil {
-			for pRows.Next() {
-				var pl string
-				if pRows.Scan(&pl) == nil {
-					apps[i].Platforms = append(apps[i].Platforms, pl)
+	if r, err := s.db.QueryContext(ctx, `SELECT app_id, COUNT(*) FROM processes GROUP BY app_id`); err == nil {
+		for r.Next() {
+			var aid string
+			var cnt int
+			if r.Scan(&aid, &cnt) == nil {
+				if idx, ok := appIdx[aid]; ok {
+					apps[idx].ProcessCount = cnt
 				}
 			}
-			pRows.Close()
 		}
+		r.Close()
+	}
 
-		// Vuln counts by severity
-		vRows, err := s.db.QueryContext(ctx, `
-			SELECT v.severity, COUNT(DISTINCT v.id || '|' || c.purl)
-			FROM components c
-			JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
-			JOIN vulnerabilities v ON cv.vuln_id = v.id
-			WHERE c.app_id = ?
-			GROUP BY v.severity
-		`, aid)
-		if err == nil {
-			for vRows.Next() {
-				var sev string
-				var cnt int
-				if vRows.Scan(&sev, &cnt) == nil {
-					apps[i].VulnCounts[sev] = cnt
+	if r, err := s.db.QueryContext(ctx, `SELECT app_id, COUNT(*) FROM components GROUP BY app_id`); err == nil {
+		for r.Next() {
+			var aid string
+			var cnt int
+			if r.Scan(&aid, &cnt) == nil {
+				if idx, ok := appIdx[aid]; ok {
+					apps[idx].ComponentCount = cnt
 				}
 			}
-			vRows.Close()
 		}
+		r.Close()
+	}
 
-		// EOL, Shadow & oldest artifact age rollups for this app
-		if procs, err := s.queryProcesses(ctx, `WHERE p.app_id = ?`, aid); err == nil {
-			for _, p := range procs {
-				if p.EOLStatus == "eol" || p.OSEOLStatus == "eol" {
-					apps[i].HasEOL = true
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT app_id, CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
+		FROM processes WHERE runtime != '' ORDER BY 1, 2
+	`); err == nil {
+		for r.Next() {
+			var aid, rt string
+			if r.Scan(&aid, &rt) == nil {
+				if idx, ok := appIdx[aid]; ok {
+					apps[idx].Runtimes = append(apps[idx].Runtimes, rt)
 				}
-				if p.IsUnmapped {
-					apps[i].HasShadow = true
+			}
+		}
+		r.Close()
+	}
+
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT ah.app_id, h.platform
+		FROM (
+			SELECT app_id, host_id FROM processes
+			UNION
+			SELECT app_id, host_id FROM components
+		) ah
+		JOIN hosts h ON ah.host_id = h.id
+		WHERE h.platform != ''
+		ORDER BY 1, 2
+	`); err == nil {
+		for r.Next() {
+			var aid, pl string
+			if r.Scan(&aid, &pl) == nil {
+				if idx, ok := appIdx[aid]; ok {
+					apps[idx].Platforms = append(apps[idx].Platforms, pl)
 				}
-				if p.ArtifactAgeDays > apps[i].OldestArtifactDays {
-					apps[i].OldestArtifactDays = p.ArtifactAgeDays
+			}
+		}
+		r.Close()
+	}
+
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT c.app_id, v.severity, COUNT(DISTINCT v.id || '|' || c.purl)
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		GROUP BY c.app_id, v.severity
+	`); err == nil {
+		for r.Next() {
+			var aid, sev string
+			var cnt int
+			if r.Scan(&aid, &sev, &cnt) == nil {
+				if idx, ok := appIdx[aid]; ok {
+					apps[idx].VulnCounts[sev] = cnt
 				}
+			}
+		}
+		r.Close()
+	}
+
+	if procs, err := s.queryProcesses(ctx, ""); err == nil {
+		for _, p := range procs {
+			idx, ok := appIdx[p.AppID]
+			if !ok {
+				continue
+			}
+			if p.EOLStatus == "eol" || p.OSEOLStatus == "eol" {
+				apps[idx].HasEOL = true
+			}
+			if p.IsUnmapped {
+				apps[idx].HasShadow = true
+			}
+			if p.ArtifactAgeDays > apps[idx].OldestArtifactDays {
+				apps[idx].OldestArtifactDays = p.ArtifactAgeDays
 			}
 		}
 	}
@@ -769,68 +861,105 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 	return apps, nil
 }
 
-// GetAppDetail returns complete deep-dive data for one application.
+// GetAppDetail returns complete deep-dive data for one application using targeted indexed queries (zero full-table scans).
 func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailResponse, error) {
-	apps, err := s.ListApps(ctx, "", "", "")
+	var a AppSummary
+	var tagsRaw string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at
+		FROM apps WHERE id = ?
+	`, appID).Scan(&a.ID, &a.Name, &a.Environment, &a.Team, &a.Owner, &a.BusinessUnit, &a.Criticality, &tagsRaw, &a.LastSeenAt)
 	if err != nil {
 		return nil, err
 	}
-	var target *AppSummary
-	for i := range apps {
-		if apps[i].ID == appID {
-			target = &apps[i]
-			break
-		}
+	_ = json.Unmarshal([]byte(tagsRaw), &a.Tags)
+	if a.Tags == nil {
+		a.Tags = map[string]string{}
 	}
-	if target == nil {
-		return nil, sql.ErrNoRows
-	}
+	a.Runtimes = []string{}
+	a.Platforms = []string{}
+	a.VulnCounts = map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
 
 	detail := &AppDetailResponse{
-		App:             *target,
 		Hosts:           []HostSummary{},
 		Processes:       []ProcessView{},
 		Components:      []ComponentView{},
 		Vulnerabilities: []VulnerabilitySummary{},
 	}
 
-	// Processes
+	// 1. Processes for this app only
 	if procs, err := s.queryProcesses(ctx, `WHERE p.app_id = ?`, appID); err == nil && procs != nil {
 		detail.Processes = procs
 	}
-
-	// Hosts for this app
-	allHosts, _ := s.ListHosts(ctx, "")
-	hostSet := map[string]bool{}
+	a.ProcessCount = len(detail.Processes)
+	rtSeen := map[string]bool{}
 	for _, p := range detail.Processes {
-		hostSet[p.HostID] = true
-	}
-	hRows, err := s.db.QueryContext(ctx, `SELECT DISTINCT host_id FROM components WHERE app_id = ?`, appID)
-	if err == nil {
-		for hRows.Next() {
-			var hid string
-			if hRows.Scan(&hid) == nil {
-				hostSet[hid] = true
+		if p.EOLStatus == "eol" || p.OSEOLStatus == "eol" {
+			a.HasEOL = true
+		}
+		if p.IsUnmapped {
+			a.HasShadow = true
+		}
+		if p.ArtifactAgeDays > a.OldestArtifactDays {
+			a.OldestArtifactDays = p.ArtifactAgeDays
+		}
+		if p.Runtime != "" {
+			lbl := p.Runtime
+			if p.RuntimeVersion != "" {
+				lbl += " " + p.RuntimeVersion
+			}
+			if !rtSeen[lbl] {
+				rtSeen[lbl] = true
+				a.Runtimes = append(a.Runtimes, lbl)
 			}
 		}
-		hRows.Close()
 	}
-	for _, h := range allHosts {
-		if hostSet[h.ID] {
-			detail.Hosts = append(detail.Hosts, h)
+	sort.Strings(a.Runtimes)
+
+	// 2. Hosts for this app only (targeted subquery, never loads entire fleet)
+	detail.Hosts, _ = s.listHostsByAppID(ctx, appID)
+	if detail.Hosts == nil {
+		detail.Hosts = []HostSummary{}
+	}
+	a.HostCount = len(detail.Hosts)
+	plSeen := map[string]bool{}
+	for _, h := range detail.Hosts {
+		if h.Platform != "" && !plSeen[h.Platform] {
+			plSeen[h.Platform] = true
+			a.Platforms = append(a.Platforms, h.Platform)
 		}
 	}
+	sort.Strings(a.Platforms)
 
-	// Components
-	if comps, err := s.ListComponents(ctx, "", "", appID); err == nil && comps != nil {
+	// 3. Components for this app
+	if comps, err := s.ListComponentsPaged(ctx, "", "", appID, 2000, 0); err == nil && comps != nil {
 		detail.Components = comps
 	}
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM components WHERE app_id = ?`, appID).Scan(&a.ComponentCount)
 
-	// Vulnerabilities affecting this app
+	// 4. Vulnerabilities affecting this app
 	if vulns, err := s.ListVulnerabilities(ctx, "", "", appID); err == nil && vulns != nil {
 		detail.Vulnerabilities = vulns
 	}
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT v.severity, COUNT(DISTINCT v.id || '|' || c.purl)
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		WHERE c.app_id = ?
+		GROUP BY v.severity
+	`, appID); err == nil {
+		for r.Next() {
+			var sev string
+			var cnt int
+			if r.Scan(&sev, &cnt) == nil {
+				a.VulnCounts[sev] = cnt
+			}
+		}
+		r.Close()
+	}
 
+	detail.App = a
 	return detail, nil
 }
 
@@ -1073,17 +1202,26 @@ func (s *Store) ExportInventoryCSV(ctx context.Context, w io.Writer) error {
 	return cw.Error()
 }
 
-// ListHosts returns all infrastructure nodes (K8s pods, Docker containers, VMware VMs, bare metal, macOS).
+// ListHosts returns all infrastructure nodes using batched O(1) SQL queries.
 func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSummary, error) {
-	q := `SELECT id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
-	             k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at
-	      FROM hosts WHERE 1=1`
+	where := `WHERE 1=1`
 	var args []any
 	if platformFilter != "" {
-		q += ` AND LOWER(platform) = LOWER(?)`
+		where += ` AND LOWER(platform) = LOWER(?)`
 		args = append(args, platformFilter)
 	}
-	q += ` ORDER BY platform ASC, hostname ASC`
+	return s.queryHosts(ctx, where, args...)
+}
+
+func (s *Store) listHostsByAppID(ctx context.Context, appID string) ([]HostSummary, error) {
+	where := `WHERE id IN (SELECT host_id FROM processes WHERE app_id = ? UNION SELECT host_id FROM components WHERE app_id = ?)`
+	return s.queryHosts(ctx, where, appID, appID)
+}
+
+func (s *Store) queryHosts(ctx context.Context, where string, args ...any) ([]HostSummary, error) {
+	q := `SELECT id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
+	             k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at
+	      FROM hosts ` + where + ` ORDER BY platform ASC, hostname ASC`
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1091,7 +1229,9 @@ func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSum
 	}
 	defer rows.Close()
 
+	now := time.Now().UTC()
 	hosts := []HostSummary{}
+	hostIdx := make(map[string]int)
 	for rows.Next() {
 		var h HostSummary
 		var ipsRaw string
@@ -1105,45 +1245,85 @@ func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSum
 			h.IPAddresses = []string{}
 		}
 		h.Runtimes = []string{}
+		osEOL := EvaluateOSEOL(h.OSDistro, h.OSVersion, now)
+		h.OSEOLStatus = osEOL.Status
+		h.OSEOLDate = osEOL.EOLDate
+		h.OSLatestCycle = osEOL.LatestCycle
+		hostIdx[h.ID] = len(hosts)
 		hosts = append(hosts, h)
 	}
+	if len(hosts) == 0 {
+		return hosts, nil
+	}
 
-	now := time.Now().UTC()
-	for i := range hosts {
-		osEOL := EvaluateOSEOL(hosts[i].OSDistro, hosts[i].OSVersion, now)
-		hosts[i].OSEOLStatus = osEOL.Status
-		hosts[i].OSEOLDate = osEOL.EOLDate
-		hosts[i].OSLatestCycle = osEOL.LatestCycle
-
-		hid := hosts[i].ID
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT app_id) FROM processes WHERE host_id=?`, hid).Scan(&hosts[i].AppCount)
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM processes WHERE host_id=?`, hid).Scan(&hosts[i].ProcessCount)
-		_ = s.db.QueryRowContext(ctx, `
-			SELECT COUNT(DISTINCT cv.vuln_id || '|' || c.purl)
-			FROM components c
-			JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
-			WHERE c.host_id = ?
-		`, hid).Scan(&hosts[i].VulnCount)
-
-		rRows, err := s.db.QueryContext(ctx, `
-			SELECT DISTINCT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
-			FROM processes WHERE host_id=? AND runtime != '' ORDER BY 1
-		`, hid)
-		if err == nil {
-			for rRows.Next() {
-				var rt string
-				if rRows.Scan(&rt) == nil {
-					hosts[i].Runtimes = append(hosts[i].Runtimes, rt)
+	// Batched rollups across hosts (eliminates 4xN per-host queries)
+	if r, err := s.db.QueryContext(ctx, `SELECT host_id, COUNT(DISTINCT app_id), COUNT(*) FROM processes GROUP BY host_id`); err == nil {
+		for r.Next() {
+			var hid string
+			var appCnt, procCnt int
+			if r.Scan(&hid, &appCnt, &procCnt) == nil {
+				if idx, ok := hostIdx[hid]; ok {
+					hosts[idx].AppCount = appCnt
+					hosts[idx].ProcessCount = procCnt
 				}
 			}
-			rRows.Close()
 		}
+		r.Close()
 	}
+
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT c.host_id, COUNT(DISTINCT cv.vuln_id || '|' || c.purl)
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		GROUP BY c.host_id
+	`); err == nil {
+		for r.Next() {
+			var hid string
+			var cnt int
+			if r.Scan(&hid, &cnt) == nil {
+				if idx, ok := hostIdx[hid]; ok {
+					hosts[idx].VulnCount = cnt
+				}
+			}
+		}
+		r.Close()
+	}
+
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT host_id, CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
+		FROM processes WHERE runtime != '' ORDER BY 1, 2
+	`); err == nil {
+		for r.Next() {
+			var hid, rt string
+			if r.Scan(&hid, &rt) == nil {
+				if idx, ok := hostIdx[hid]; ok {
+					hosts[idx].Runtimes = append(hosts[idx].Runtimes, rt)
+				}
+			}
+		}
+		r.Close()
+	}
+
 	return hosts, nil
 }
 
-// ListComponents searches libraries, OS packages, and runtimes across the entire org.
+// ListComponents searches libraries, OS packages, and runtimes across the entire org (default 500 limit).
 func (s *Store) ListComponents(ctx context.Context, search, ecosystem, appID string) ([]ComponentView, error) {
+	return s.ListComponentsPaged(ctx, search, ecosystem, appID, 500, 0)
+}
+
+// ListComponentsPaged supports server-side pagination (?limit=&offset=) for large enterprise fleets.
+func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appID string, limit, offset int) ([]ComponentView, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > 5000 {
+		limit = 5000
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
 	q := `
 		SELECT c.id, c.app_id, a.name, a.environment, c.host_id, h.hostname,
 		       c.type, c.name, c.version, c.purl, c.ecosystem, c.source_dir, c.scanner,
@@ -1172,7 +1352,8 @@ func (s *Store) ListComponents(ctx context.Context, search, ecosystem, appID str
 		q += ` AND c.app_id = ?`
 		args = append(args, appID)
 	}
-	q += ` ORDER BY vuln_count DESC, c.name ASC LIMIT 500`
+	q += ` ORDER BY vuln_count DESC, c.name ASC LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1197,7 +1378,7 @@ func (s *Store) ListComponents(ctx context.Context, search, ecosystem, appID str
 func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search, appID string) ([]VulnerabilitySummary, error) {
 	q := `
 		SELECT v.id, v.aliases_json, v.severity, v.cvss_score, v.summary, v.details,
-		       v.references_json, v.published_at, v.source,
+		       v.references_json, v.published_at, v.source, v.is_kev,
 		       c.app_id, a.name, a.environment, a.team, c.host_id, h.hostname, h.platform,
 		       c.name, c.version, cv.fixed_version, c.ecosystem, c.source_dir, c.purl
 		FROM vulnerabilities v
@@ -1209,8 +1390,12 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 	`
 	var args []any
 	if severityFilter != "" {
-		q += ` AND UPPER(v.severity) = UPPER(?)`
-		args = append(args, severityFilter)
+		if strings.EqualFold(severityFilter, "KEV") {
+			q += ` AND v.is_kev = 1`
+		} else {
+			q += ` AND UPPER(v.severity) = UPPER(?)`
+			args = append(args, severityFilter)
+		}
 	}
 	if appID != "" {
 		q += ` AND c.app_id = ?`
@@ -1221,7 +1406,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		like := "%" + strings.ToLower(search) + "%"
 		args = append(args, like, like, like, like, like)
 	}
-	q += ` ORDER BY CASE v.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END, v.cvss_score DESC, v.id ASC`
+	q += ` ORDER BY v.is_kev DESC, CASE v.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END, v.cvss_score DESC, v.id ASC`
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1230,10 +1415,10 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 	defer rows.Close()
 
 	type acc struct {
-		v        VulnerabilitySummary
-		apps     map[string]bool
-		hosts    map[string]bool
-		seenTgt  map[string]bool
+		v       VulnerabilitySummary
+		apps    map[string]bool
+		hosts   map[string]bool
+		seenTgt map[string]bool
 	}
 	byID := map[string]*acc{}
 	var order []string
@@ -1241,10 +1426,11 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 	for rows.Next() {
 		var (
 			id, aliasesRaw, sev, summary, details, refsRaw, pubAt, src string
+			isKEVInt                                                   int
 			score                                                      float64
 			t                                                          VulnImpactTarget
 		)
-		if err := rows.Scan(&id, &aliasesRaw, &sev, &score, &summary, &details, &refsRaw, &pubAt, &src,
+		if err := rows.Scan(&id, &aliasesRaw, &sev, &score, &summary, &details, &refsRaw, &pubAt, &src, &isKEVInt,
 			&t.AppID, &t.AppName, &t.Environment, &t.Team, &t.HostID, &t.Hostname, &t.Platform,
 			&t.PackageName, &t.InstalledVersion, &t.FixedVersion, &t.Ecosystem, &t.SourceDir, &t.PURL); err != nil {
 			return nil, err
@@ -1261,6 +1447,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 			if refs == nil {
 				refs = []string{}
 			}
+			isKEV := isKEVInt != 0 || s.kev.IsKEV(id, aliases)
 			g = &acc{
 				v: VulnerabilitySummary{
 					ID:          id,
@@ -1272,6 +1459,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 					References:  refs,
 					PublishedAt: pubAt,
 					Source:      src,
+					IsKEV:       isKEV,
 					BlastRadius: []VulnImpactTarget{},
 				},
 				apps:    map[string]bool{},
@@ -1302,6 +1490,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 
 // DistinctQueryComponent represents a unique package coordinate to check against CVE databases.
 type DistinctQueryComponent struct {
+	Type      string
 	PURL      string
 	Ecosystem string
 	Name      string
@@ -1311,7 +1500,7 @@ type DistinctQueryComponent struct {
 // ListUniqueQueryableComponents returns distinct components with PURLs for CVE enrichment.
 func (s *Store) ListUniqueQueryableComponents(ctx context.Context) ([]DistinctQueryComponent, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT purl, ecosystem, name, version
+		SELECT DISTINCT type, purl, ecosystem, name, version
 		FROM components
 		WHERE purl != '' AND type IN ('library', 'framework', 'operating-system')
 	`)
@@ -1322,18 +1511,59 @@ func (s *Store) ListUniqueQueryableComponents(ctx context.Context) ([]DistinctQu
 	var list []DistinctQueryComponent
 	for rows.Next() {
 		var c DistinctQueryComponent
-		if err := rows.Scan(&c.PURL, &c.Ecosystem, &c.Name, &c.Version); err == nil {
+		if err := rows.Scan(&c.Type, &c.PURL, &c.Ecosystem, &c.Name, &c.Version); err == nil {
 			list = append(list, c)
 		}
 	}
 	return list, nil
 }
 
-// UpsertVulnerability stores a vulnerability and links it to a component PURL.
+// ListFreshVulnerabilityIDs returns a lookup map from both primary vulnerability IDs and aliases
+// to their canonical stored primary ID for entries updated within maxAge, avoiding redundant OSV HTTP fetches.
+func (s *Store) ListFreshVulnerabilityIDs(ctx context.Context, maxAge time.Duration) (map[string]string, error) {
+	cutoff := time.Now().UTC().Add(-maxAge).Format(time.RFC3339)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, aliases_json FROM vulnerabilities WHERE updated_at >= ?`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var id, aliasesRaw string
+		if rows.Scan(&id, &aliasesRaw) == nil {
+			out[id] = id
+			var aliases []string
+			if json.Unmarshal([]byte(aliasesRaw), &aliases) == nil {
+				for _, a := range aliases {
+					if a != "" {
+						out[a] = id
+					}
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// LinkComponentVulnerability links an already-cached vulnerability ID to a component PURL without re-fetching details.
+func (s *Store) LinkComponentVulnerability(ctx context.Context, comp DistinctQueryComponent, vulnID string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO component_vulnerabilities (purl, ecosystem, package_name, installed_version, vuln_id, fixed_version)
+		VALUES (?, ?, ?, ?, ?, '')
+		ON CONFLICT(purl, vuln_id) DO NOTHING
+	`, comp.PURL, comp.Ecosystem, comp.Name, comp.Version, vulnID)
+	return err
+}
+
+// UpsertVulnerability stores a vulnerability (auto-tagging CISA KEV status) and links it to a component PURL.
 func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRecord) error {
 	aliasesJSON, _ := json.Marshal(v.Aliases)
 	refsJSON, _ := json.Marshal(v.References)
 	nowStr := time.Now().UTC().Format(time.RFC3339)
+	isKEVInt := 0
+	if v.IsKEV || s.kev.IsKEV(v.ID, v.Aliases) {
+		isKEVInt = 1
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1342,13 +1572,14 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRe
 	defer tx.Rollback()
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO vulnerabilities (id, aliases_json, severity, cvss_score, summary, details, references_json, published_at, source, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO vulnerabilities (id, aliases_json, severity, cvss_score, summary, details, references_json, published_at, source, is_kev, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			aliases_json=excluded.aliases_json, severity=excluded.severity, cvss_score=excluded.cvss_score,
 			summary=excluded.summary, details=excluded.details, references_json=excluded.references_json,
-			published_at=excluded.published_at, source=excluded.source, updated_at=excluded.updated_at
-	`, v.ID, string(aliasesJSON), v.Severity, v.CVSSScore, v.Summary, v.Details, string(refsJSON), v.PublishedAt, v.Source, nowStr)
+			published_at=excluded.published_at, source=excluded.source, is_kev=MAX(vulnerabilities.is_kev, excluded.is_kev),
+			updated_at=excluded.updated_at
+	`, v.ID, string(aliasesJSON), v.Severity, v.CVSSScore, v.Summary, v.Details, string(refsJSON), v.PublishedAt, v.Source, isKEVInt, nowStr)
 	if err != nil {
 		return err
 	}
@@ -1356,11 +1587,138 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRe
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO component_vulnerabilities (purl, ecosystem, package_name, installed_version, vuln_id, fixed_version)
 		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(purl, vuln_id) DO UPDATE SET fixed_version=excluded.fixed_version
+		ON CONFLICT(purl, vuln_id) DO UPDATE SET fixed_version=COALESCE(NULLIF(excluded.fixed_version, ''), component_vulnerabilities.fixed_version)
 	`, v.PURL, v.Ecosystem, v.PackageName, v.InstalledVersion, v.ID, v.FixedVersion)
 	if err != nil {
 		return err
 	}
 
 	return tx.Commit()
+}
+
+// RefreshKEVFlags updates stored is_kev flags in SQLite after a CISA KEV catalog refresh.
+func (s *Store) RefreshKEVFlags(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, aliases_json FROM vulnerabilities WHERE is_kev = 0`)
+	if err != nil {
+		return err
+	}
+	var toMark []string
+	for rows.Next() {
+		var id, aliasesRaw string
+		if rows.Scan(&id, &aliasesRaw) == nil {
+			var aliases []string
+			_ = json.Unmarshal([]byte(aliasesRaw), &aliases)
+			if s.kev.IsKEV(id, aliases) {
+				toMark = append(toMark, id)
+			}
+		}
+	}
+	rows.Close()
+	for _, id := range toMark {
+		_, _ = s.db.ExecContext(ctx, `UPDATE vulnerabilities SET is_kev = 1 WHERE id = ?`, id)
+	}
+	return nil
+}
+
+// PruneResult reports counts removed by PruneStaleData.
+type PruneResult struct {
+	PrunedHosts     int64
+	PrunedSnapshots int64
+	PrunedApps      int64
+}
+
+// PruneStaleData removes expired ephemeral container pods, decommissioned hosts, orphaned apps,
+// and old snapshot history while always retaining the latest snapshot per (app_id, host_id).
+func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRetention time.Duration) (PruneResult, error) {
+	var res PruneResult
+	now := time.Now().UTC()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback()
+
+	// 1. Prune expired ephemeral container/K8s pods
+	if podTTL > 0 {
+		podCutoff := now.Add(-podTTL).Format(time.RFC3339)
+		if r, err := tx.ExecContext(ctx, `
+			DELETE FROM processes WHERE host_id IN (
+				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			)
+		`, podCutoff); err != nil {
+			return res, err
+		} else {
+			_ = r
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM components WHERE host_id IN (
+				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			)
+		`, podCutoff); err != nil {
+			return res, err
+		}
+		if r, err := tx.ExecContext(ctx, `
+			DELETE FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+		`, podCutoff); err != nil {
+			return res, err
+		} else if n, _ := r.RowsAffected(); n > 0 {
+			res.PrunedHosts += n
+		}
+	}
+
+	// 2. Prune stale non-container hosts beyond hostTTL
+	if hostTTL > 0 {
+		hostCutoff := now.Add(-hostTTL).Format(time.RFC3339)
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM processes WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+		`, hostCutoff); err != nil {
+			return res, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM components WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+		`, hostCutoff); err != nil {
+			return res, err
+		}
+		if r, err := tx.ExecContext(ctx, `DELETE FROM hosts WHERE last_seen_at < ?`, hostCutoff); err != nil {
+			return res, err
+		} else if n, _ := r.RowsAffected(); n > 0 {
+			res.PrunedHosts += n
+		}
+	}
+
+	// 3. Remove orphaned apps with zero remaining processes and components
+	if res.PrunedHosts > 0 {
+		if r, err := tx.ExecContext(ctx, `
+			DELETE FROM apps
+			WHERE id NOT IN (SELECT DISTINCT app_id FROM processes)
+			  AND id NOT IN (SELECT DISTINCT app_id FROM components)
+		`); err != nil {
+			return res, err
+		} else if n, _ := r.RowsAffected(); n > 0 {
+			res.PrunedApps = n
+		}
+	}
+
+	// 4. Prune old snapshot history beyond retention (always keeping latest snapshot per app_id+host_id)
+	if snapshotRetention > 0 {
+		snapCutoff := now.Add(-snapshotRetention).Format(time.RFC3339)
+		if r, err := tx.ExecContext(ctx, `
+			DELETE FROM snapshots
+			WHERE collected_at < ?
+			  AND id NOT IN (SELECT MAX(id) FROM snapshots GROUP BY app_id, host_id)
+		`, snapCutoff); err != nil {
+			return res, err
+		} else if n, _ := r.RowsAffected(); n > 0 {
+			res.PrunedSnapshots = n
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return res, err
+	}
+	if res.PrunedSnapshots > 0 || res.PrunedHosts > 0 {
+		_, _ = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum(200)`)
+	}
+	return res, nil
 }
