@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/toni/karon/internal/server"
+	"github.com/toni/karon/internal/version"
 )
 
 func main() {
@@ -29,6 +31,7 @@ func main() {
 	}
 
 	var (
+		showVersion     = flag.Bool("version", false, "Print karon-server version and exit")
 		addr            = flag.String("addr", defaultAddr, "HTTP listen address (defaults to :$PORT or :8080)")
 		dbPath          = flag.String("db", defaultDB, "Path to SQLite database file")
 		apiKey          = flag.String("api-key", os.Getenv("KARON_API_KEY"), "Optional Bearer token required for agent ingestion")
@@ -38,6 +41,10 @@ func main() {
 		cveSyncInterval = flag.Duration("cve-sync-interval", 6*time.Hour, "Periodic OSV.dev/Grype CVE refresh interval (0 to disable)")
 	)
 	flag.Parse()
+	if *showVersion {
+		fmt.Printf("karon-server v%s\n", version.Normalized())
+		return
+	}
 
 	store, err := server.OpenStore(*dbPath)
 	if err != nil {
@@ -99,8 +106,8 @@ func main() {
 		displayURL = "http://localhost" + *addr
 	}
 	go func() {
-		log.Printf("[karon-server] listening on %s (db=%s, web=%q, grype=%v)",
-			displayURL, *dbPath, *webDir, enricher.Status().GrypeAvailable)
+		log.Printf("[karon-server] v%s listening on %s (db=%s, web=%q, grype=%v)",
+			version.Normalized(), displayURL, *dbPath, *webDir, enricher.Status().GrypeAvailable)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("karon-server: listen error: %v", err)
 		}

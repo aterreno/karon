@@ -16,15 +16,16 @@ import (
 
 	"github.com/toni/karon/internal/agent"
 	"github.com/toni/karon/internal/model"
+	"github.com/toni/karon/internal/version"
 )
-
-const agentVersion = "0.3.0"
 
 func main() {
 	// Production safety: keep karon-agent single-core so it never contends with host workloads.
 	runtime.GOMAXPROCS(1)
+	agentVersion := version.Normalized()
 
 	var (
+		showVersion   = flag.Bool("version", false, "Print karon-agent version and exit")
 		configPath    = flag.String("config", "", "Path to YAML agent configuration file")
 		serverURL     = flag.String("server", "", "Override karon-server URL (e.g. http://localhost:8080)")
 		appName       = flag.String("app", "", "Override application name")
@@ -50,6 +51,10 @@ func main() {
 		dryRun          = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 	)
 	flag.Parse()
+	if *showVersion {
+		fmt.Printf("karon-agent v%s\n", agentVersion)
+		return
+	}
 
 	cfg, err := agent.LoadConfig(*configPath)
 	if err != nil {

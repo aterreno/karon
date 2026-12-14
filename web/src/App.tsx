@@ -211,6 +211,12 @@ export default function App() {
             <span>SBOM Format</span>
             <span className="font-mono text-slate-300">CycloneDX 1.5</span>
           </div>
+          <div className="mt-1 flex items-center justify-between">
+            <span>Version</span>
+            <span className="font-mono text-slate-300">
+              v{(overview?.server_version || (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.3.0')).replace(/^v/, '')}
+            </span>
+          </div>
         </div>
       </aside>
 

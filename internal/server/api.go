@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/toni/karon/internal/model"
+	"github.com/toni/karon/internal/version"
 )
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -51,6 +52,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("POST /api/v1/snapshots", s.handleIngestSnapshot)
 	s.mux.HandleFunc("GET /api/v1/overview", s.handleOverview)
@@ -72,9 +74,10 @@ func (s *Server) registerRoutes() {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok",
-		"time":   time.Now().UTC().Format(time.RFC3339),
-		"cve":    s.enricher.Status(),
+		"status":  "ok",
+		"version": version.Normalized(),
+		"time":    time.Now().UTC().Format(time.RFC3339),
+		"cve":     s.enricher.Status(),
 	})
 }
 

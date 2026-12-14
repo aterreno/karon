@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/toni/karon/internal/model"
+	"github.com/toni/karon/internal/version"
 )
 
 const maxManifestReadBytes int64 = 16 << 20 // 16 MB safety cap per manifest/lockfile
@@ -82,7 +83,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		Metadata: model.CycloneDXMetadata{
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
 			Tools: []model.CycloneDXTool{
-				{Vendor: "Karon", Name: "karon-agent", Version: "0.3.0"},
+				{Vendor: "Karon", Name: "karon-agent", Version: version.Normalized()},
 			},
 			Component: &model.CycloneDXComponent{
 				BOMRef:  "app:" + s.cfg.App.Name,

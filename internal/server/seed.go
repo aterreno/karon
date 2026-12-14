@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/toni/karon/internal/model"
+	"github.com/toni/karon/internal/version"
 )
 
 // SeedDemoData populates a realistic industry-agnostic multi-platform enterprise landscape
@@ -18,7 +19,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-k8s-fulfilment-01",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-2 * time.Minute),
 			App: model.AppMeta{
 				Name:         "order-fulfilment-api",
@@ -84,7 +85,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-vmw-warehouse-erp-01",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-3 * time.Minute),
 			App: model.AppMeta{
 				Name:         "warehouse-erp-legacy",
@@ -146,7 +147,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-k8s-storefront-02",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-1 * time.Minute),
 			App: model.AppMeta{
 				Name:         "storefront-web",
@@ -212,7 +213,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-bm-pricing-ml-01",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-4 * time.Minute),
 			App: model.AppMeta{
 				Name:         "pricing-ml-engine",
@@ -292,7 +293,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-k8s-checkout-gw-01",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-90 * time.Second),
 			App: model.AppMeta{
 				Name:         "checkout-gateway",
@@ -357,7 +358,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-docker-loyalty-staging",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-5 * time.Minute),
 			App: model.AppMeta{
 				Name:         "loyalty-bff-api",
@@ -419,7 +420,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-vmw-unmapped-web-04",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-6 * time.Minute),
 			App: model.AppMeta{
 				Name:         "unmapped-vm-web04",
@@ -479,7 +480,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-zosmf-lpar-prod-z15",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-2 * time.Minute),
 			App: model.AppMeta{
 				Name:         "core-ledger-cics",
@@ -598,7 +599,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-aix-erp01",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-4 * time.Minute),
 			App: model.AppMeta{
 				Name:         "erp-order-aix",
@@ -659,7 +660,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-esxi-dc2-hv01",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-2 * time.Minute),
 			App: model.AppMeta{
 				Name:         "vmware-virtualization",
@@ -717,7 +718,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-aws-lambda-123456789012-eu-west-2",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-3 * time.Minute),
 			App: model.AppMeta{
 				Name:         "serverless-webhooks-aws",
@@ -791,7 +792,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-gcp-serverless-retail-prod-europe-west2",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-3 * time.Minute),
 			App: model.AppMeta{
 				Name:         "gcp-fulfilment-functions",
@@ -846,7 +847,7 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		{
 			SchemaVersion: "1.0",
 			AgentID:       "karon-azure-functions-00001111-222",
-			AgentVersion:  "0.2.0",
+			AgentVersion:  version.Normalized(),
 			CollectedAt:   now.Add(-4 * time.Minute),
 			App: model.AppMeta{
 				Name:         "azure-billing-functions",

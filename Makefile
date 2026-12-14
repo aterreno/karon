@@ -1,24 +1,27 @@
+VERSION ?= $(shell (git describe --tags --abbrev=0 2>/dev/null || cat VERSION) | sed 's/^v//')
+LDFLAGS := -s -w -X github.com/toni/karon/internal/version.Version=$(VERSION)
+
 .PHONY: build build-go build-linux build-aix build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
 build-go:
-	go build -o bin/karon-agent ./cmd/karon-agent
-	go build -o bin/karon-server ./cmd/karon-server
+	go build -ldflags="$(LDFLAGS)" -o bin/karon-agent ./cmd/karon-agent
+	go build -ldflags="$(LDFLAGS)" -o bin/karon-server ./cmd/karon-server
 
 # Static zero-CGO Linux binaries (zero glibc dependency — x86_64, ARM64, IBM Z s390x, IBM Power ppc64le)
 build-linux:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o bin/karon-agent-linux-amd64 ./cmd/karon-agent
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o bin/karon-agent-linux-arm64 ./cmd/karon-agent
-	CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build -ldflags="-s -w" -o bin/karon-agent-linux-s390x ./cmd/karon-agent
-	CGO_ENABLED=0 GOOS=linux GOARCH=ppc64le go build -ldflags="-s -w" -o bin/karon-agent-linux-ppc64le ./cmd/karon-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o bin/karon-agent-linux-amd64 ./cmd/karon-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="$(LDFLAGS)" -o bin/karon-agent-linux-arm64 ./cmd/karon-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build -ldflags="$(LDFLAGS)" -o bin/karon-agent-linux-s390x ./cmd/karon-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=ppc64le go build -ldflags="$(LDFLAGS)" -o bin/karon-agent-linux-ppc64le ./cmd/karon-agent
 
 # IBM AIX 7.2+ Power binary (ppc64)
 build-aix:
-	CGO_ENABLED=0 GOOS=aix GOARCH=ppc64 go build -ldflags="-s -w" -o bin/karon-agent-aix-ppc64 ./cmd/karon-agent
+	CGO_ENABLED=0 GOOS=aix GOARCH=ppc64 go build -ldflags="$(LDFLAGS)" -o bin/karon-agent-aix-ppc64 ./cmd/karon-agent
 
 build-web:
-	npm --prefix web run build
+	VITE_KARON_VERSION=$(VERSION) npm --prefix web run build
 
 test: test-go test-web
 

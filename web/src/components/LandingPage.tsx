@@ -155,6 +155,11 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
   const [copied, setCopied] = useState(false);
 
   const activeSnippet = QUICKSTART_TABS.find((t) => t.id === qsTab) || QUICKSTART_TABS[0];
+  const appVersion = (
+    overview?.server_version ||
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
+    '0.3.0'
+  ).replace(/^v/, '');
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(activeSnippet.cmd).then(() => {
@@ -178,7 +183,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold tracking-tight text-white">KARON</span>
               <span className="hidden rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">
-                v0.3 · Apache-2.0
+                v{appVersion} · Apache-2.0
               </span>
             </div>
           </div>

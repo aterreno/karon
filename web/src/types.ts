@@ -25,6 +25,7 @@ export interface AppSummary {
 }
 
 export interface OverviewResponse {
+  server_version?: string;
   total_apps: number;
   total_hosts: number;
   total_processes: number;

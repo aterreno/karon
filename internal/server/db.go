@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/toni/karon/internal/model"
+	"github.com/toni/karon/internal/version"
 	_ "modernc.org/sqlite"
 )
 
@@ -356,6 +357,7 @@ type CountItem struct {
 }
 
 type OverviewResponse struct {
+	ServerVersion      string         `json:"server_version,omitempty"`
 	TotalApps          int            `json:"total_apps"`
 	TotalHosts         int            `json:"total_hosts"`
 	TotalProcesses     int            `json:"total_processes"`
@@ -533,6 +535,7 @@ type AppDetailResponse struct {
 // GetOverview returns org-wide landscape KPIs and charts.
 func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 	ov := &OverviewResponse{
+		ServerVersion:  version.Normalized(),
 		SeverityCounts: map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0},
 	}
 
@@ -833,7 +836,7 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 		Version:     1,
 		Metadata: model.CycloneDXMetadata{
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
-			Tools:     []model.CycloneDXTool{{Vendor: "Karon", Name: "karon-server", Version: "0.2.0"}},
+			Tools:     []model.CycloneDXTool{{Vendor: "Karon", Name: "karon-server", Version: version.Normalized()}},
 			Component: &model.CycloneDXComponent{
 				Type:    "application",
 				Name:    name,
