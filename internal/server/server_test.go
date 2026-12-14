@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -171,7 +172,10 @@ func TestAgentEndToEndGzipAndSPA(t *testing.T) {
 	_, _ = gz.Write(raw)
 	_ = gz.Close()
 
-	webDir := filepath.Join("..", "..", "web", "dist")
+	webDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><title>Karon</title>"), 0o600); err != nil {
+		t.Fatalf("write test index.html: %v", err)
+	}
 	srv := NewServer(store, NewCVEEnricher(store), "", webDir)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/snapshots", &gzBuf)
@@ -198,12 +202,14 @@ func TestAgentEndToEndGzipAndSPA(t *testing.T) {
 		t.Fatalf("unexpected app detail: app=%+v hosts=%d", detail.App, len(detail.Hosts))
 	}
 
-	// Verify built React UI is served at /
-	reqUI := httptest.NewRequest(http.MethodGet, "/", nil)
-	recUI := httptest.NewRecorder()
-	srv.ServeHTTP(recUI, reqUI)
-	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "Karon") {
-		t.Fatalf("expected built index.html at /, got status=%d", recUI.Code)
+	// Verify SPA index.html is served at / and /app fallback
+	for _, route := range []string{"/", "/app"} {
+		reqUI := httptest.NewRequest(http.MethodGet, route, nil)
+		recUI := httptest.NewRecorder()
+		srv.ServeHTTP(recUI, reqUI)
+		if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "Karon") {
+			t.Fatalf("expected index.html at %s, got status=%d", route, recUI.Code)
+		}
 	}
 }
 
