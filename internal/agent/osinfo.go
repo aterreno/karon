@@ -53,6 +53,18 @@ func CollectHostInfo() model.HostInfo {
 	// Detect runtime environment (Kubernetes, Docker, VMware, Cloud, Bare Metal, macOS)
 	detectPlatform(&info)
 
+	// In Docker/Kubernetes containers, gopsutil's HostID may reflect the shared hypervisor/host VM UUID;
+	// use container/pod identity so each container gets its own distinct host record.
+	if info.Platform == "docker" || info.Platform == "kubernetes" {
+		if info.K8sPod != "" {
+			info.MachineID = info.K8sNamespace + "/" + info.K8sPod
+		} else if info.ContainerID != "" {
+			info.MachineID = info.ContainerID
+		} else {
+			info.MachineID = info.Hostname
+		}
+	}
+
 	// Collect non-loopback IPv4 addresses
 	info.IPAddresses = collectIPAddresses()
 

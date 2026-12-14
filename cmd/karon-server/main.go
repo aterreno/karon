@@ -62,6 +62,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Warm up Anchore Grype vulnerability DB asynchronously on startup (if installed & enabled)
+	enricher.WarmupGrypeDB(ctx)
+
 	// Background periodic CVE sync
 	if *cveSyncInterval > 0 {
 		go func() {

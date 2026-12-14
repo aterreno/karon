@@ -393,3 +393,47 @@ func createSyntheticJar(t *testing.T, jarPath string, entries []string) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadFileCappedAndCacheReset(t *testing.T) {
+	dir := t.TempDir()
+	small := filepath.Join(dir, "small.json")
+	big := filepath.Join(dir, "big.json")
+	_ = os.WriteFile(small, []byte(`{"ok":true}`), 0o600)
+	_ = os.WriteFile(big, bytes.Repeat([]byte("a"), 2048), 0o600)
+
+	if data, err := readFileCapped(small, 1024); err != nil || len(data) == 0 {
+		t.Fatalf("expected small file read to succeed, got err=%v", err)
+	}
+	if _, err := readFileCapped(big, 1024); err == nil {
+		t.Fatal("expected oversized file read to be rejected by safety cap")
+	}
+
+	c := NewProcessCrawler(DefaultConfig())
+	c.versionCache["test"] = versionResult{version: "1.0.0"}
+	c.ResetCaches()
+	if len(c.versionCache) != 0 || len(c.goInfoCache) != 0 {
+		t.Fatal("expected ResetCaches to empty caches")
+	}
+}
+
+func TestParseSyftCycloneDX16(t *testing.T) {
+	// Real Syft v1.18.1 CycloneDX 1.6 JSON (note metadata.tools is an object, not an array)
+	sample := `{
+		"bomFormat": "CycloneDX",
+		"specVersion": "1.6",
+		"metadata": {
+			"tools": { "components": [{ "name": "syft", "version": "1.18.1" }] }
+		},
+		"components": [
+			{ "type": "library", "name": "axios", "version": "1.5.1", "purl": "pkg:npm/axios@1.5.1" },
+			{ "type": "library", "name": "lodash", "version": "4.17.20", "purl": "pkg:npm/lodash@4.17.20" }
+		]
+	}`
+	comps := parseSyftCycloneDX([]byte(sample), "/srv/demo-node-api")
+	if len(comps) != 2 {
+		t.Fatalf("expected 2 Syft CycloneDX 1.6 components, got %d", len(comps))
+	}
+	if comps[0].GetProperty("karon:scanner") != "syft" || comps[0].GetProperty("karon:source_dir") != "/srv/demo-node-api" {
+		t.Fatalf("missing karon properties on parsed Syft component: %+v", comps[0])
+	}
+}

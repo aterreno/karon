@@ -44,6 +44,12 @@ func NewProcessCrawler(cfg *Config) *ProcessCrawler {
 	}
 }
 
+// ResetCaches clears binary version and Go buildinfo caches to bound memory over multi-month daemon runs.
+func (c *ProcessCrawler) ResetCaches() {
+	c.versionCache = make(map[string]versionResult)
+	c.goInfoCache = make(map[string]*buildinfo.BuildInfo)
+}
+
 // Crawl discovers all running application runtimes and services on the host.
 func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 	procs, err := process.Processes()
@@ -80,6 +86,14 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 		info := c.classifyProcess(p.Pid, name, exe, args, cmdline, cwd)
 		if info == nil {
 			continue
+		}
+
+		// Cross-container fallback (K8s hostPID / Docker sidecar): if interpreter binary isn't
+		// directly executable from our mount namespace, read official container env version vars.
+		if info.RuntimeVersion == "" {
+			if envs, err := p.Environ(); err == nil {
+				applyEnvVersionFallback(info, envs)
+			}
 		}
 
 		if ppid, err := p.Ppid(); err == nil {
@@ -418,7 +432,7 @@ func (c *ProcessCrawler) inspectNode(pi *model.ProcessInfo, runtimeName string, 
 }
 
 func detectNodeFramework(pkgJSONPath string) string {
-	data, err := os.ReadFile(pkgJSONPath)
+	data, err := readFileCapped(pkgJSONPath, 2<<20)
 	if err != nil {
 		return ""
 	}
@@ -729,4 +743,43 @@ func truncate(s string, max int) string {
 		return s
 	}
 	return s[:max]
+}
+
+func applyEnvVersionFallback(pi *model.ProcessInfo, envs []string) {
+	kv := make(map[string]string, len(envs))
+	for _, e := range envs {
+		if k, v, ok := strings.Cut(e, "="); ok {
+			kv[k] = v
+		}
+	}
+	var raw string
+	switch pi.Runtime {
+	case "nodejs":
+		raw = kv["NODE_VERSION"]
+	case "python":
+		raw = kv["PYTHON_VERSION"]
+	case "java", "kotlin":
+		raw = kv["JAVA_VERSION"]
+	case "go":
+		raw = kv["GOLANG_VERSION"]
+	case "php":
+		raw = kv["PHP_VERSION"]
+	case "ruby":
+		raw = kv["RUBY_VERSION"]
+	case "dotnet":
+		raw = kv["DOTNET_VERSION"]
+	case "nginx":
+		raw = kv["NGINX_VERSION"]
+	}
+	if raw != "" {
+		ver := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+		if m := reSemver.FindStringSubmatch(ver); len(m) == 2 {
+			pi.RuntimeVersion = m[1]
+		} else {
+			pi.RuntimeVersion = ver
+		}
+		if pi.RuntimeDetail == "" {
+			pi.RuntimeDetail = pi.Runtime + " " + ver + " (container env)"
+		}
+	}
 }

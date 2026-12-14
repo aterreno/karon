@@ -6,8 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math/rand"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -18,6 +21,9 @@ import (
 const agentVersion = "0.2.0"
 
 func main() {
+	// Production safety: keep karon-agent single-core so it never contends with host workloads.
+	runtime.GOMAXPROCS(1)
+
 	var (
 		configPath = flag.String("config", "", "Path to YAML agent configuration file")
 		serverURL  = flag.String("server", "", "Override karon-server URL (e.g. http://localhost:8080)")
@@ -57,7 +63,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	scanCount := 0
 	runScan := func() {
+		scanCount++
+		if scanCount%20 == 0 {
+			crawler.ResetCaches()
+		}
+
 		log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
 
 		hostInfo := agent.CollectHostInfo()
@@ -94,9 +106,12 @@ func main() {
 
 		if err := client.Submit(ctx, snap); err != nil {
 			log.Printf("[karon-agent] submit failed: %v", err)
-			return
+		} else {
+			log.Printf("[karon-agent] submitted snapshot to %s successfully", cfg.ServerURL)
 		}
-		log.Printf("[karon-agent] submitted snapshot to %s successfully", cfg.ServerURL)
+
+		// Return transient scan buffers to the OS to keep idle RSS low
+		debug.FreeOSMemory()
 	}
 
 	runScan()
@@ -104,17 +119,33 @@ func main() {
 		return
 	}
 
-	fmt.Fprintf(os.Stderr, "[karon-agent] daemon running; scanning every %s (Ctrl+C to stop)\n", cfg.Interval)
-	ticker := time.NewTicker(cfg.Interval)
-	defer ticker.Stop()
+	fmt.Fprintf(os.Stderr, "[karon-agent] daemon running; scanning every ~%s (±15%% jitter, GOMAXPROCS=1)\n", cfg.Interval)
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	timer := time.NewTimer(jitterDuration(cfg.Interval, rng))
+	defer timer.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			log.Printf("[karon-agent] shutting down cleanly")
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			runScan()
+			timer.Reset(jitterDuration(cfg.Interval, rng))
 		}
 	}
+}
+
+func jitterDuration(base time.Duration, rng *rand.Rand) time.Duration {
+	if base <= 0 {
+		return 60 * time.Second
+	}
+	// ±15% jitter avoids fleet-wide thundering herds on karon-server
+	spread := float64(base) * 0.15
+	offset := (rng.Float64()*2 - 1) * spread
+	d := time.Duration(float64(base) + offset)
+	if d < time.Second {
+		return time.Second
+	}
+	return d
 }

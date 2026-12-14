@@ -1,0 +1,12 @@
+#cloud-config
+# VMware vSphere / ESXi / OVA Cloud-Init snippet for Karon read-only runtime discovery agent.
+# Attach via vSphere Guest Customization (guestinfo.userdata) or OVA OVF properties.
+
+runcmd:
+  - |
+    curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \
+      KARON_SERVER_URL="https://karon.internal:8080" \
+      KARON_ENV="prod" \
+      KARON_TEAM="infrastructure" \
+      KARON_INTERVAL="300s" \
+      sh

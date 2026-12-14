@@ -101,9 +101,24 @@ fi
 
 case "$MODE" in
   systemd)
-    cat >/etc/systemd/system/karon-agent.service <<'EOF'
+    # Create dedicated unprivileged karon user where useradd is available
+    RUN_USER="root"
+    CAP_LINES=""
+    if command -v useradd >/dev/null 2>&1; then
+      if ! id -u karon >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /sbin/nologin karon 2>/dev/null || true
+      fi
+      if id -u karon >/dev/null 2>&1; then
+        chown root:karon /etc/karon /etc/karon/agent.yaml 2>/dev/null || true
+        RUN_USER="karon"
+        CAP_LINES="AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
+      fi
+    fi
+
+    cat >/etc/systemd/system/karon-agent.service <<EOF
 [Unit]
-Description=Karon Runtime & SBOM Discovery Agent
+Description=Karon Runtime & SBOM Discovery Agent (Read-Only)
 After=network-online.target
 Wants=network-online.target
 
@@ -111,17 +126,25 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/local/bin/karon-agent --config /etc/karon/agent.yaml
 Restart=always
-RestartSec=10
-User=root
+RestartSec=15
+User=${RUN_USER}
+${CAP_LINES}
 NoNewPrivileges=true
+ProtectSystem=strict
 ProtectHome=read-only
+PrivateTmp=true
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=10%
+MemoryHigh=96M
+MemoryMax=128M
 
 [Install]
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
     systemctl enable --now karon-agent
-    echo "==> Started karon-agent systemd service (check logs: journalctl -u karon-agent -f)"
+    echo "==> Started hardened karon-agent systemd service (user=${RUN_USER}, CPUQuota=10%, MemoryMax=128M)"
     ;;
   cron)
     mkdir -p /etc/cron.d

@@ -25,6 +25,7 @@ type CVEEnricher struct {
 	grypeAvailable bool
 	grypeEnabled   bool
 	mu             sync.Mutex
+	grypeMu        sync.Mutex
 	syncing        bool
 	lastSyncAt     time.Time
 	lastSyncCount  int
@@ -71,7 +72,50 @@ func (e *CVEEnricher) Status() SyncStatus {
 	return st
 }
 
-// SyncAll queries Anchore Grype (when installed & enabled) and OSV.dev for every distinct component PURL stored in Karon.
+// WarmupGrypeDB asynchronously downloads/updates the Grype vulnerability DB once on startup
+// so subsequent SBOM scans execute cleanly in milliseconds without lock contention.
+func (e *CVEEnricher) WarmupGrypeDB(ctx context.Context) {
+	e.mu.Lock()
+	enabled := e.grypeAvailable && e.grypeEnabled
+	e.mu.Unlock()
+	if !enabled {
+		return
+	}
+	go func() {
+		e.grypeMu.Lock()
+		defer e.grypeMu.Unlock()
+		log.Printf("[cve-enricher] warming up Anchore Grype vulnerability DB...")
+		cmdCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		if out, err := exec.CommandContext(cmdCtx, "grype", "db", "update", "-q").CombinedOutput(); err != nil {
+			log.Printf("[cve-enricher] Grype DB warmup warning: %v (%s)", err, truncateStr(strings.TrimSpace(string(out)), 200))
+		} else {
+			log.Printf("[cve-enricher] Anchore Grype DB ready")
+		}
+	}()
+}
+
+// TriggerAsyncSync starts a debounced background CVE sync (skips if already running or synced within 30s).
+func (e *CVEEnricher) TriggerAsyncSync() {
+	e.mu.Lock()
+	if e.syncing || (!e.lastSyncAt.IsZero() && time.Since(e.lastSyncAt) < 30*time.Second) {
+		e.mu.Unlock()
+		return
+	}
+	e.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		if n, err := e.SyncAll(ctx); err != nil {
+			log.Printf("[karon-server] background CVE sync note: %v", err)
+		} else if n > 0 {
+			log.Printf("[karon-server] background CVE sync enriched %d vulnerability links", n)
+		}
+	}()
+}
+
+// SyncAll queries OSV.dev and Anchore Grype (when installed & enabled) for every distinct component PURL stored in Karon.
 func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	e.mu.Lock()
 	if e.syncing {
@@ -100,7 +144,17 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	totalMatched := 0
 	var warnings []string
 
-	// 1. Anchore Grype (excels at RHEL/Ubuntu/Debian/Alpine distro advisories + NVD/GHSA offline matching)
+	// 1. OSV.dev Batch API first (fast, ~1-2s, never blocked by Grype DB hydration)
+	osvCtx, osvCancel := context.WithTimeout(ctx, 45*time.Second)
+	osvMatched, osvErr := e.syncWithOSV(osvCtx, comps)
+	osvCancel()
+	totalMatched += osvMatched
+	if osvErr != nil {
+		log.Printf("[cve-enricher] OSV.dev sync warning: %v", osvErr)
+		warnings = append(warnings, osvErr.Error())
+	}
+
+	// 2. Anchore Grype (serialized via grypeMu; excels at RHEL/Ubuntu/Debian/Alpine distro advisories + NVD)
 	if useGrype {
 		bom := buildConsolidatedBOM(comps)
 		gCount, gErr := e.EnrichSBOMWithGrype(ctx, bom)
@@ -109,14 +163,6 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 			log.Printf("[cve-enricher] Grype sync warning: %v", gErr)
 			warnings = append(warnings, "grype: "+gErr.Error())
 		}
-	}
-
-	// 2. OSV.dev Batch API (real-time language ecosystem advisories)
-	osvMatched, osvErr := e.syncWithOSV(ctx, comps)
-	totalMatched += osvMatched
-	if osvErr != nil {
-		log.Printf("[cve-enricher] OSV.dev sync warning: %v", osvErr)
-		warnings = append(warnings, osvErr.Error())
 	}
 
 	e.mu.Lock()
@@ -155,11 +201,15 @@ func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.Cyclone
 	if !enabled || len(bom.Components) == 0 {
 		return 0, nil
 	}
+
+	e.grypeMu.Lock()
+	defer e.grypeMu.Unlock()
+
 	raw, err := json.Marshal(bom)
 	if err != nil {
 		return 0, err
 	}
-	cmdCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, "grype", "sbom:stdin", "-o", "json", "-q")

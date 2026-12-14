@@ -1,5 +1,5 @@
 [Unit]
-Description=Karon Runtime & SBOM Discovery Agent
+Description=Karon Runtime & SBOM Discovery Agent (Read-Only)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,11 +7,25 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/local/bin/karon-agent --config /etc/karon/agent.yaml
 Restart=always
-RestartSec=10
-# Needs read access to /proc/<pid> of application processes
-User=root
+RestartSec=15
+
+# Least-privilege execution: read-only /proc inspection without full root privileges
+# (Create system user with: useradd --system --no-create-home --shell /usr/sbin/nologin karon)
+User=karon
+Group=karon
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 NoNewPrivileges=true
+ProtectSystem=strict
 ProtectHome=read-only
+PrivateTmp=true
+
+# Strict resource ceilings so karon-agent can never contend with production workloads
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=10%
+MemoryHigh=96M
+MemoryMax=128M
 
 [Install]
 WantedBy=multi-user.target

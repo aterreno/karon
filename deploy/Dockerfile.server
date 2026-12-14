@@ -15,7 +15,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/karon-server ./cmd/karon-server
 
-FROM anchore/grype:v0.86.1 AS grype
+FROM anchore/grype:latest AS grype
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata && mkdir -p /data

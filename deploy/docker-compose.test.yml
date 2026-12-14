@@ -8,7 +8,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.server
     ports:
-      - "8080:8080"
+      - "${KARON_PORT:-8080}:8080"
     environment:
       KARON_ENABLE_GRYPE: "true"
       KARON_SEED_DEMO: "true"
@@ -43,13 +43,15 @@ services:
       - karon-server
       - demo-node-api
     pid: "service:demo-node-api"
+    cap_add:
+      - SYS_PTRACE
     volumes:
       - ../testenv/apps/demo-node-api:/srv/demo-node-api:ro
     environment:
       KARON_SERVER_URL: "http://karon-server:8080"
       KARON_APP_NAME: "demo-node-api"
       KARON_ENV: "docker-lab"
-      KARON_TEAM: "digital-channels"
+      KARON_TEAM: "digital-experience"
       KARON_INTERVAL: "30s"
 
   karon-agent-python:
@@ -60,11 +62,13 @@ services:
       - karon-server
       - demo-python-svc
     pid: "service:demo-python-svc"
+    cap_add:
+      - SYS_PTRACE
     volumes:
       - ../testenv/apps/demo-python-svc:/srv/demo-python-svc:ro
     environment:
       KARON_SERVER_URL: "http://karon-server:8080"
       KARON_APP_NAME: "demo-python-svc"
       KARON_ENV: "docker-lab"
-      KARON_TEAM: "risk-analytics"
+      KARON_TEAM: "data-science"
       KARON_INTERVAL: "30s"

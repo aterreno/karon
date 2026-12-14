@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,6 +21,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/toni/karon/internal/model"
 )
+
+const maxManifestReadBytes int64 = 16 << 20 // 16 MB safety cap per manifest/lockfile
 
 var (
 	reReqLine = regexp.MustCompile(`^([A-Za-z0-9_.\-]+)\s*==\s*([A-Za-z0-9_.\-+]+)`)
@@ -191,20 +194,22 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 			if scannedDirs[dir] || len(scannedDirs) >= s.cfg.Scan.MaxSBOMDirs {
 				continue
 			}
-			if !dirExists(dir) {
+			accessDir := resolveAccessibleDir(p.PID, dir)
+			if accessDir == "" {
 				continue
 			}
 			scannedDirs[dir] = true
 			scannedPaths = append(scannedPaths, dir)
 
+			var dirComps []model.CycloneDXComponent
 			if s.syftAvailable {
-				for _, c := range s.runSyft("dir:"+dir, dir) {
-					addComp(c)
-				}
-			} else {
-				for _, c := range extractNativeDirDeps(dir) {
-					addComp(c)
-				}
+				dirComps = s.runSyft("dir:"+accessDir, dir)
+			}
+			if len(dirComps) == 0 {
+				dirComps = extractNativeDirDeps(accessDir, dir)
+			}
+			for _, c := range dirComps {
+				addComp(c)
 			}
 		}
 	}
@@ -225,17 +230,46 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 	return bom, info
 }
 
+// resolveAccessibleDir returns dir if readable directly, or falls back to /proc/<pid>/root<dir>
+// on Linux when running as a hostPID Kubernetes DaemonSet or Docker sidecar.
+func resolveAccessibleDir(pid int32, dir string) string {
+	if dirExists(dir) {
+		return dir
+	}
+	if runtime.GOOS == "linux" && pid > 0 && filepath.IsAbs(dir) {
+		procDir := filepath.Join(fmt.Sprintf("/proc/%d/root", pid), dir)
+		if dirExists(procDir) {
+			return procDir
+		}
+	}
+	return ""
+}
+
 func (s *SBOMCollector) runSyft(target string, sourceDir string) []model.CycloneDXComponent {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, s.cfg.Scan.SyftPath, target, "-o", "cyclonedx-json", "-q")
+	var cmd *exec.Cmd
+	if niceBin, err := exec.LookPath("nice"); err == nil {
+		cmd = exec.CommandContext(ctx, niceBin, "-n", "19", s.cfg.Scan.SyftPath, target, "-o", "cyclonedx-json", "-q")
+	} else {
+		cmd = exec.CommandContext(ctx, s.cfg.Scan.SyftPath, target, "-o", "cyclonedx-json", "-q")
+	}
+	cmd.Env = append(os.Environ(), "GOMAXPROCS=1")
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
 		return nil
 	}
 
-	var parsed model.CycloneDXBOM
+	return parseSyftCycloneDX(out, sourceDir)
+}
+
+// parseSyftCycloneDX parses components from Syft CycloneDX 1.4, 1.5, and 1.6 JSON outputs
+// (ignoring schema differences in metadata.tools between 1.5 arrays and 1.6 objects).
+func parseSyftCycloneDX(out []byte, sourceDir string) []model.CycloneDXComponent {
+	var parsed struct {
+		Components []model.CycloneDXComponent `json:"components"`
+	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
 		return nil
 	}
@@ -253,6 +287,18 @@ func (s *SBOMCollector) runSyft(target string, sourceDir string) []model.Cyclone
 		comps = append(comps, c)
 	}
 	return comps
+}
+
+func readFileCapped(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > maxBytes {
+		return nil, fmt.Errorf("file %s exceeds %d byte safety limit", path, maxBytes)
+	}
+	return io.ReadAll(io.LimitReader(f, maxBytes+1))
 }
 
 // --- Native Fallback Extractors (zero external binaries required) ---
@@ -286,36 +332,36 @@ func extractGoBinaryDeps(exePath, sourceDir string) []model.CycloneDXComponent {
 	return comps
 }
 
-func extractNativeDirDeps(dir string) []model.CycloneDXComponent {
+func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 	var comps []model.CycloneDXComponent
 
 	// Node.js: prefer package-lock.json, fall back to package.json
-	if lockPath := filepath.Join(dir, "package-lock.json"); fileExists(lockPath) {
-		comps = append(comps, extractPackageLock(lockPath, dir)...)
-	} else if pkgPath := filepath.Join(dir, "package.json"); fileExists(pkgPath) {
-		comps = append(comps, extractPackageJSON(pkgPath, dir)...)
+	if lockPath := filepath.Join(accessDir, "package-lock.json"); fileExists(lockPath) {
+		comps = append(comps, extractPackageLock(lockPath, logicalDir)...)
+	} else if pkgPath := filepath.Join(accessDir, "package.json"); fileExists(pkgPath) {
+		comps = append(comps, extractPackageJSON(pkgPath, logicalDir)...)
 	}
 
 	// Python: requirements.txt
-	if reqPath := filepath.Join(dir, "requirements.txt"); fileExists(reqPath) {
-		comps = append(comps, extractRequirementsTxt(reqPath, dir)...)
+	if reqPath := filepath.Join(accessDir, "requirements.txt"); fileExists(reqPath) {
+		comps = append(comps, extractRequirementsTxt(reqPath, logicalDir)...)
 	}
 
 	// Java / Kotlin: pom.xml
-	if pomPath := filepath.Join(dir, "pom.xml"); fileExists(pomPath) {
-		comps = append(comps, extractPomXML(pomPath, dir)...)
+	if pomPath := filepath.Join(accessDir, "pom.xml"); fileExists(pomPath) {
+		comps = append(comps, extractPomXML(pomPath, logicalDir)...)
 	}
 
 	// Go: go.mod
-	if gomodPath := filepath.Join(dir, "go.mod"); fileExists(gomodPath) {
-		comps = append(comps, extractGoMod(gomodPath, dir)...)
+	if gomodPath := filepath.Join(accessDir, "go.mod"); fileExists(gomodPath) {
+		comps = append(comps, extractGoMod(gomodPath, logicalDir)...)
 	}
 
 	return comps
 }
 
 func extractPackageLock(lockPath, sourceDir string) []model.CycloneDXComponent {
-	data, err := os.ReadFile(lockPath)
+	data, err := readFileCapped(lockPath, maxManifestReadBytes)
 	if err != nil {
 		return nil
 	}
@@ -376,7 +422,7 @@ func extractPackageLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 }
 
 func extractPackageJSON(pkgPath, sourceDir string) []model.CycloneDXComponent {
-	data, err := os.ReadFile(pkgPath)
+	data, err := readFileCapped(pkgPath, maxManifestReadBytes)
 	if err != nil {
 		return nil
 	}
@@ -441,7 +487,7 @@ func extractRequirementsTxt(reqPath, sourceDir string) []model.CycloneDXComponen
 }
 
 func extractPomXML(pomPath, sourceDir string) []model.CycloneDXComponent {
-	data, err := os.ReadFile(pomPath)
+	data, err := readFileCapped(pomPath, maxManifestReadBytes)
 	if err != nil {
 		return nil
 	}

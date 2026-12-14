@@ -2,7 +2,6 @@ package server
 
 import (
 	"compress/gzip"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -121,19 +120,8 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[karon-server] ingested snapshot agent=%s app=%s host=%s procs=%d components=%d",
 		snap.AgentID, appID, snap.Host.Hostname, len(snap.Processes), len(snap.SBOM.Components))
 
-	// Trigger background CVE enrichment (Grype if available + OSV.dev)
-	go func(bom model.CycloneDXBOM) {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		if _, err := s.enricher.EnrichSBOMWithGrype(ctx, bom); err != nil {
-			log.Printf("[karon-server] grype enrich note: %v", err)
-		}
-		if n, err := s.enricher.SyncAll(ctx); err != nil {
-			log.Printf("[karon-server] osv sync error: %v", err)
-		} else if n > 0 {
-			log.Printf("[karon-server] osv enriched %d vulnerability links", n)
-		}
-	}(snap.SBOM)
+	// Trigger debounced background CVE enrichment (OSV.dev + serialized Grype)
+	s.enricher.TriggerAsyncSync()
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":     "accepted",
