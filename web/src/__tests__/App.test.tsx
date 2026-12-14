@@ -155,6 +155,14 @@ beforeEach(() => {
           headers: { 'Content-Type': 'application/json' },
         });
       if (url.includes('/api/v1/overview')) return ok(mockOverview);
+      if (url.includes('/api/v1/apps/'))
+        return ok({
+          app: mockOverview.top_vulnerable_apps[0],
+          hosts: null,
+          processes: [],
+          components: null,
+          vulnerabilities: null,
+        });
       if (url.includes('/api/v1/apps')) return ok(mockOverview.top_vulnerable_apps);
       if (url.includes('/api/v1/runtimes')) return ok(mockRuntimes);
       if (url.includes('/api/v1/legacy')) return ok(mockLegacy);
@@ -247,6 +255,19 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     await waitFor(() => {
       expect(screen.getByText('Retail Banking')).toBeInTheDocument();
       expect(screen.getByText('payments-api')).toBeInTheDocument();
+    });
+  });
+
+  it('opens AppDetailPage safely even when vulnerabilities/hosts/components are null', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('payments-api'));
+
+    fireEvent.click(screen.getByText('payments-api'));
+    await waitFor(() => {
+      expect(screen.getByText('Application Deep Dive')).toBeInTheDocument();
+      expect(screen.getByText('Vulnerabilities (0)')).toBeInTheDocument();
+      expect(screen.getByText('Hosts & OS (0)')).toBeInTheDocument();
     });
   });
 });

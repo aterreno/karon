@@ -111,7 +111,7 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
 
                   <div>
                     <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      Org Blast Radius ({v.blast_radius.length} affected deployments)
+                      Org Blast Radius ({(v.blast_radius || []).length} affected deployments)
                     </h4>
                     <div className="overflow-x-auto rounded-lg border border-slate-800">
                       <table className="w-full text-left text-xs">

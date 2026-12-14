@@ -43,7 +43,11 @@ export function AppDetailPage({ appId, onBack }: Props) {
     );
   }
 
-  const { app, hosts = [], processes = [], components = [], vulnerabilities = [] } = detail;
+  const { app } = detail;
+  const hosts = detail.hosts ?? [];
+  const processes = detail.processes ?? [];
+  const components = detail.components ?? [];
+  const vulnerabilities = detail.vulnerabilities ?? [];
 
   return (
     <div className="space-y-6">
@@ -128,7 +132,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
                       Ports: {p.listening_ports.join(', ')}
                     </span>
                   )}
-                  <span>{p.memory_rss_mb.toFixed(0)} MB RSS</span>
+                  <span>{(p.memory_rss_mb ?? 0).toFixed(0)} MB RSS</span>
                 </div>
               </div>
 
@@ -258,7 +262,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
               <div className="mt-2 space-y-1 text-slate-400">
                 <div>OS: <span className="text-slate-200">{h.os_name} {h.os_version}</span></div>
                 <div>Kernel: <span className="font-mono text-slate-300">{h.kernel_version || '—'}</span> ({h.arch})</div>
-                <div>Hardware: <span className="text-slate-300">{h.cpus} vCPU · {(h.memory_mb / 1024).toFixed(1)} GB RAM</span></div>
+                <div>Hardware: <span className="text-slate-300">{h.cpus ?? 0} vCPU · {((h.memory_mb ?? 0) / 1024).toFixed(1)} GB RAM</span></div>
                 {h.k8s_namespace && (
                   <div>Kubernetes: <span className="font-mono text-sky-300">{h.k8s_namespace}/{h.k8s_pod}</span></div>
                 )}

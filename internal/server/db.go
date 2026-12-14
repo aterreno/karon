@@ -636,12 +636,12 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 }
 
 func (s *Store) queryCounts(ctx context.Context, q string) []CountItem {
+	items := []CountItem{}
 	rows, err := s.db.QueryContext(ctx, q)
 	if err != nil {
-		return nil
+		return items
 	}
 	defer rows.Close()
-	var items []CountItem
 	for rows.Next() {
 		var it CountItem
 		if err := rows.Scan(&it.Label, &it.Count); err == nil {
@@ -676,7 +676,7 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 	}
 	defer rows.Close()
 
-	var apps []AppSummary
+	apps := []AppSummary{}
 	for rows.Next() {
 		var a AppSummary
 		var tagsRaw string
@@ -687,6 +687,8 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 		if a.Tags == nil {
 			a.Tags = map[string]string{}
 		}
+		a.Runtimes = []string{}
+		a.Platforms = []string{}
 		a.VulnCounts = map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
 		apps = append(apps, a)
 	}
@@ -784,10 +786,18 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 		return nil, sql.ErrNoRows
 	}
 
-	detail := &AppDetailResponse{App: *target}
+	detail := &AppDetailResponse{
+		App:             *target,
+		Hosts:           []HostSummary{},
+		Processes:       []ProcessView{},
+		Components:      []ComponentView{},
+		Vulnerabilities: []VulnerabilitySummary{},
+	}
 
 	// Processes
-	detail.Processes, _ = s.queryProcesses(ctx, `WHERE p.app_id = ?`, appID)
+	if procs, err := s.queryProcesses(ctx, `WHERE p.app_id = ?`, appID); err == nil && procs != nil {
+		detail.Processes = procs
+	}
 
 	// Hosts for this app
 	allHosts, _ := s.ListHosts(ctx, "")
@@ -812,10 +822,14 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 	}
 
 	// Components
-	detail.Components, _ = s.ListComponents(ctx, "", "", appID)
+	if comps, err := s.ListComponents(ctx, "", "", appID); err == nil && comps != nil {
+		detail.Components = comps
+	}
 
 	// Vulnerabilities affecting this app
-	detail.Vulnerabilities, _ = s.ListVulnerabilities(ctx, "", "", appID)
+	if vulns, err := s.ListVulnerabilities(ctx, "", "", appID); err == nil && vulns != nil {
+		detail.Vulnerabilities = vulns
+	}
 
 	return detail, nil
 }
@@ -881,7 +895,7 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 	defer rows.Close()
 
 	now := time.Now().UTC()
-	var list []ProcessView
+	list := []ProcessView{}
 	for rows.Next() {
 		var pv ProcessView
 		var portsRaw string
@@ -895,6 +909,9 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(portsRaw), &pv.ListeningPorts)
+		if pv.ListeningPorts == nil {
+			pv.ListeningPorts = []uint32{}
+		}
 		pv.IsUnmapped = unmappedInt != 0
 		if pv.ArtifactModifiedAt != "" {
 			if t, err := time.Parse(time.RFC3339, pv.ArtifactModifiedAt); err == nil && now.After(t) {
@@ -966,7 +983,7 @@ func (s *Store) ListRuntimeMatrix(ctx context.Context, runtimeFilter string) ([]
 		g.hosts[p.HostID] = true
 	}
 
-	var out []RuntimeMatrixRow
+	out := []RuntimeMatrixRow{}
 	for _, k := range keys {
 		g := groups[k]
 		g.row.AppCount = len(g.apps)
@@ -989,7 +1006,7 @@ func (s *Store) ListLegacyRadar(ctx context.Context) ([]ProcessView, error) {
 	if err != nil {
 		return nil, err
 	}
-	var flagged []ProcessView
+	flagged := []ProcessView{}
 	for _, p := range procs {
 		if p.EOLStatus == "eol" || p.EOLStatus == "approaching" ||
 			p.OSEOLStatus == "eol" || p.OSEOLStatus == "approaching" ||
@@ -1074,7 +1091,7 @@ func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSum
 	}
 	defer rows.Close()
 
-	var hosts []HostSummary
+	hosts := []HostSummary{}
 	for rows.Next() {
 		var h HostSummary
 		var ipsRaw string
@@ -1084,6 +1101,10 @@ func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSum
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ipsRaw), &h.IPAddresses)
+		if h.IPAddresses == nil {
+			h.IPAddresses = []string{}
+		}
+		h.Runtimes = []string{}
 		hosts = append(hosts, h)
 	}
 
@@ -1159,7 +1180,7 @@ func (s *Store) ListComponents(ctx context.Context, search, ecosystem, appID str
 	}
 	defer rows.Close()
 
-	var comps []ComponentView
+	comps := []ComponentView{}
 	for rows.Next() {
 		var cv ComponentView
 		if err := rows.Scan(&cv.ID, &cv.AppID, &cv.AppName, &cv.Environment, &cv.HostID, &cv.Hostname,
@@ -1230,9 +1251,16 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		}
 		g, ok := byID[id]
 		if !ok {
-			var aliases, refs []string
+			aliases := []string{}
+			refs := []string{}
 			_ = json.Unmarshal([]byte(aliasesRaw), &aliases)
 			_ = json.Unmarshal([]byte(refsRaw), &refs)
+			if aliases == nil {
+				aliases = []string{}
+			}
+			if refs == nil {
+				refs = []string{}
+			}
 			g = &acc{
 				v: VulnerabilitySummary{
 					ID:          id,
@@ -1244,6 +1272,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 					References:  refs,
 					PublishedAt: pubAt,
 					Source:      src,
+					BlastRadius: []VulnImpactTarget{},
 				},
 				apps:    map[string]bool{},
 				hosts:   map[string]bool{},
@@ -1261,7 +1290,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		}
 	}
 
-	var out []VulnerabilitySummary
+	out := []VulnerabilitySummary{}
 	for _, id := range order {
 		g := byID[id]
 		g.v.AffectedApps = len(g.apps)

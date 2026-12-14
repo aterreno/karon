@@ -68,11 +68,11 @@ export default function App() {
         api.getSyncStatus(),
       ]);
       setOverview(ov);
-      setApps(ap);
-      setRuntimes(rt);
-      setLegacyItems(lg);
-      setHosts(hs);
-      setVulns(vu);
+      setApps(ap || []);
+      setRuntimes(rt || []);
+      setLegacyItems(lg || []);
+      setHosts(hs || []);
+      setVulns(vu || []);
       setSyncStatus(st);
       setError('');
     } catch (e) {
