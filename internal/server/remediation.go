@@ -428,6 +428,27 @@ func upgradeCommandForPackage(ecosystem, pkg, fixed string) string {
 			return fmt.Sprintf("dotnet add package %s --version %s", pkg, ver)
 		}
 		return fmt.Sprintf("dotnet add package %s", pkg)
+	case eco == "crates.io" || eco == "cargo":
+		if ver != "" {
+			return fmt.Sprintf("cargo update -p %s --precise %s && cargo audit", pkg, ver)
+		}
+		return fmt.Sprintf("cargo update -p %s && cargo audit", pkg)
+	case eco == "packagist" || eco == "composer":
+		if ver != "" {
+			return fmt.Sprintf("composer require %s:^%s --with-all-dependencies && composer audit", pkg, ver)
+		}
+		return fmt.Sprintf("composer update %s && composer audit", pkg)
+	case eco == "rubygems" || eco == "gem":
+		return fmt.Sprintf("bundle update --conservative %s && bundle audit", pkg)
+	case eco == "conan":
+		if ver != "" {
+			return fmt.Sprintf("conan install --requires=%s/%s --build=missing", pkg, ver)
+		}
+		return fmt.Sprintf("conan install --requires=%s --update", pkg)
+	case eco == "hex":
+		return fmt.Sprintf("mix deps.update %s", pkg)
+	case eco == "swifturl" || eco == "swift":
+		return fmt.Sprintf("swift package update %s", pkg)
 	case strings.Contains(eco, "red hat") || strings.Contains(eco, "rhel") || strings.Contains(eco, "oracle"):
 		return fmt.Sprintf("sudo dnf upgrade -y %s", pkg)
 	case strings.Contains(eco, "ubuntu") || strings.Contains(eco, "debian"):
@@ -470,7 +491,7 @@ func runtimeUpgradeSnippet(rt, targetCycle string) string {
 		v = verNum[0]
 	}
 	switch strings.ToLower(rt) {
-	case "java", "kotlin":
+	case "java", "kotlin", "scala":
 		return fmt.Sprintf("FROM eclipse-temurin:%s-jre-alpine", v)
 	case "nodejs":
 		return fmt.Sprintf("FROM node:%s-alpine", v)
@@ -478,6 +499,12 @@ func runtimeUpgradeSnippet(rt, targetCycle string) string {
 		return fmt.Sprintf("FROM python:%s-slim", v)
 	case "go":
 		return fmt.Sprintf("FROM golang:%s-alpine", v)
+	case "rust":
+		return fmt.Sprintf("FROM rust:%s-slim", v)
+	case "ruby":
+		return fmt.Sprintf("FROM ruby:%s-slim", v)
+	case "elixir":
+		return fmt.Sprintf("FROM elixir:%s-alpine", v)
 	case "dotnet":
 		return fmt.Sprintf("FROM mcr.microsoft.com/dotnet/aspnet:%s", v)
 	case "dotnet-framework":

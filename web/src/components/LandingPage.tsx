@@ -161,7 +161,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '0.4.0'
+    '0.5.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -462,24 +462,23 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
               </div>
               <div className="mt-3 flex flex-wrap gap-2 font-mono text-xs">
                 {[
-                  'Java / JVM',
-                  'Kotlin',
-                  'Spring Boot',
-                  'Tomcat',
-                  'Node.js / Bun / Deno',
-                  'Next.js / Express / NestJS',
+                  'Python (Poetry / uv / Pipfile / pip)',
+                  'JavaScript & TypeScript (Node / Bun / Deno / tsx)',
+                  'Java / Kotlin / Scala (JVM, Maven & Gradle)',
+                  'C# / .NET & .NET Framework (IIS w3wp + NuGet)',
+                  'C / C++ (GCC / Clang ELF, Conan & vcpkg)',
+                  'Go (debug/buildinfo & go.mod)',
+                  'Rust (rustc, cargo-auditable & Cargo.lock)',
+                  'PHP (Laravel / Symfony / WordPress & Composer)',
+                  'Ruby (Rails / Sidekiq / Puma & Bundler)',
+                  'Swift (Vapor & Package.resolved)',
+                  'Elixir / Erlang BEAM (Phoenix & Hex)',
                   'React / Angular / Vue / jQuery (SPA & CDN)',
-                  'Python / FastAPI / Django',
-                  'Go (buildinfo)',
-                  '.NET / .NET Framework (IIS w3wp.exe + NuGet)',
-                  'Ruby',
-                  'PHP',
-                  'Nginx / Apache / Envoy',
+                  'Nginx / Apache / Envoy / HAProxy',
                   'Oracle / MSSQL / Postgres / Redis',
                   'RabbitMQ / Kafka / ActiveMQ',
                   'COBOL (GnuCOBOL / Micro Focus / IBM)',
-                  'CICS / Db2 / IBM MQ',
-                  'WebSphere Liberty (z/OS)',
+                  'CICS / Db2 / IBM MQ / WebSphere Liberty',
                 ].map((tag) => (
                   <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
                     {tag}

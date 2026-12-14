@@ -98,6 +98,27 @@ var eolCatalog = map[string]eolProduct{
 			{cycle: "3.4", eolDate: "2028-03-31"},
 		},
 	},
+	"rust": {
+		latest: "1.88",
+		cycles: []eolCycle{
+			{cycle: "1.70", eolDate: "2023-08-24"},
+			{cycle: "1.75", eolDate: "2024-03-21"},
+			{cycle: "1.80", eolDate: "2024-10-17"},
+			{cycle: "1.82", eolDate: "2025-01-09"},
+			{cycle: "1.85", eolDate: "2025-06-26"},
+			{cycle: "1.88", eolDate: "2027-06-30"},
+		},
+	},
+	"elixir": {
+		latest: "1.18",
+		cycles: []eolCycle{
+			{cycle: "1.14", eolDate: "2024-06-30"},
+			{cycle: "1.15", eolDate: "2025-06-30"},
+			{cycle: "1.16", eolDate: "2026-06-30"},
+			{cycle: "1.17", eolDate: "2027-06-30"},
+			{cycle: "1.18", eolDate: "2028-06-30"},
+		},
+	},
 	"dotnet": {
 		latest: "9.0",
 		cycles: []eolCycle{
@@ -296,8 +317,8 @@ var reMajorMinor = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?`)
 func EvaluateRuntimeEOL(runtimeName, version string, now time.Time) EOLInfo {
 	key := strings.ToLower(strings.TrimSpace(runtimeName))
 	switch key {
-	case "kotlin":
-		// Kotlin runs on the JVM; runtime_version holds the JVM version
+	case "kotlin", "scala":
+		// Kotlin and Scala run on the JVM; runtime_version holds the JVM version
 		key = "java"
 	case "ibm mq", "mq":
 		key = "ibm-mq"

@@ -154,7 +154,12 @@ func detectArtifactModTime(servedDir, entrypoint, exe string) time.Time {
 		}
 	}
 	if servedDir != "" {
-		for _, marker := range []string{"package.json", "requirements.txt", "pyproject.toml", "pom.xml", "go.mod", "Gemfile", "composer.json"} {
+		for _, marker := range []string{
+			"package.json", "requirements.txt", "pyproject.toml", "pom.xml",
+			"build.gradle", "build.gradle.kts", "go.mod", "Cargo.toml", "Cargo.lock",
+			"Gemfile", "composer.json", "CMakeLists.txt", "conan.lock", "vcpkg.json",
+			"mix.exs", "Package.swift",
+		} {
 			candidates = append(candidates, filepath.Join(servedDir, marker))
 		}
 	}
@@ -205,8 +210,9 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		c.inspectJVM(pi, args)
 		return pi
 
-	// 2. Node.js / Bun / Deno
-	case exeBase == "node" || exeBase == "nodejs" || baseName == "node":
+	// 2. Node.js / TypeScript / Bun / Deno
+	case exeBase == "node" || exeBase == "nodejs" || baseName == "node" ||
+		exeBase == "tsx" || baseName == "tsx" || exeBase == "ts-node" || baseName == "ts-node":
 		c.inspectNode(pi, "nodejs", args)
 		return pi
 	case exeBase == "bun" || baseName == "bun":
@@ -286,6 +292,9 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		pi.Framework = "RabbitMQ (Erlang/BEAM)"
 		pi.ServedDir = cwd
 		return pi
+	case exeBase == "beam.smp" || baseName == "beam.smp" || exeBase == "elixir" || baseName == "elixir" || exeBase == "iex":
+		c.inspectElixir(pi, args)
+		return pi
 
 	// 8. COBOL Runtime Runners (GnuCOBOL cobcrun, Micro Focus / Rocket cobrun/rts64/casstart)
 	case exeBase == "cobcrun" || baseName == "cobcrun" ||
@@ -296,14 +305,41 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		return pi
 	}
 
-	// 9. Inspect compiled native binaries: Go (debug/buildinfo) and COBOL (ELF DT_NEEDED / /proc/<pid>/maps)
+	// 9. Inspect compiled native binaries: Go, Rust, Swift, COBOL, and C/C++
 	if exe != "" && !isSystemNoiseBinary(exe) {
 		if bi := c.readGoBuildInfo(exe); bi != nil {
 			c.inspectGoBinary(pi, bi)
 			return pi
 		}
+		if det := c.detectCompiledRust(exe, cwd); det != nil {
+			pi.Runtime = det.runtime
+			pi.RuntimeVersion = det.version
+			pi.RuntimeDetail = det.detail
+			pi.Framework = det.framework
+			pi.ServedDir = det.servedDir
+			pi.Entrypoint = filepath.Base(exe)
+			return pi
+		}
+		if det := c.detectCompiledSwift(exe, cwd); det != nil {
+			pi.Runtime = det.runtime
+			pi.RuntimeVersion = det.version
+			pi.RuntimeDetail = det.detail
+			pi.Framework = det.framework
+			pi.ServedDir = det.servedDir
+			pi.Entrypoint = filepath.Base(exe)
+			return pi
+		}
 		if det := c.detectCompiledCobol(pid, exe); det != nil && det.matched {
 			c.inspectCompiledCobol(pi, det)
+			return pi
+		}
+		if det := c.detectCompiledCCPP(exe, cwd); det != nil {
+			pi.Runtime = det.runtime
+			pi.RuntimeVersion = det.version
+			pi.RuntimeDetail = det.detail
+			pi.Framework = det.framework
+			pi.ServedDir = det.servedDir
+			pi.Entrypoint = filepath.Base(exe)
 			return pi
 		}
 	}
@@ -367,23 +403,34 @@ func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
 		}
 	}
 
-	// Inspect JAR contents for Kotlin / Spring Boot / Micronaut / Quarkus
+	// Inspect JAR contents for Kotlin / Scala / Spring Boot / Micronaut / Quarkus / Akka / Play
 	if jarPath != "" && fileExists(jarPath) {
-		kotlinVer, framework := inspectJarMetadata(jarPath)
-		if kotlinVer != "" {
+		jvmLang, langVer, framework := inspectJarMetadata(jarPath)
+		if jvmLang == "kotlin" && langVer != "" {
 			pi.Runtime = "kotlin"
-			pi.RuntimeDetail = "Kotlin " + kotlinVer + " on JVM " + pi.RuntimeVersion
+			pi.RuntimeDetail = "Kotlin " + langVer + " on JVM " + pi.RuntimeVersion
+		} else if jvmLang == "scala" && langVer != "" {
+			pi.Runtime = "scala"
+			pi.RuntimeDetail = "Scala " + langVer + " on JVM " + pi.RuntimeVersion
 		}
 		if framework != "" {
 			pi.Framework = framework
 		}
 	}
 
-	// Also check classpath for Kotlin stdlib
-	if pi.Runtime == "java" && strings.Contains(strings.ToLower(classpath), "kotlin") {
-		pi.Runtime = "kotlin"
-		if m := reKotlinJar.FindStringSubmatch(classpath); len(m) == 2 {
-			pi.RuntimeDetail = "Kotlin " + m[1] + " on JVM " + pi.RuntimeVersion
+	// Also check classpath for Kotlin / Scala stdlib
+	if pi.Runtime == "java" {
+		lowCP := strings.ToLower(classpath)
+		if strings.Contains(lowCP, "kotlin") {
+			pi.Runtime = "kotlin"
+			if m := reKotlinJar.FindStringSubmatch(classpath); len(m) == 2 {
+				pi.RuntimeDetail = "Kotlin " + m[1] + " on JVM " + pi.RuntimeVersion
+			}
+		} else if strings.Contains(lowCP, "scala-library") || strings.Contains(lowCP, "scala3-library") {
+			pi.Runtime = "scala"
+			if m := reScalaJar.FindStringSubmatch(classpath); len(m) == 2 {
+				pi.RuntimeDetail = "Scala " + m[1] + " on JVM " + pi.RuntimeVersion
+			}
 		}
 	}
 
@@ -407,20 +454,24 @@ func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
 	}
 }
 
-func inspectJarMetadata(jarPath string) (kotlinVer string, framework string) {
+func inspectJarMetadata(jarPath string) (jvmLang string, langVer string, framework string) {
 	r, err := zip.OpenReader(jarPath)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	defer r.Close()
 
 	for _, f := range r.File {
 		name := f.Name
-		if kotlinVer == "" || kotlinVer == "detected" {
+		if jvmLang == "" || langVer == "detected" {
 			if m := reKotlinJar.FindStringSubmatch(name); len(m) == 2 {
-				kotlinVer = m[1]
-			} else if kotlinVer == "" && strings.Contains(name, "kotlin/KotlinVersion.class") {
-				kotlinVer = "detected"
+				jvmLang, langVer = "kotlin", m[1]
+			} else if m := reScalaJar.FindStringSubmatch(name); len(m) == 2 {
+				jvmLang, langVer = "scala", m[1]
+			} else if jvmLang == "" && strings.Contains(name, "kotlin/KotlinVersion.class") {
+				jvmLang, langVer = "kotlin", "detected"
+			} else if jvmLang == "" && strings.Contains(name, "scala/Predef.class") {
+				jvmLang, langVer = "scala", "detected"
 			}
 		}
 		if framework == "" || framework == "Spring Boot" {
@@ -434,13 +485,19 @@ func inspectJarMetadata(jarPath string) (kotlinVer string, framework string) {
 				framework = "Micronaut"
 			} else if framework == "" && strings.Contains(name, "ktor") {
 				framework = "Ktor"
+			} else if framework == "" && (strings.Contains(name, "akka-actor") || strings.Contains(name, "pekko-actor")) {
+				framework = "Akka / Pekko"
+			} else if framework == "" && strings.Contains(name, "play-server") {
+				framework = "Play Framework"
+			} else if framework == "" && strings.Contains(name, "zio_") {
+				framework = "ZIO"
 			}
 		}
-		if kotlinVer != "" && kotlinVer != "detected" && framework != "" && framework != "Spring Boot" {
+		if jvmLang != "" && langVer != "detected" && framework != "" && framework != "Spring Boot" {
 			break
 		}
 	}
-	return kotlinVer, framework
+	return jvmLang, langVer, framework
 }
 
 func (c *ProcessCrawler) inspectNode(pi *model.ProcessInfo, runtimeName string, args []string) {
@@ -483,6 +540,13 @@ func (c *ProcessCrawler) inspectNode(pi *model.ProcessInfo, runtimeName string, 
 	if pkgDir := findUpwards(searchStart, "package.json", 6); pkgDir != "" {
 		pi.ServedDir = pkgDir
 		pi.Framework = detectNodeFramework(filepath.Join(pkgDir, "package.json"))
+		if fileExists(filepath.Join(pkgDir, "tsconfig.json")) || strings.HasSuffix(strings.ToLower(pi.Entrypoint), ".ts") {
+			if pi.RuntimeDetail != "" {
+				pi.RuntimeDetail += " (TypeScript)"
+			} else {
+				pi.RuntimeDetail = "TypeScript on " + runtimeName
+			}
+		}
 	} else {
 		pi.ServedDir = searchStart
 	}
@@ -622,9 +686,17 @@ func (c *ProcessCrawler) inspectRuby(pi *model.ProcessInfo, args []string) {
 	vr := c.execVersion(pi.Exe, "-v")
 	pi.RuntimeVersion = vr.version
 	pi.RuntimeDetail = vr.detail
-	if strings.Contains(pi.Cmdline, "rails") {
+	low := strings.ToLower(pi.Cmdline)
+	switch {
+	case strings.Contains(low, "rails"):
 		pi.Framework = "Ruby on Rails"
-	} else if strings.Contains(pi.Cmdline, "puma") {
+	case strings.Contains(low, "sidekiq"):
+		pi.Framework = "Sidekiq"
+	case strings.Contains(low, "sinatra"):
+		pi.Framework = "Sinatra"
+	case strings.Contains(low, "hanami"):
+		pi.Framework = "Hanami"
+	case strings.Contains(low, "puma"):
 		pi.Framework = "Puma"
 	}
 	if d := findUpwards(pi.Cwd, "Gemfile", 5); d != "" {
@@ -639,7 +711,12 @@ func (c *ProcessCrawler) inspectPHP(pi *model.ProcessInfo, args []string) {
 	pi.RuntimeDetail = vr.detail
 	if d := findUpwards(pi.Cwd, "composer.json", 5); d != "" {
 		pi.ServedDir = d
+	} else if d := findUpwards(pi.Cwd, "wp-config.php", 4); d != "" {
+		pi.ServedDir = d
+	} else {
+		pi.ServedDir = pi.Cwd
 	}
+	pi.Framework = detectPHPFramework(pi.ServedDir)
 }
 
 func (c *ProcessCrawler) inspectSimpleService(pi *model.ProcessInfo, rt, flag string, args []string) {
@@ -879,10 +956,14 @@ func applyEnvVersionFallback(pi *model.ProcessInfo, envs []string) {
 		raw = kv["NODE_VERSION"]
 	case "python":
 		raw = kv["PYTHON_VERSION"]
-	case "java", "kotlin":
+	case "java", "kotlin", "scala":
 		raw = kv["JAVA_VERSION"]
 	case "go":
 		raw = kv["GOLANG_VERSION"]
+	case "rust":
+		raw = kv["RUST_VERSION"]
+	case "elixir":
+		raw = kv["ELIXIR_VERSION"]
 	case "php":
 		raw = kv["PHP_VERSION"]
 	case "ruby":

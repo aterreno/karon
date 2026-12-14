@@ -170,8 +170,16 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 				}
 			}
 
+			// Extract embedded crates.io dependencies from Rust cargo-auditable binaries (.dep-v0)
+			if p.Runtime == "rust" && p.Exe != "" && !scannedBins[p.Exe] {
+				scannedBins[p.Exe] = true
+				for _, c := range extractCargoAuditableDeps(p.Exe, p.ServedDir) {
+					addComp(c)
+				}
+			}
+
 			// If JVM process runs a specific JAR, inspect it
-			if (p.Runtime == "java" || p.Runtime == "kotlin") && strings.HasSuffix(p.Entrypoint, ".jar") {
+			if (p.Runtime == "java" || p.Runtime == "kotlin" || p.Runtime == "scala") && strings.HasSuffix(p.Entrypoint, ".jar") {
 				jarPath := filepath.Join(p.ServedDir, p.Entrypoint)
 				if fileExists(jarPath) && !scannedBins[jarPath] {
 					scannedBins[jarPath] = true
@@ -362,19 +370,61 @@ func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXCompone
 		comps = append(comps, extractPackageJSON(pkgPath, logicalDir)...)
 	}
 
-	// Python: requirements.txt
-	if reqPath := filepath.Join(accessDir, "requirements.txt"); fileExists(reqPath) {
+	// Python: poetry.lock, uv.lock, Pipfile.lock, requirements.txt
+	if poetryPath := filepath.Join(accessDir, "poetry.lock"); fileExists(poetryPath) {
+		comps = append(comps, extractPythonTOMLLock(poetryPath, logicalDir, "native-poetry")...)
+	} else if uvPath := filepath.Join(accessDir, "uv.lock"); fileExists(uvPath) {
+		comps = append(comps, extractPythonTOMLLock(uvPath, logicalDir, "native-uv")...)
+	} else if pipfilePath := filepath.Join(accessDir, "Pipfile.lock"); fileExists(pipfilePath) {
+		comps = append(comps, extractPipfileLock(pipfilePath, logicalDir)...)
+	} else if reqPath := filepath.Join(accessDir, "requirements.txt"); fileExists(reqPath) {
 		comps = append(comps, extractRequirementsTxt(reqPath, logicalDir)...)
 	}
 
-	// Java / Kotlin: pom.xml
+	// Java / Kotlin / Scala: pom.xml & gradle.lockfile
 	if pomPath := filepath.Join(accessDir, "pom.xml"); fileExists(pomPath) {
 		comps = append(comps, extractPomXML(pomPath, logicalDir)...)
+	}
+	if gradlePath := filepath.Join(accessDir, "gradle.lockfile"); fileExists(gradlePath) {
+		comps = append(comps, extractGradleLockfile(gradlePath, logicalDir)...)
 	}
 
 	// Go: go.mod
 	if gomodPath := filepath.Join(accessDir, "go.mod"); fileExists(gomodPath) {
 		comps = append(comps, extractGoMod(gomodPath, logicalDir)...)
+	}
+
+	// Rust: Cargo.lock
+	if cargoLock := filepath.Join(accessDir, "Cargo.lock"); fileExists(cargoLock) {
+		comps = append(comps, extractCargoLock(cargoLock, logicalDir)...)
+	}
+
+	// PHP: composer.lock
+	if compLock := filepath.Join(accessDir, "composer.lock"); fileExists(compLock) {
+		comps = append(comps, extractComposerLock(compLock, logicalDir)...)
+	}
+
+	// Ruby: Gemfile.lock
+	if gemLock := filepath.Join(accessDir, "Gemfile.lock"); fileExists(gemLock) {
+		comps = append(comps, extractGemfileLock(gemLock, logicalDir)...)
+	}
+
+	// C / C++: conan.lock & vcpkg.json
+	if conanLock := filepath.Join(accessDir, "conan.lock"); fileExists(conanLock) {
+		comps = append(comps, extractConanLock(conanLock, logicalDir)...)
+	}
+	if vcpkgPath := filepath.Join(accessDir, "vcpkg.json"); fileExists(vcpkgPath) {
+		comps = append(comps, extractVcpkgJSON(vcpkgPath, logicalDir)...)
+	}
+
+	// Elixir: mix.lock
+	if mixLock := filepath.Join(accessDir, "mix.lock"); fileExists(mixLock) {
+		comps = append(comps, extractMixLock(mixLock, logicalDir)...)
+	}
+
+	// Swift: Package.resolved
+	if swiftRes := filepath.Join(accessDir, "Package.resolved"); fileExists(swiftRes) {
+		comps = append(comps, extractSwiftPackageResolved(swiftRes, logicalDir)...)
 	}
 
 	// .NET / Windows IIS: *.deps.json, packages.config, *.csproj (NuGet)
@@ -780,6 +830,18 @@ func runtimePURL(rt, ver string) string {
 		return fmt.Sprintf("pkg:generic/openjdk@%s", ver)
 	case "kotlin":
 		return fmt.Sprintf("pkg:generic/kotlin@%s", ver)
+	case "scala":
+		return fmt.Sprintf("pkg:generic/scala@%s", ver)
+	case "rust":
+		return fmt.Sprintf("pkg:generic/rust@%s", ver)
+	case "cpp":
+		return fmt.Sprintf("pkg:generic/cpp@%s", ver)
+	case "c":
+		return fmt.Sprintf("pkg:generic/c@%s", ver)
+	case "swift":
+		return fmt.Sprintf("pkg:generic/swift@%s", ver)
+	case "elixir":
+		return fmt.Sprintf("pkg:generic/elixir@%s", ver)
 	case "cobol":
 		return fmt.Sprintf("pkg:generic/cobol@%s", ver)
 	default:
@@ -805,6 +867,12 @@ func ecosystemFromPURL(purl string) string {
 		return "crates.io"
 	case strings.HasPrefix(purl, "pkg:composer/"):
 		return "Packagist"
+	case strings.HasPrefix(purl, "pkg:conan/"):
+		return "Conan"
+	case strings.HasPrefix(purl, "pkg:hex/"):
+		return "Hex"
+	case strings.HasPrefix(purl, "pkg:swift/"):
+		return "SwiftURL"
 	case strings.HasPrefix(purl, "pkg:deb/"):
 		return "Debian"
 	case strings.HasPrefix(purl, "pkg:apk/"):
