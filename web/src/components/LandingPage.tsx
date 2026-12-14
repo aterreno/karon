@@ -178,7 +178,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold tracking-tight text-white">KARON</span>
               <span className="hidden rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">
-                v0.2 · Apache-2.0
+                v0.3 · Apache-2.0
               </span>
             </div>
           </div>

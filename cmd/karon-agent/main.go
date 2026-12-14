@@ -18,7 +18,7 @@ import (
 	"github.com/toni/karon/internal/model"
 )
 
-const agentVersion = "0.2.0"
+const agentVersion = "0.3.0"
 
 func main() {
 	// Production safety: keep karon-agent single-core so it never contends with host workloads.
