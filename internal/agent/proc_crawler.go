@@ -29,6 +29,7 @@ type ProcessCrawler struct {
 	cfg          *Config
 	versionCache map[string]versionResult
 	goInfoCache  map[string]*buildinfo.BuildInfo
+	cobolCache   map[string]*cobolDetectResult
 }
 
 type versionResult struct {
@@ -41,6 +42,7 @@ func NewProcessCrawler(cfg *Config) *ProcessCrawler {
 		cfg:          cfg,
 		versionCache: make(map[string]versionResult),
 		goInfoCache:  make(map[string]*buildinfo.BuildInfo),
+		cobolCache:   make(map[string]*cobolDetectResult),
 	}
 }
 
@@ -48,6 +50,7 @@ func NewProcessCrawler(cfg *Config) *ProcessCrawler {
 func (c *ProcessCrawler) ResetCaches() {
 	c.versionCache = make(map[string]versionResult)
 	c.goInfoCache = make(map[string]*buildinfo.BuildInfo)
+	c.cobolCache = make(map[string]*cobolDetectResult)
 }
 
 // Crawl discovers all running application runtimes and services on the host.
@@ -245,12 +248,24 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 	case exeBase == "haproxy":
 		c.inspectSimpleService(pi, "haproxy", "-v", args)
 		return pi
+
+	// 8. COBOL Runtime Runners (GnuCOBOL cobcrun, Micro Focus / Rocket cobrun/rts64/casstart)
+	case exeBase == "cobcrun" || baseName == "cobcrun" ||
+		exeBase == "cobrun" || exeBase == "cobrun_t" ||
+		exeBase == "rts64" || exeBase == "rts32" ||
+		exeBase == "casstart" || exeBase == "cassi":
+		c.inspectCobolRunner(pi, exeBase, args)
+		return pi
 	}
 
-	// 8. Check if it's a compiled Go binary via debug/buildinfo!
+	// 9. Inspect compiled native binaries: Go (debug/buildinfo) and COBOL (ELF DT_NEEDED / /proc/<pid>/maps)
 	if exe != "" && !isSystemNoiseBinary(exe) {
 		if bi := c.readGoBuildInfo(exe); bi != nil {
 			c.inspectGoBinary(pi, bi)
+			return pi
+		}
+		if det := c.detectCompiledCobol(pid, exe); det != nil && det.matched {
+			c.inspectCompiledCobol(pi, det)
 			return pi
 		}
 	}

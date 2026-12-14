@@ -1,0 +1,15 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. LEDGER-DAEMON.
+       AUTHOR. KARON-IBM-Z-LAB.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-HEARTBEAT   PIC 9(6) VALUE 0.
+       01 WS-RUNNING     PIC X(1) VALUE "Y".
+       PROCEDURE DIVISION.
+       MAIN-PARA.
+           DISPLAY "[cobol-s390x] LEDGER-DAEMON started on IBM Z s390x".
+           PERFORM UNTIL WS-RUNNING = "N"
+               ADD 1 TO WS-HEARTBEAT
+               CALL "C$SLEEP" USING 10
+           END-PERFORM.
+           STOP RUN.

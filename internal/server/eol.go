@@ -131,11 +131,14 @@ var eolCatalog = map[string]eolProduct{
 	"cobol": {
 		latest: "6.4",
 		cycles: []eolCycle{
-			{cycle: "4.2", eolDate: "2022-04-30"},
-			{cycle: "6.1", eolDate: "2022-09-30"},
-			{cycle: "6.2", eolDate: "2024-09-30"},
-			{cycle: "6.3", eolDate: "2026-09-30"},
-			{cycle: "6.4", eolDate: "2028-09-30"},
+			{cycle: "2.2", eolDate: "2020-12-31"}, // GnuCOBOL 2.2
+			{cycle: "3.1", eolDate: "2024-06-30"}, // GnuCOBOL 3.1 (Debian 12 / legacy)
+			{cycle: "3.2", eolDate: "2028-06-30"}, // GnuCOBOL 3.2
+			{cycle: "4.2", eolDate: "2022-04-30"}, // IBM Enterprise COBOL 4.2
+			{cycle: "6.1", eolDate: "2022-09-30"}, // IBM Enterprise COBOL 6.1
+			{cycle: "6.2", eolDate: "2024-09-30"}, // IBM Enterprise COBOL 6.2
+			{cycle: "6.3", eolDate: "2026-09-30"}, // IBM Enterprise COBOL 6.3
+			{cycle: "6.4", eolDate: "2028-09-30"}, // IBM Enterprise COBOL 6.4
 		},
 	},
 	"db2": {

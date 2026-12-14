@@ -42,7 +42,7 @@ docker run -d \
   --add-host=host.docker.internal:host-gateway \
   -e KARON_SERVER_URL="${SERVER_URL}" \
   -e KARON_AGENT_ID="karon-ibm-z-linuxone-emu" \
-  -e KARON_APP_NAME="zlinux-inventory-svc" \
+  -e KARON_APP_NAME="zlinux-ledger-cobol" \
   -e KARON_ENV="prod" \
   -e KARON_TEAM="mainframe-platform" \
   -e KARON_BUSINESS_UNIT="Core Operations" \

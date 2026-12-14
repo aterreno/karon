@@ -757,6 +757,8 @@ func runtimePURL(rt, ver string) string {
 		return fmt.Sprintf("pkg:generic/openjdk@%s", ver)
 	case "kotlin":
 		return fmt.Sprintf("pkg:generic/kotlin@%s", ver)
+	case "cobol":
+		return fmt.Sprintf("pkg:generic/cobol@%s", ver)
 	default:
 		return fmt.Sprintf("pkg:generic/%s@%s", rt, ver)
 	}

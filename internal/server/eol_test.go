@@ -24,6 +24,8 @@ func TestEvaluateRuntimeAndOSEOL(t *testing.T) {
 		{"rt", "php", "7.4.33", "eol", "8.4"},
 		{"rt", "go", "1.22.1", "eol", "1.26"},
 		{"rt", "cics", "5.5.0", "eol", "6.2"},
+		{"rt", "cobol", "3.1.2", "eol", "6.4"},
+		{"rt", "cobol", "3.2.0", "supported", "6.4"},
 		{"rt", "cobol", "6.2.0", "eol", "6.4"},
 		{"rt", "db2", "12.1.500", "approaching", "13"},
 		{"rt", "ibm-mq", "9.3.0", "supported", "9.4 LTS"},

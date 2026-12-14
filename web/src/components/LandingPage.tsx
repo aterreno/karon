@@ -99,7 +99,7 @@ chmod +x /usr/local/bin/karon-agent
 karon-agent --zosmf-only --zosmf-url=https://zosmf.corp.internal:10443 \\
   --server=https://karon.internal:8080 --app=core-ledger-cics --env=prod
 
-# 3. Try it locally on macOS (Docker QEMU s390x + z/OSMF emulator):
+# 3. Try it locally on macOS (Docker QEMU s390x compiled COBOL daemon + z/OSMF emulator):
 make mainframe-lab`,
   },
 ];
