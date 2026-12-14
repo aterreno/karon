@@ -833,7 +833,7 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 		Version:     1,
 		Metadata: model.CycloneDXMetadata{
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
-			Tools:     []model.CycloneDXTool{{Vendor: "Karon", Name: "karon-server", Version: "0.1.0"}},
+			Tools:     []model.CycloneDXTool{{Vendor: "Karon", Name: "karon-server", Version: "0.2.0"}},
 			Component: &model.CycloneDXComponent{
 				Type:    "application",
 				Name:    name,

@@ -79,7 +79,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		Metadata: model.CycloneDXMetadata{
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
 			Tools: []model.CycloneDXTool{
-				{Vendor: "Karon", Name: "karon-agent", Version: "0.1.0"},
+				{Vendor: "Karon", Name: "karon-agent", Version: "0.2.0"},
 			},
 			Component: &model.CycloneDXComponent{
 				BOMRef:  "app:" + s.cfg.App.Name,

@@ -15,7 +15,7 @@ import (
 	"github.com/toni/karon/internal/model"
 )
 
-const agentVersion = "0.1.0"
+const agentVersion = "0.2.0"
 
 func main() {
 	var (

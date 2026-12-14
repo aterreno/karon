@@ -97,10 +97,10 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-lg shadow-indigo-600/25">
               <Radar className="h-4.5 w-4.5" />
             </div>
-            <div>
+            <div className="flex items-center gap-2">
               <span className="text-sm font-bold tracking-tight text-white">KARON</span>
-              <span className="ml-2 hidden rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">
-                OSS v0.1
+              <span className="hidden rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">
+                v0.2 · Apache-2.0
               </span>
             </div>
           </div>
