@@ -96,3 +96,66 @@ export function VulnCountPills({ counts }: { counts: Record<string, number> }) {
     </div>
   );
 }
+
+export function EOLBadge({ status, date }: { status?: string; date?: string }) {
+  if (!status || status === 'unknown') return null;
+  if (status === 'eol') {
+    return (
+      <span
+        title={date ? `End-of-Life since ${date}` : 'End-of-Life'}
+        className="inline-flex items-center rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-rose-300"
+      >
+        EOL{date ? ` ${date.slice(0, 4)}` : ''}
+      </span>
+    );
+  }
+  if (status === 'approaching') {
+    return (
+      <span
+        title={date ? `Approaching EOL on ${date}` : 'Approaching EOL'}
+        className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-amber-300"
+      >
+        EOL Soon
+      </span>
+    );
+  }
+  return (
+    <span
+      title={date ? `Supported until ${date}` : 'Supported'}
+      className="inline-flex items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-emerald-300"
+    >
+      Supported
+    </span>
+  );
+}
+
+export function formatArtifactAge(days?: number): string {
+  if (!days || days <= 0) return '';
+  if (days >= 365) return `${(days / 365).toFixed(1)} yrs ago`;
+  if (days >= 30) return `${Math.round(days / 30)} mo ago`;
+  return `${days}d ago`;
+}
+
+export function AgeBadge({ days }: { days?: number }) {
+  if (!days || days < 1) return null;
+  const label = formatArtifactAge(days);
+  const cls =
+    days >= 730
+      ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+      : days >= 365
+      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+      : 'border-slate-700 bg-slate-800/80 text-slate-300';
+  return (
+    <span className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] ${cls}`}>
+      Deployed {label}
+    </span>
+  );
+}
+
+export function ShadowBadge() {
+  return (
+    <span className="inline-flex items-center rounded border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-fuchsia-300">
+      Shadow / Unmapped
+    </span>
+  );
+}

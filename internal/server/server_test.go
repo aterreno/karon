@@ -37,6 +37,10 @@ func TestIngestAndLandscapeQueries(t *testing.T) {
 	if ov.TotalApps < 5 {
 		t.Fatalf("expected >=5 seeded apps, got %d", ov.TotalApps)
 	}
+	if ov.EOLProcesses < 3 || ov.ShadowProcesses < 1 || ov.LegacyProcesses < 2 {
+		t.Fatalf("expected EOL/shadow/legacy seeded metrics, got eol=%d shadow=%d legacy=%d",
+			ov.EOLProcesses, ov.ShadowProcesses, ov.LegacyProcesses)
+	}
 	if ov.UniqueCVEs < 5 {
 		t.Fatalf("expected >=5 unique CVEs, got %d", ov.UniqueCVEs)
 	}
@@ -295,6 +299,8 @@ func TestMultiAppHostAttributionAndStaleReplacement(t *testing.T) {
 		{http.MethodGet, "/api/v1/apps?env=prod&q=app-a", http.StatusOK},
 		{http.MethodGet, "/api/v1/apps/nonexistent::prod", http.StatusNotFound},
 		{http.MethodGet, "/api/v1/runtimes?runtime=java", http.StatusOK},
+		{http.MethodGet, "/api/v1/legacy", http.StatusOK},
+		{http.MethodGet, "/api/v1/export/inventory.csv", http.StatusOK},
 		{http.MethodGet, "/api/v1/hosts?platform=vmware", http.StatusOK},
 		{http.MethodGet, "/api/v1/components?q=spring&ecosystem=Maven", http.StatusOK},
 		{http.MethodGet, "/api/v1/vulnerabilities?severity=CRITICAL", http.StatusOK},

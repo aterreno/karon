@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, FolderOpen } from 'lucide-react';
 import type { RuntimeMatrixRow } from '../types';
-import { EnvBadge, PlatformBadge, RuntimeBadge } from './Badges';
+import { AgeBadge, EnvBadge, EOLBadge, PlatformBadge, RuntimeBadge, ShadowBadge } from './Badges';
 
 interface Props {
   rows: RuntimeMatrixRow[];
@@ -62,6 +62,7 @@ export function RuntimesPage({ rows, onSelectApp }: Props) {
                     <ChevronRight className="h-4 w-4 text-slate-400" />
                   )}
                   <RuntimeBadge label={`${row.runtime} ${row.runtime_version || 'unknown'}`} />
+                  <EOLBadge status={row.eol_status} date={row.eol_date} />
                   <span className="text-xs text-slate-400">
                     {row.instance_count} live process{row.instance_count === 1 ? '' : 'es'} across{' '}
                     <strong className="text-slate-200">{row.app_count}</strong> app{row.app_count === 1 ? '' : 's'} /{' '}
@@ -103,8 +104,10 @@ export function RuntimesPage({ rows, onSelectApp }: Props) {
                               >
                                 {p.app_name}
                               </button>
-                              <div className="mt-0.5">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1">
                                 <EnvBadge env={p.environment} />
+                                {p.is_unmapped && <ShadowBadge />}
+                                <AgeBadge days={p.artifact_age_days} />
                               </div>
                             </td>
                             <td className="py-2.5 pr-4">

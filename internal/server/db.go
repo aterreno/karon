@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,6 +110,8 @@ func (s *Store) migrate() error {
 		listening_ports_json TEXT NOT NULL DEFAULT '[]',
 		memory_rss_mb REAL NOT NULL DEFAULT 0,
 		started_at TEXT NOT NULL DEFAULT '',
+		artifact_modified_at TEXT NOT NULL DEFAULT '',
+		is_unmapped INTEGER NOT NULL DEFAULT 0,
 		last_seen_at TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(app_id, host_id);
@@ -155,7 +160,13 @@ func (s *Store) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_comp_vulns_vuln ON component_vulnerabilities(vuln_id);
 	`
 	_, err := s.db.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+	// Idempotent column migrations for pre-existing SQLite databases
+	_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN artifact_modified_at TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN is_unmapped INTEGER NOT NULL DEFAULT 0`)
+	return nil
 }
 
 func makeAppID(name, env string) string {
@@ -278,14 +289,22 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		if !p.StartedAt.IsZero() {
 			startedStr = p.StartedAt.UTC().Format(time.RFC3339)
 		}
+		artifactModStr := ""
+		if !p.ArtifactModifiedAt.IsZero() {
+			artifactModStr = p.ArtifactModifiedAt.UTC().Format(time.RFC3339)
+		}
+		unmappedInt := 0
+		if p.IsUnmapped {
+			unmappedInt = 1
+		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO processes (app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
 			                       entrypoint, runtime, runtime_version, runtime_detail, framework,
-			                       listening_ports_json, memory_rss_mb, started_at, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                       listening_ports_json, memory_rss_mb, started_at, artifact_modified_at, is_unmapped, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
 			p.Entrypoint, p.Runtime, p.RuntimeVersion, p.RuntimeDetail, p.Framework,
-			string(portsJSON), p.MemoryRSSMB, startedStr, nowStr)
+			string(portsJSON), p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert process: %w", err)
 		}
@@ -343,6 +362,10 @@ type OverviewResponse struct {
 	TotalComponents    int            `json:"total_components"`
 	TotalVulnInstances int            `json:"total_vuln_instances"`
 	UniqueCVEs         int            `json:"unique_cves"`
+	EOLProcesses       int            `json:"eol_processes"`
+	EOLHosts           int            `json:"eol_hosts"`
+	ShadowProcesses    int            `json:"shadow_processes"`
+	LegacyProcesses    int            `json:"legacy_processes"`
 	SeverityCounts     map[string]int `json:"severity_counts"`
 	RuntimeBreakdown   []CountItem    `json:"runtime_breakdown"`
 	OSBreakdown        []CountItem    `json:"os_breakdown"`
@@ -352,47 +375,63 @@ type OverviewResponse struct {
 }
 
 type AppSummary struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Environment    string            `json:"environment"`
-	Team           string            `json:"team"`
-	Owner          string            `json:"owner"`
-	BusinessUnit   string            `json:"business_unit"`
-	Criticality    string            `json:"criticality"`
-	Tags           map[string]string `json:"tags"`
-	LastSeenAt     string            `json:"last_seen_at"`
-	HostCount      int               `json:"host_count"`
-	ProcessCount   int               `json:"process_count"`
-	ComponentCount int               `json:"component_count"`
-	Runtimes       []string          `json:"runtimes"`
-	Platforms      []string          `json:"platforms"`
-	VulnCounts     map[string]int    `json:"vuln_counts"`
+	ID                 string            `json:"id"`
+	Name               string            `json:"name"`
+	Environment        string            `json:"environment"`
+	Team               string            `json:"team"`
+	Owner              string            `json:"owner"`
+	BusinessUnit       string            `json:"business_unit"`
+	Criticality        string            `json:"criticality"`
+	Tags               map[string]string `json:"tags"`
+	LastSeenAt         string            `json:"last_seen_at"`
+	HostCount          int               `json:"host_count"`
+	ProcessCount       int               `json:"process_count"`
+	ComponentCount     int               `json:"component_count"`
+	Runtimes           []string          `json:"runtimes"`
+	Platforms          []string          `json:"platforms"`
+	VulnCounts         map[string]int    `json:"vuln_counts"`
+	HasEOL             bool              `json:"has_eol"`
+	HasShadow          bool              `json:"has_shadow"`
+	OldestArtifactDays int               `json:"oldest_artifact_days"`
 }
 
 type ProcessView struct {
-	ID             int64    `json:"id"`
-	AppID          string   `json:"app_id"`
-	AppName        string   `json:"app_name"`
-	Environment    string   `json:"environment"`
-	HostID         string   `json:"host_id"`
-	Hostname       string   `json:"hostname"`
-	Platform       string   `json:"platform"`
-	OSName         string   `json:"os_name"`
-	PID            int32    `json:"pid"`
-	User           string   `json:"user"`
-	Name           string   `json:"name"`
-	Exe            string   `json:"exe"`
-	Cmdline        string   `json:"cmdline"`
-	Cwd            string   `json:"cwd"`
-	ServedDir      string   `json:"served_dir"`
-	Entrypoint     string   `json:"entrypoint"`
-	Runtime        string   `json:"runtime"`
-	RuntimeVersion string   `json:"runtime_version"`
-	RuntimeDetail  string   `json:"runtime_detail"`
-	Framework      string   `json:"framework"`
-	ListeningPorts []uint32 `json:"listening_ports"`
-	MemoryRSSMB    float64  `json:"memory_rss_mb"`
-	LastSeenAt     string   `json:"last_seen_at"`
+	ID                 int64    `json:"id"`
+	AppID              string   `json:"app_id"`
+	AppName            string   `json:"app_name"`
+	Environment        string   `json:"environment"`
+	Team               string   `json:"team"`
+	BusinessUnit       string   `json:"business_unit"`
+	HostID             string   `json:"host_id"`
+	Hostname           string   `json:"hostname"`
+	Platform           string   `json:"platform"`
+	OSName             string   `json:"os_name"`
+	OSDistro           string   `json:"os_distro"`
+	OSVersion          string   `json:"os_version"`
+	PID                int32    `json:"pid"`
+	User               string   `json:"user"`
+	Name               string   `json:"name"`
+	Exe                string   `json:"exe"`
+	Cmdline            string   `json:"cmdline"`
+	Cwd                string   `json:"cwd"`
+	ServedDir          string   `json:"served_dir"`
+	Entrypoint         string   `json:"entrypoint"`
+	Runtime            string   `json:"runtime"`
+	RuntimeVersion     string   `json:"runtime_version"`
+	RuntimeDetail      string   `json:"runtime_detail"`
+	Framework          string   `json:"framework"`
+	ListeningPorts     []uint32 `json:"listening_ports"`
+	MemoryRSSMB        float64  `json:"memory_rss_mb"`
+	ArtifactModifiedAt string   `json:"artifact_modified_at,omitempty"`
+	ArtifactAgeDays    int      `json:"artifact_age_days"`
+	IsUnmapped         bool     `json:"is_unmapped"`
+	EOLStatus          string   `json:"eol_status"`
+	EOLDate            string   `json:"eol_date,omitempty"`
+	LatestCycle        string   `json:"latest_cycle,omitempty"`
+	OSEOLStatus        string   `json:"os_eol_status"`
+	OSEOLDate          string   `json:"os_eol_date,omitempty"`
+	OSLatestCycle      string   `json:"os_latest_cycle,omitempty"`
+	LastSeenAt         string   `json:"last_seen_at"`
 }
 
 type ComponentView struct {
@@ -434,11 +473,17 @@ type HostSummary struct {
 	ProcessCount  int      `json:"process_count"`
 	VulnCount     int      `json:"vuln_count"`
 	Runtimes      []string `json:"runtimes"`
+	OSEOLStatus   string   `json:"os_eol_status"`
+	OSEOLDate     string   `json:"os_eol_date,omitempty"`
+	OSLatestCycle string   `json:"os_latest_cycle,omitempty"`
 }
 
 type RuntimeMatrixRow struct {
 	Runtime        string        `json:"runtime"`
 	RuntimeVersion string        `json:"runtime_version"`
+	EOLStatus      string        `json:"eol_status"`
+	EOLDate        string        `json:"eol_date,omitempty"`
+	LatestCycle    string        `json:"latest_cycle,omitempty"`
 	InstanceCount  int           `json:"instance_count"`
 	AppCount       int           `json:"app_count"`
 	HostCount      int           `json:"host_count"`
@@ -540,11 +585,39 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		GROUP BY environment ORDER BY COUNT(*) DESC
 	`)
 
+	// Compute EOL, Shadow/Unmapped, and Legacy (>365d deployed age) counts
+	if allProcs, err := s.queryProcesses(ctx, ""); err == nil {
+		for _, p := range allProcs {
+			if p.EOLStatus == "eol" {
+				ov.EOLProcesses++
+			}
+			if p.IsUnmapped {
+				ov.ShadowProcesses++
+			}
+			if p.ArtifactAgeDays >= 365 {
+				ov.LegacyProcesses++
+			}
+		}
+	}
+	if allHosts, err := s.ListHosts(ctx, ""); err == nil {
+		for _, h := range allHosts {
+			if h.OSEOLStatus == "eol" {
+				ov.EOLHosts++
+			}
+		}
+	}
+
 	apps, err := s.ListApps(ctx, "", "", "")
 	if err == nil {
 		sort.Slice(apps, func(i, j int) bool {
 			si := apps[i].VulnCounts["CRITICAL"]*100 + apps[i].VulnCounts["HIGH"]*10 + apps[i].VulnCounts["MEDIUM"]
+			if apps[i].HasEOL {
+				si += 5
+			}
 			sj := apps[j].VulnCounts["CRITICAL"]*100 + apps[j].VulnCounts["HIGH"]*10 + apps[j].VulnCounts["MEDIUM"]
+			if apps[j].HasEOL {
+				sj += 5
+			}
 			if si != sj {
 				return si > sj
 			}
@@ -671,6 +744,21 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 			}
 			vRows.Close()
 		}
+
+		// EOL, Shadow & oldest artifact age rollups for this app
+		if procs, err := s.queryProcesses(ctx, `WHERE p.app_id = ?`, aid); err == nil {
+			for _, p := range procs {
+				if p.EOLStatus == "eol" || p.OSEOLStatus == "eol" {
+					apps[i].HasEOL = true
+				}
+				if p.IsUnmapped {
+					apps[i].HasShadow = true
+				}
+				if p.ArtifactAgeDays > apps[i].OldestArtifactDays {
+					apps[i].OldestArtifactDays = p.ArtifactAgeDays
+				}
+			}
+		}
 	}
 
 	return apps, nil
@@ -772,10 +860,11 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 
 func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...any) ([]ProcessView, error) {
 	q := `
-		SELECT p.id, p.app_id, a.name, a.environment, p.host_id, h.hostname, h.platform,
-		       TRIM(h.os_name || ' ' || h.os_version), p.pid, p.user_name, p.name, p.exe,
+		SELECT p.id, p.app_id, a.name, a.environment, a.team, a.business_unit, p.host_id, h.hostname, h.platform,
+		       TRIM(h.os_name || ' ' || h.os_version), h.os_distro, h.os_version, p.pid, p.user_name, p.name, p.exe,
 		       p.cmdline, p.cwd, p.served_dir, p.entrypoint, p.runtime, p.runtime_version,
-		       p.runtime_detail, p.framework, p.listening_ports_json, p.memory_rss_mb, p.last_seen_at
+		       p.runtime_detail, p.framework, p.listening_ports_json, p.memory_rss_mb,
+		       p.artifact_modified_at, p.is_unmapped, p.last_seen_at
 		FROM processes p
 		JOIN apps a ON p.app_id = a.id
 		JOIN hosts h ON p.host_id = h.id
@@ -788,19 +877,38 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 	}
 	defer rows.Close()
 
+	now := time.Now().UTC()
 	var list []ProcessView
 	for rows.Next() {
 		var pv ProcessView
 		var portsRaw string
+		var unmappedInt int
 		if err := rows.Scan(
-			&pv.ID, &pv.AppID, &pv.AppName, &pv.Environment, &pv.HostID, &pv.Hostname, &pv.Platform,
-			&pv.OSName, &pv.PID, &pv.User, &pv.Name, &pv.Exe, &pv.Cmdline, &pv.Cwd, &pv.ServedDir,
+			&pv.ID, &pv.AppID, &pv.AppName, &pv.Environment, &pv.Team, &pv.BusinessUnit, &pv.HostID, &pv.Hostname, &pv.Platform,
+			&pv.OSName, &pv.OSDistro, &pv.OSVersion, &pv.PID, &pv.User, &pv.Name, &pv.Exe, &pv.Cmdline, &pv.Cwd, &pv.ServedDir,
 			&pv.Entrypoint, &pv.Runtime, &pv.RuntimeVersion, &pv.RuntimeDetail, &pv.Framework,
-			&portsRaw, &pv.MemoryRSSMB, &pv.LastSeenAt,
+			&portsRaw, &pv.MemoryRSSMB, &pv.ArtifactModifiedAt, &unmappedInt, &pv.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(portsRaw), &pv.ListeningPorts)
+		pv.IsUnmapped = unmappedInt != 0
+		if pv.ArtifactModifiedAt != "" {
+			if t, err := time.Parse(time.RFC3339, pv.ArtifactModifiedAt); err == nil && now.After(t) {
+				pv.ArtifactAgeDays = int(now.Sub(t).Hours() / 24)
+			}
+		}
+
+		rtEOL := EvaluateRuntimeEOL(pv.Runtime, pv.RuntimeVersion, now)
+		pv.EOLStatus = rtEOL.Status
+		pv.EOLDate = rtEOL.EOLDate
+		pv.LatestCycle = rtEOL.LatestCycle
+
+		osEOL := EvaluateOSEOL(pv.OSDistro, pv.OSVersion, now)
+		pv.OSEOLStatus = osEOL.Status
+		pv.OSEOLDate = osEOL.EOLDate
+		pv.OSLatestCycle = osEOL.LatestCycle
+
 		list = append(list, pv)
 	}
 	return list, nil
@@ -835,6 +943,9 @@ func (s *Store) ListRuntimeMatrix(ctx context.Context, runtimeFilter string) ([]
 				row: RuntimeMatrixRow{
 					Runtime:        p.Runtime,
 					RuntimeVersion: p.RuntimeVersion,
+					EOLStatus:      p.EOLStatus,
+					EOLDate:        p.EOLDate,
+					LatestCycle:    p.LatestCycle,
 				},
 				apps:  map[string]bool{},
 				hosts: map[string]bool{},
@@ -869,6 +980,79 @@ func (s *Store) ListRuntimeMatrix(ctx context.Context, runtimeFilter string) ([]
 	return out, nil
 }
 
+// ListLegacyRadar returns all processes that are EOL (runtime or OS), legacy (>1yr old artifact), or unmapped/shadow.
+func (s *Store) ListLegacyRadar(ctx context.Context) ([]ProcessView, error) {
+	procs, err := s.queryProcesses(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var flagged []ProcessView
+	for _, p := range procs {
+		if p.EOLStatus == "eol" || p.EOLStatus == "approaching" ||
+			p.OSEOLStatus == "eol" || p.OSEOLStatus == "approaching" ||
+			p.IsUnmapped || p.ArtifactAgeDays >= 365 {
+			flagged = append(flagged, p)
+		}
+	}
+	sort.Slice(flagged, func(i, j int) bool {
+		score := func(p ProcessView) int {
+			sc := 0
+			if p.IsUnmapped {
+				sc += 400
+			}
+			if p.EOLStatus == "eol" {
+				sc += 300
+			}
+			if p.OSEOLStatus == "eol" {
+				sc += 200
+			}
+			if p.EOLStatus == "approaching" || p.OSEOLStatus == "approaching" {
+				sc += 100
+			}
+			sc += p.ArtifactAgeDays / 30
+			return sc
+		}
+		si, sj := score(flagged[i]), score(flagged[j])
+		if si != sj {
+			return si > sj
+		}
+		return flagged[i].AppName < flagged[j].AppName
+	})
+	return flagged, nil
+}
+
+// ExportInventoryCSV writes an executive CSV report of all discovered live runtimes, served folders, EOL status, and ages.
+func (s *Store) ExportInventoryCSV(ctx context.Context, w io.Writer) error {
+	procs, err := s.queryProcesses(ctx, "")
+	if err != nil {
+		return err
+	}
+	cw := csv.NewWriter(w)
+	defer cw.Flush()
+
+	header := []string{
+		"App", "Environment", "Team", "Domain", "Hostname", "Platform",
+		"OS", "OS EOL Status", "Runtime", "Runtime Version", "Runtime EOL Status",
+		"Runtime EOL Date", "Recommended Cycle", "Framework", "Served Folder",
+		"Deployed Age (Days)", "Shadow / Unmapped", "PID",
+	}
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, p := range procs {
+		row := []string{
+			p.AppName, p.Environment, p.Team, p.BusinessUnit, p.Hostname, p.Platform,
+			p.OSName, p.OSEOLStatus, p.Runtime, p.RuntimeVersion, p.EOLStatus,
+			p.EOLDate, p.LatestCycle, p.Framework, p.ServedDir,
+			strconv.Itoa(p.ArtifactAgeDays), strconv.FormatBool(p.IsUnmapped), strconv.Itoa(int(p.PID)),
+		}
+		if err := cw.Write(row); err != nil {
+			return err
+		}
+	}
+	return cw.Error()
+}
+
 // ListHosts returns all infrastructure nodes (K8s pods, Docker containers, VMware VMs, bare metal, macOS).
 func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSummary, error) {
 	q := `SELECT id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
@@ -900,7 +1084,13 @@ func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSum
 		hosts = append(hosts, h)
 	}
 
+	now := time.Now().UTC()
 	for i := range hosts {
+		osEOL := EvaluateOSEOL(hosts[i].OSDistro, hosts[i].OSVersion, now)
+		hosts[i].OSEOLStatus = osEOL.Status
+		hosts[i].OSEOLDate = osEOL.EOLDate
+		hosts[i].OSLatestCycle = osEOL.LatestCycle
+
 		hid := hosts[i].ID
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT app_id) FROM processes WHERE host_id=?`, hid).Scan(&hosts[i].AppCount)
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM processes WHERE host_id=?`, hid).Scan(&hosts[i].ProcessCount)

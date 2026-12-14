@@ -152,19 +152,20 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
               </div>
 
               <h1 className="mt-6 text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:leading-[1.12]">
-                See what is{' '}
+                Uncover what is{' '}
                 <span className="bg-gradient-to-r from-indigo-400 via-cyan-300 to-emerald-300 bg-clip-text text-transparent">
                   actually running
                 </span>{' '}
-                in production — and what&apos;s vulnerable.
+                — even software deployed years ago.
               </h1>
 
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-400">
-                Static repository scans miss drifted VMs, legacy Tomcat boxes, and shadow deployments.{' '}
-                <strong className="text-slate-200">Karon</strong> runs as a lightweight read-only daemon across
-                Kubernetes, Docker, VMware, and bare metal — crawling live processes, exact runtime versions,{' '}
-                <strong className="text-amber-300">served folders</strong>, OS packages, and CycloneDX 1.5 SBOMs, then
-                joining them automatically with <strong className="text-slate-200">OSV.dev</strong> &amp;{' '}
+                Every growing organization has forgotten VMs, legacy monoliths, end-of-life runtimes, and unowned
+                services that static repo scanners never see. <strong className="text-slate-200">Karon</strong> runs as
+                a lightweight read-only daemon across Kubernetes, Docker, VMware, and bare metal — mapping live
+                processes, exact runtime versions, <strong className="text-amber-300">served folders</strong>,
+                deployment age, EOL status, and CycloneDX 1.5 SBOMs, joined automatically with{' '}
+                <strong className="text-slate-200">OSV.dev</strong> &amp;{' '}
                 <strong className="text-slate-200">Anchore Grype</strong>.
               </p>
 
@@ -176,19 +177,17 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   Launch Interactive Demo <ArrowRight className="h-4 w-4" />
                 </button>
                 <button
+                  onClick={() => onLaunchDemo('legacy')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-sm font-semibold text-amber-200 transition hover:bg-amber-950/50"
+                >
+                  Legacy &amp; EOL Radar
+                </button>
+                <button
                   onClick={() => onLaunchDemo('vulnerabilities')}
                   className="inline-flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-sm font-semibold text-rose-200 transition hover:bg-rose-950/50"
                 >
-                  <ShieldAlert className="h-4 w-4 text-rose-400" /> Explore CVE Blast Radius
+                  <ShieldAlert className="h-4 w-4 text-rose-400" /> CVE Blast Radius
                 </button>
-                <a
-                  href={GITHUB_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm font-medium text-slate-200 transition hover:border-slate-700 hover:bg-slate-800"
-                >
-                  <Github className="h-4 w-4" /> GitHub
-                </a>
               </div>
 
               <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500">
@@ -221,23 +220,24 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   </pre>
                   <div className="mt-4 space-y-1.5 rounded-lg border border-slate-800/80 bg-slate-950/90 p-3 font-mono text-[11px]">
                     <div className="text-slate-400">
-                      <span className="text-emerald-400">✔</span> host=<span className="text-slate-200">ldn-vmw-fx01</span>{' '}
-                      os=<span className="text-sky-300">RHEL 8.9</span> platform=<span className="text-amber-300">vmware</span>
+                      <span className="text-emerald-400">✔</span> host=<span className="text-slate-200">dc2-vmw-erp01</span>{' '}
+                      os=<span className="text-rose-300">RHEL 7.9 [EOL]</span> platform=<span className="text-amber-300">vmware</span>
                     </div>
                     <div className="text-slate-400">
                       <span className="text-emerald-400">✔</span> pid=4122{' '}
-                      <span className="text-red-300">java 1.8.0_372</span> dir=
-                      <span className="text-amber-300">/opt/tomcat-fx/webapps</span>
+                      <span className="text-red-300">java 1.8.0 [EOL]</span> dir=
+                      <span className="text-amber-300">/opt/tomcat-erp/webapps</span>{' '}
+                      <span className="text-slate-500">(4.3 yrs old)</span>
                     </div>
                     <div className="text-slate-400">
-                      <span className="text-emerald-400">✔</span> pid=18{' '}
-                      <span className="text-purple-300">kotlin 1.9.22 / jvm 17</span> dir=
-                      <span className="text-amber-300">/srv/payments</span>
+                      <span className="text-fuchsia-400">⚑</span> shadow pid=1904{' '}
+                      <span className="text-fuchsia-300">php 7.4 [EOL]</span> dir=
+                      <span className="text-amber-300">/var/www/promo-2020</span>
                     </div>
                     <div className="text-slate-400">
                       <span className="text-rose-400">⚠</span> matched{' '}
                       <span className="font-semibold text-rose-300">CVE-2021-44228 (10.0 CRITICAL)</span> →{' '}
-                      <span className="text-slate-200">fx-settlement-engine</span>
+                      <span className="text-slate-200">warehouse-erp-legacy</span>
                     </div>
                   </div>
                 </div>
@@ -251,11 +251,11 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
           <div className="mx-auto max-w-6xl px-6">
             <div className="max-w-2xl">
               <h2 className="text-2xl font-bold text-white sm:text-3xl">
-                Built for real enterprise tech landscapes
+                Software archaeology meets live cyber visibility
               </h2>
               <p className="mt-2 text-sm text-slate-400">
-                Inspired by real production runtime discovery tools built for global banking infrastructure — open-sourced
-                and modernized with CycloneDX, Syft, Grype, and OSV.dev.
+                Built for any organization with years of accumulated infrastructure — from cloud-native Kubernetes
+                microservices down to the VMware boxes nobody has touched since 2019.
               </p>
             </div>
 
@@ -264,11 +264,11 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
                   <FolderOpen className="h-5 w-5" />
                 </div>
-                <h3 className="mt-4 text-base font-semibold text-white">Exact Runtime &amp; Served Folder</h3>
+                <h3 className="mt-4 text-base font-semibold text-white">Find Forgotten &amp; EOL Workloads</h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Goes beyond <code className="text-slate-300">ps aux</code>. Resolves exact JVM/Kotlin JARs, Tomcat
-                  webapps, Node <code className="text-slate-300">package.json</code> roots, Python virtualenvs, and
-                  compiled Go <code className="text-slate-300">debug/buildinfo</code> modules.
+                  Goes beyond <code className="text-slate-300">ps aux</code>. Resolves exact served folders, JARs, and
+                  artifact deployment age, flags <strong className="text-slate-200">End-of-Life</strong> runtimes &amp;
+                  OSes, and exposes <strong className="text-fuchsia-300">shadow / unmapped</strong> processes.
                 </p>
               </div>
 

@@ -1,0 +1,47 @@
+package server
+
+import (
+	"testing"
+	"time"
+)
+
+func TestEvaluateRuntimeAndOSEOL(t *testing.T) {
+	ref := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		kind   string
+		name   string
+		ver    string
+		want   string
+		latest string
+	}{
+		{"rt", "java", "1.8.0_372", "eol", "21 LTS"},
+		{"rt", "kotlin", "17.0.9", "supported", "21 LTS"},
+		{"rt", "nodejs", "18.18.2", "eol", "22 LTS"},
+		{"rt", "nodejs", "22.11.0", "supported", "22 LTS"},
+		{"rt", "python", "3.8.18", "eol", "3.13"},
+		{"rt", "python", "3.10.12", "approaching", "3.13"},
+		{"rt", "php", "7.4.33", "eol", "8.4"},
+		{"rt", "go", "1.22.1", "eol", "1.26"},
+		{"os", "rhel", "7.9", "eol", "9"},
+		{"os", "ubuntu", "18.04.6 LTS", "eol", "24.04 LTS"},
+		{"os", "ubuntu", "24.04.1 LTS", "supported", "24.04 LTS"},
+		{"os", "debian", "12 (bookworm)", "supported", "12"},
+		{"os", "macos", "15.2", "unknown", ""},
+	}
+
+	for _, tc := range cases {
+		var got EOLInfo
+		if tc.kind == "rt" {
+			got = EvaluateRuntimeEOL(tc.name, tc.ver, ref)
+		} else {
+			got = EvaluateOSEOL(tc.name, tc.ver, ref)
+		}
+		if got.Status != tc.want {
+			t.Errorf("%s(%q, %q) status = %q, want %q (date=%s)", tc.kind, tc.name, tc.ver, got.Status, tc.want, got.EOLDate)
+		}
+		if tc.latest != "" && got.LatestCycle != tc.latest {
+			t.Errorf("%s(%q, %q) latest = %q, want %q", tc.kind, tc.name, tc.ver, got.LatestCycle, tc.latest)
+		}
+	}
+}

@@ -106,6 +106,44 @@ const mockVulns = [
   },
 ];
 
+const mockLegacy = [
+  {
+    id: 99,
+    app_id: 'warehouse-erp-legacy::prod',
+    app_name: 'warehouse-erp-legacy',
+    environment: 'prod',
+    team: 'supply-chain',
+    business_unit: 'Operations & Logistics',
+    host_id: 'vm-1',
+    hostname: 'dc2-vmw-erp01',
+    platform: 'vmware',
+    os_name: 'Red Hat Enterprise Linux 7.9',
+    pid: 4122,
+    user: 'erpsvc',
+    name: 'java',
+    exe: '/usr/lib/jvm/java-1.8.0/bin/java',
+    cmdline: 'java -Dcatalina.base=/opt/tomcat-erp',
+    cwd: '/opt/tomcat-erp',
+    served_dir: '/opt/tomcat-erp/webapps',
+    entrypoint: 'Bootstrap',
+    runtime: 'java',
+    runtime_version: '1.8.0_372',
+    runtime_detail: 'OpenJDK 1.8.0_372',
+    framework: 'Apache Tomcat',
+    listening_ports: [8443],
+    memory_rss_mb: 6410,
+    artifact_age_days: 1570,
+    is_unmapped: true,
+    eol_status: 'eol',
+    eol_date: '2022-03-31',
+    latest_cycle: '21 LTS',
+    os_eol_status: 'eol',
+    os_eol_date: '2024-06-30',
+    os_latest_cycle: '9',
+    last_seen_at: '2026-12-14T12:00:00Z',
+  },
+];
+
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
@@ -119,6 +157,7 @@ beforeEach(() => {
       if (url.includes('/api/v1/overview')) return ok(mockOverview);
       if (url.includes('/api/v1/apps')) return ok(mockOverview.top_vulnerable_apps);
       if (url.includes('/api/v1/runtimes')) return ok(mockRuntimes);
+      if (url.includes('/api/v1/legacy')) return ok(mockLegacy);
       if (url.includes('/api/v1/hosts')) return ok([]);
       if (url.includes('/api/v1/vulnerabilities/status'))
         return ok({ syncing: false, grype_available: false, osv_enabled: true, last_match_count: 1 });
@@ -182,6 +221,32 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     await waitFor(() => {
       expect(screen.getByText('2.17.1')).toBeInTheDocument();
       expect(screen.getByText('/srv/payments')).toBeInTheDocument();
+    });
+  });
+
+  it('displays EOL, deployed age, and shadow workloads in Legacy & EOL Radar', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('payments-api'));
+
+    fireEvent.click(screen.getAllByText('Legacy & EOL Radar')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('warehouse-erp-legacy')).toBeInTheDocument();
+      expect(screen.getByText(/Deployed 4.3 yrs ago/i)).toBeInTheDocument();
+      expect(screen.getAllByText('Shadow / Unmapped').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText(/upgrade to 21 LTS/i)).toBeInTheDocument();
+    });
+  });
+
+  it('renders applications grouped by business domain in Org Topology Map', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('payments-api'));
+
+    fireEvent.click(screen.getAllByText('Org Topology Map')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('Retail Banking')).toBeInTheDocument();
+      expect(screen.getByText('payments-api')).toBeInTheDocument();
     });
   });
 });

@@ -130,13 +130,19 @@ func LoadConfig(path string) (*Config, error) {
 
 // ResolveAppName matches a process's served directory or cmdline against configured app mappings.
 func (c *Config) ResolveAppName(servedDir, cmdline string) string {
+	name, _ := c.ResolveAppMapping(servedDir, cmdline)
+	return name
+}
+
+// ResolveAppMapping returns the attributed application name and whether it matched an explicit mapping rule.
+func (c *Config) ResolveAppMapping(servedDir, cmdline string) (string, bool) {
 	for _, m := range c.AppMappings {
 		if m.PathPrefix != "" && strings.HasPrefix(servedDir, m.PathPrefix) {
-			return m.AppName
+			return m.AppName, true
 		}
 		if m.CmdContains != "" && strings.Contains(cmdline, m.CmdContains) {
-			return m.AppName
+			return m.AppName, true
 		}
 	}
-	return c.App.Name
+	return c.App.Name, false
 }

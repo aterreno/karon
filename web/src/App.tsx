@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Boxes,
+  Clock,
   Cpu,
+  Download,
   Home,
   Layers,
+  Network,
   Radar,
   RefreshCw,
   Server,
@@ -15,6 +18,7 @@ import type {
   AppSummary,
   HostSummary,
   OverviewResponse,
+  ProcessView,
   RuntimeMatrixRow,
   SyncStatus,
   VulnerabilitySummary,
@@ -24,11 +28,13 @@ import { OverviewPage } from './components/OverviewPage';
 import { AppsPage } from './components/AppsPage';
 import { AppDetailPage } from './components/AppDetailPage';
 import { RuntimesPage } from './components/RuntimesPage';
+import { LegacyRadarPage } from './components/LegacyRadarPage';
+import { LandscapeMapPage } from './components/LandscapeMapPage';
 import { VulnerabilitiesPage } from './components/VulnerabilitiesPage';
 import { ComponentsPage } from './components/ComponentsPage';
 import { HostsPage } from './components/HostsPage';
 
-type Tab = 'overview' | 'apps' | 'runtimes' | 'vulnerabilities' | 'components' | 'hosts';
+type Tab = 'overview' | 'map' | 'legacy' | 'apps' | 'runtimes' | 'vulnerabilities' | 'components' | 'hosts';
 
 function isAppRoute(pathname: string): boolean {
   return pathname === '/app' || pathname.startsWith('/app/');
@@ -42,6 +48,7 @@ export default function App() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [apps, setApps] = useState<AppSummary[]>([]);
   const [runtimes, setRuntimes] = useState<RuntimeMatrixRow[]>([]);
+  const [legacyItems, setLegacyItems] = useState<ProcessView[]>([]);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
   const [vulns, setVulns] = useState<VulnerabilitySummary[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
@@ -51,10 +58,11 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, ap, rt, hs, vu, st] = await Promise.all([
+      const [ov, ap, rt, lg, hs, vu, st] = await Promise.all([
         api.getOverview(),
         api.listApps(),
         api.listRuntimes(),
+        api.listLegacyRadar(),
         api.listHosts(),
         api.listVulnerabilities(),
         api.getSyncStatus(),
@@ -62,6 +70,7 @@ export default function App() {
       setOverview(ov);
       setApps(ap);
       setRuntimes(rt);
+      setLegacyItems(lg);
       setHosts(hs);
       setVulns(vu);
       setSyncStatus(st);
@@ -130,6 +139,8 @@ export default function App() {
 
   const navItems: { id: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
     { id: 'overview', label: 'Landscape Overview', icon: Activity },
+    { id: 'map', label: 'Org Topology Map', icon: Network },
+    { id: 'legacy', label: 'Legacy & EOL Radar', icon: Clock, badge: legacyItems.length },
     { id: 'apps', label: 'Applications', icon: Boxes, badge: overview?.total_apps },
     { id: 'runtimes', label: 'Runtimes & Folders', icon: Cpu, badge: overview?.total_processes },
     { id: 'vulnerabilities', label: 'Vulnerabilities (CVEs)', icon: ShieldAlert, badge: overview?.unique_cves },
@@ -216,6 +227,13 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <a
+              href={api.getExportCSVUrl()}
+              download="karon-inventory.csv"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" /> Export CSV
+            </a>
             <button
               onClick={loadAll}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
@@ -268,6 +286,10 @@ export default function App() {
               }}
             />
           )}
+
+          {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
+
+          {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
 
           {tab === 'apps' &&
             (selectedAppId ? (

@@ -62,9 +62,11 @@ type ProcessInfo struct {
 	RuntimeDetail  string    `json:"runtime_detail,omitempty"`  // full version banner or JVM/Kotlin detail
 	Framework      string    `json:"framework,omitempty"`       // Spring Boot, Next.js, Express, FastAPI, etc.
 	AppName        string    `json:"app_name,omitempty"`        // optional per-process app override from path mapping
-	ListeningPorts []uint32  `json:"listening_ports,omitempty"` // TCP ports bound by this PID
-	MemoryRSSMB    float64   `json:"memory_rss_mb"`
-	StartedAt      time.Time `json:"started_at,omitempty"`
+	ListeningPorts     []uint32  `json:"listening_ports,omitempty"`      // TCP ports bound by this PID
+	MemoryRSSMB        float64   `json:"memory_rss_mb"`
+	StartedAt          time.Time `json:"started_at,omitempty"`
+	ArtifactModifiedAt time.Time `json:"artifact_modified_at,omitempty"` // Last-modified time of served JAR/package/binary ("when was this deployed?")
+	IsUnmapped         bool      `json:"is_unmapped,omitempty"`          // True if host has app_mappings and this process matched none (shadow/unowned)
 }
 
 // ScannerInfo describes which SBOM extraction engines were used by the agent.

@@ -4,6 +4,7 @@ import type {
   ComponentView,
   HostSummary,
   OverviewResponse,
+  ProcessView,
   RuntimeMatrixRow,
   SyncStatus,
   VulnerabilitySummary,
@@ -39,6 +40,10 @@ export const api = {
     getJSON<RuntimeMatrixRow[]>(
       `/api/v1/runtimes${runtime ? '?runtime=' + encodeURIComponent(runtime) : ''}`
     ),
+
+  listLegacyRadar: () => getJSON<ProcessView[]>('/api/v1/legacy'),
+
+  getExportCSVUrl: () => '/api/v1/export/inventory.csv',
 
   listHosts: (platform?: string) =>
     getJSON<HostSummary[]>(

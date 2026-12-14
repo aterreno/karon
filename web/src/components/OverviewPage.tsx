@@ -1,6 +1,6 @@
-import { Boxes, Cpu, Server, ShieldAlert, AlertTriangle, Layers } from 'lucide-react';
+import { Boxes, Cpu, Server, ShieldAlert, AlertTriangle, Layers, Clock } from 'lucide-react';
 import type { CountItem, OverviewResponse } from '../types';
-import { EnvBadge, PlatformBadge, RuntimeBadge, VulnCountPills } from './Badges';
+import { AgeBadge, EnvBadge, PlatformBadge, RuntimeBadge, ShadowBadge, VulnCountPills } from './Badges';
 
 interface Props {
   data: OverviewResponse;
@@ -131,6 +131,38 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
         </button>
       </div>
 
+      {/* Legacy, EOL & Shadow Software Alert Banner */}
+      {((data.eol_processes || 0) > 0 || (data.eol_hosts || 0) > 0 || (data.shadow_processes || 0) > 0 || (data.legacy_processes || 0) > 0) && (
+        <button
+          onClick={() => onNavigate('legacy')}
+          className="flex w-full flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/35 via-rose-950/20 to-fuchsia-950/25 px-5 py-3.5 text-left transition hover:border-amber-400/60"
+        >
+          <div className="flex items-center gap-3">
+            <Clock className="h-5 w-5 shrink-0 text-amber-400" />
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                Legacy, End-of-Life &amp; Shadow Software Radar
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
+                <span>
+                  <strong className="font-mono text-rose-300">{data.eol_processes || 0}</strong> EOL runtimes
+                </span>
+                <span>
+                  <strong className="font-mono text-rose-300">{data.eol_hosts || 0}</strong> EOL hosts
+                </span>
+                <span>
+                  <strong className="font-mono text-amber-300">{data.legacy_processes || 0}</strong> deployed &gt;1 yr ago
+                </span>
+                <span>
+                  <strong className="font-mono text-fuchsia-300">{data.shadow_processes || 0}</strong> shadow / unmapped
+                </span>
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-amber-300">Open Legacy Radar →</span>
+        </button>
+      )}
+
       {/* Landscape Breakdown Charts */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <BarList
@@ -187,9 +219,16 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
                   className="cursor-pointer transition hover:bg-slate-800/40"
                 >
                   <td className="px-5 py-3.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-slate-100">{app.name}</span>
                       <EnvBadge env={app.environment} />
+                      {app.has_eol && (
+                        <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-rose-300">
+                          EOL
+                        </span>
+                      )}
+                      {app.has_shadow && <ShadowBadge />}
+                      {(app.oldest_artifact_days || 0) >= 365 && <AgeBadge days={app.oldest_artifact_days} />}
                     </div>
                     {app.business_unit && (
                       <div className="mt-0.5 text-xs text-slate-500">{app.business_unit}</div>

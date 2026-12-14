@@ -19,6 +19,9 @@ export interface AppSummary {
   runtimes: string[];
   platforms: string[];
   vuln_counts: Record<string, number>;
+  has_eol?: boolean;
+  has_shadow?: boolean;
+  oldest_artifact_days?: number;
 }
 
 export interface OverviewResponse {
@@ -28,6 +31,10 @@ export interface OverviewResponse {
   total_components: number;
   total_vuln_instances: number;
   unique_cves: number;
+  eol_processes?: number;
+  eol_hosts?: number;
+  shadow_processes?: number;
+  legacy_processes?: number;
   severity_counts: Record<string, number>;
   runtime_breakdown: CountItem[];
   os_breakdown: CountItem[];
@@ -41,10 +48,14 @@ export interface ProcessView {
   app_id: string;
   app_name: string;
   environment: string;
+  team?: string;
+  business_unit?: string;
   host_id: string;
   hostname: string;
   platform: string;
   os_name: string;
+  os_distro?: string;
+  os_version?: string;
   pid: number;
   user: string;
   name: string;
@@ -59,6 +70,15 @@ export interface ProcessView {
   framework: string;
   listening_ports: number[];
   memory_rss_mb: number;
+  artifact_modified_at?: string;
+  artifact_age_days?: number;
+  is_unmapped?: boolean;
+  eol_status?: string;
+  eol_date?: string;
+  latest_cycle?: string;
+  os_eol_status?: string;
+  os_eol_date?: string;
+  os_latest_cycle?: string;
   last_seen_at: string;
 }
 
@@ -101,11 +121,17 @@ export interface HostSummary {
   process_count: number;
   vuln_count: number;
   runtimes: string[];
+  os_eol_status?: string;
+  os_eol_date?: string;
+  os_latest_cycle?: string;
 }
 
 export interface RuntimeMatrixRow {
   runtime: string;
   runtime_version: string;
+  eol_status?: string;
+  eol_date?: string;
+  latest_cycle?: string;
   instance_count: number;
   app_count: number;
   host_count: number;

@@ -1,0 +1,243 @@
+package server
+
+import (
+	"regexp"
+	"strings"
+	"time"
+)
+
+// EOLInfo captures End-of-Life lifecycle intelligence for a live runtime or OS (aligned with endoflife.date).
+type EOLInfo struct {
+	Status      string `json:"eol_status"`             // eol, approaching, supported, unknown
+	EOLDate     string `json:"eol_date,omitempty"`     // YYYY-MM-DD
+	Cycle       string `json:"eol_cycle,omitempty"`    // matched major/minor cycle
+	LatestCycle string `json:"latest_cycle,omitempty"` // recommended supported cycle
+}
+
+type eolCycle struct {
+	cycle   string
+	eolDate string // YYYY-MM-DD
+}
+
+type eolProduct struct {
+	latest string
+	cycles []eolCycle
+}
+
+// Curated endoflife.date catalog (offline-first so Karon works cleanly in air-gapped & cloud environments).
+var eolCatalog = map[string]eolProduct{
+	"java": {
+		latest: "21 LTS",
+		cycles: []eolCycle{
+			{cycle: "1.8", eolDate: "2022-03-31"}, // Premier support ended; legacy extended only
+			{cycle: "8", eolDate: "2022-03-31"},
+			{cycle: "11", eolDate: "2026-10-31"},
+			{cycle: "17", eolDate: "2027-10-31"},
+			{cycle: "21", eolDate: "2029-09-30"},
+			{cycle: "25", eolDate: "2033-09-30"},
+		},
+	},
+	"nodejs": {
+		latest: "22 LTS",
+		cycles: []eolCycle{
+			{cycle: "14", eolDate: "2023-04-30"},
+			{cycle: "16", eolDate: "2023-09-11"},
+			{cycle: "18", eolDate: "2025-04-30"},
+			{cycle: "20", eolDate: "2026-04-30"},
+			{cycle: "22", eolDate: "2027-04-30"},
+			{cycle: "24", eolDate: "2028-04-30"},
+			{cycle: "26", eolDate: "2029-04-30"},
+		},
+	},
+	"python": {
+		latest: "3.13",
+		cycles: []eolCycle{
+			{cycle: "2.7", eolDate: "2020-01-01"},
+			{cycle: "3.7", eolDate: "2023-06-27"},
+			{cycle: "3.8", eolDate: "2024-10-07"},
+			{cycle: "3.9", eolDate: "2025-10-31"},
+			{cycle: "3.10", eolDate: "2026-10-31"},
+			{cycle: "3.11", eolDate: "2027-10-31"},
+			{cycle: "3.12", eolDate: "2028-10-31"},
+			{cycle: "3.13", eolDate: "2029-10-31"},
+			{cycle: "3.14", eolDate: "2030-10-31"},
+		},
+	},
+	"go": {
+		latest: "1.26",
+		cycles: []eolCycle{
+			{cycle: "1.20", eolDate: "2024-02-06"},
+			{cycle: "1.21", eolDate: "2024-08-13"},
+			{cycle: "1.22", eolDate: "2025-02-11"},
+			{cycle: "1.23", eolDate: "2025-08-12"},
+			{cycle: "1.24", eolDate: "2026-02-11"},
+			{cycle: "1.25", eolDate: "2026-08-12"},
+			{cycle: "1.26", eolDate: "2027-02-11"},
+			{cycle: "1.27", eolDate: "2027-08-12"},
+		},
+	},
+	"php": {
+		latest: "8.4",
+		cycles: []eolCycle{
+			{cycle: "7.4", eolDate: "2022-11-28"},
+			{cycle: "8.0", eolDate: "2023-11-26"},
+			{cycle: "8.1", eolDate: "2025-12-31"},
+			{cycle: "8.2", eolDate: "2026-12-31"},
+			{cycle: "8.3", eolDate: "2027-12-31"},
+			{cycle: "8.4", eolDate: "2028-12-31"},
+		},
+	},
+	"ruby": {
+		latest: "3.4",
+		cycles: []eolCycle{
+			{cycle: "2.7", eolDate: "2023-03-31"},
+			{cycle: "3.0", eolDate: "2024-04-23"},
+			{cycle: "3.1", eolDate: "2025-03-31"},
+			{cycle: "3.2", eolDate: "2026-03-31"},
+			{cycle: "3.3", eolDate: "2027-03-31"},
+			{cycle: "3.4", eolDate: "2028-03-31"},
+		},
+	},
+	"dotnet": {
+		latest: "9.0",
+		cycles: []eolCycle{
+			{cycle: "6", eolDate: "2024-11-12"},
+			{cycle: "7", eolDate: "2024-05-14"},
+			{cycle: "8", eolDate: "2026-11-10"},
+			{cycle: "9", eolDate: "2026-11-10"},
+			{cycle: "10", eolDate: "2028-11-14"},
+		},
+	},
+	"nginx": {
+		latest: "1.26",
+		cycles: []eolCycle{
+			{cycle: "1.22", eolDate: "2023-04-11"},
+			{cycle: "1.24", eolDate: "2024-05-29"},
+			{cycle: "1.26", eolDate: "2026-04-30"},
+			{cycle: "1.28", eolDate: "2027-04-30"},
+		},
+	},
+	// Operating Systems
+	"ubuntu": {
+		latest: "24.04 LTS",
+		cycles: []eolCycle{
+			{cycle: "18.04", eolDate: "2023-05-31"},
+			{cycle: "20.04", eolDate: "2025-05-31"},
+			{cycle: "22.04", eolDate: "2027-04-01"},
+			{cycle: "24.04", eolDate: "2029-05-31"},
+			{cycle: "26.04", eolDate: "2031-05-31"},
+		},
+	},
+	"rhel": {
+		latest: "9",
+		cycles: []eolCycle{
+			{cycle: "7", eolDate: "2024-06-30"},
+			{cycle: "8", eolDate: "2029-05-31"},
+			{cycle: "9", eolDate: "2032-05-31"},
+		},
+	},
+	"debian": {
+		latest: "12",
+		cycles: []eolCycle{
+			{cycle: "10", eolDate: "2024-06-30"},
+			{cycle: "11", eolDate: "2026-08-31"},
+			{cycle: "12", eolDate: "2028-06-30"},
+			{cycle: "13", eolDate: "2030-06-30"},
+		},
+	},
+	"alpine": {
+		latest: "3.21",
+		cycles: []eolCycle{
+			{cycle: "3.17", eolDate: "2024-11-22"},
+			{cycle: "3.18", eolDate: "2025-05-09"},
+			{cycle: "3.19", eolDate: "2025-11-01"},
+			{cycle: "3.20", eolDate: "2026-04-01"},
+			{cycle: "3.21", eolDate: "2026-11-01"},
+			{cycle: "3.22", eolDate: "2027-05-01"},
+		},
+	},
+}
+
+var reMajorMinor = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?`)
+
+// EvaluateRuntimeEOL checks whether a discovered runtime+version is EOL, approaching EOL, or supported.
+func EvaluateRuntimeEOL(runtimeName, version string, now time.Time) EOLInfo {
+	key := strings.ToLower(strings.TrimSpace(runtimeName))
+	if key == "kotlin" {
+		// Kotlin runs on the JVM; runtime_version holds the JVM version
+		key = "java"
+	}
+	return evaluateProductEOL(key, version, now)
+}
+
+// EvaluateOSEOL checks whether a host OS distro+version is EOL, approaching EOL, or supported.
+func EvaluateOSEOL(distro, version string, now time.Time) EOLInfo {
+	key := strings.ToLower(strings.TrimSpace(distro))
+	switch {
+	case strings.Contains(key, "redhat") || strings.Contains(key, "rhel") || strings.Contains(key, "centos"):
+		key = "rhel"
+	case strings.Contains(key, "ubuntu"):
+		key = "ubuntu"
+	case strings.Contains(key, "debian"):
+		key = "debian"
+	case strings.Contains(key, "alpine"):
+		key = "alpine"
+	}
+	return evaluateProductEOL(key, version, now)
+}
+
+func evaluateProductEOL(productKey, version string, now time.Time) EOLInfo {
+	prod, ok := eolCatalog[productKey]
+	if !ok || strings.TrimSpace(version) == "" {
+		return EOLInfo{Status: "unknown"}
+	}
+
+	m := reMajorMinor.FindStringSubmatch(strings.TrimSpace(version))
+	if len(m) < 2 {
+		return EOLInfo{Status: "unknown", LatestCycle: prod.latest}
+	}
+	major := m[1]
+	majorMinor := major
+	if len(m) >= 3 && m[2] != "" {
+		majorMinor = major + "." + m[2]
+	}
+
+	// Match exact major.minor first (e.g. 1.8, 3.8, 20.04), then major-only (e.g. 18, 17, 7)
+	var matched *eolCycle
+	for i := range prod.cycles {
+		if prod.cycles[i].cycle == majorMinor {
+			matched = &prod.cycles[i]
+			break
+		}
+	}
+	if matched == nil {
+		for i := range prod.cycles {
+			if prod.cycles[i].cycle == major {
+				matched = &prod.cycles[i]
+				break
+			}
+		}
+	}
+	if matched == nil {
+		return EOLInfo{Status: "unknown", LatestCycle: prod.latest}
+	}
+
+	eolTime, err := time.Parse("2006-01-02", matched.eolDate)
+	if err != nil {
+		return EOLInfo{Status: "unknown", LatestCycle: prod.latest}
+	}
+
+	status := "supported"
+	if now.After(eolTime) {
+		status = "eol"
+	} else if eolTime.Sub(now) <= 180*24*time.Hour {
+		status = "approaching"
+	}
+
+	return EOLInfo{
+		Status:      status,
+		EOLDate:     matched.eolDate,
+		Cycle:       matched.cycle,
+		LatestCycle: prod.latest,
+	}
+}

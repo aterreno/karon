@@ -101,12 +101,47 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 		if info.ServedDir == "" && cwd != "" {
 			info.ServedDir = cwd
 		}
-		info.AppName = c.cfg.ResolveAppName(info.ServedDir, info.Cmdline)
+		appName, matched := c.cfg.ResolveAppMapping(info.ServedDir, info.Cmdline)
+		info.AppName = appName
+		if len(c.cfg.AppMappings) > 0 && !matched {
+			info.IsUnmapped = true
+		}
+		info.ArtifactModifiedAt = detectArtifactModTime(info.ServedDir, info.Entrypoint, info.Exe)
 
 		results = append(results, *info)
 	}
 
 	return results, nil
+}
+
+// detectArtifactModTime determines when the served application artifact (JAR, package manifest, binary, or folder)
+// was last modified on disk to help identify legacy software deployed ages ago.
+func detectArtifactModTime(servedDir, entrypoint, exe string) time.Time {
+	candidates := []string{}
+	if servedDir != "" && entrypoint != "" && !strings.HasPrefix(entrypoint, "-") {
+		if filepath.IsAbs(entrypoint) {
+			candidates = append(candidates, entrypoint)
+		} else {
+			candidates = append(candidates, filepath.Join(servedDir, entrypoint))
+		}
+	}
+	if servedDir != "" {
+		for _, marker := range []string{"package.json", "requirements.txt", "pyproject.toml", "pom.xml", "go.mod", "Gemfile", "composer.json"} {
+			candidates = append(candidates, filepath.Join(servedDir, marker))
+		}
+	}
+	if exe != "" {
+		candidates = append(candidates, exe)
+	}
+	if servedDir != "" {
+		candidates = append(candidates, servedDir)
+	}
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil {
+			return st.ModTime().UTC()
+		}
+	}
+	return time.Time{}
 }
 
 func (c *ProcessCrawler) isExcluded(exe, cwd, cmdline string) bool {

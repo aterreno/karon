@@ -59,6 +59,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.handleGetApp)
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.handleGetAppSBOM)
 	s.mux.HandleFunc("GET /api/v1/runtimes", s.handleListRuntimes)
+	s.mux.HandleFunc("GET /api/v1/legacy", s.handleListLegacyRadar)
+	s.mux.HandleFunc("GET /api/v1/export/inventory.csv", s.handleExportInventoryCSV)
 	s.mux.HandleFunc("GET /api/v1/hosts", s.handleListHosts)
 	s.mux.HandleFunc("GET /api/v1/components", s.handleListComponents)
 	s.mux.HandleFunc("GET /api/v1/vulnerabilities", s.handleListVulnerabilities)
@@ -210,6 +212,26 @@ func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 		rows = []RuntimeMatrixRow{}
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleListLegacyRadar(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.ListLegacyRadar(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = []ProcessView{}
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleExportInventoryCSV(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="karon-inventory.csv"`)
+	if err := s.store.ExportInventoryCSV(r.Context(), w); err != nil {
+		log.Printf("[karon-server] csv export error: %v", err)
+	}
 }
 
 func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {

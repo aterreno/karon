@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { HostSummary } from '../types';
-import { PlatformBadge, RuntimeBadge } from './Badges';
+import { EOLBadge, PlatformBadge, RuntimeBadge } from './Badges';
 
 interface Props {
   hosts: HostSummary[];
@@ -48,9 +48,12 @@ export function HostsPage({ hosts }: Props) {
                   <h3 className="font-mono text-sm font-bold text-white">{h.hostname}</h3>
                   <PlatformBadge platform={h.platform} />
                 </div>
-                <p className="mt-1 text-xs text-slate-300">
-                  {h.os_name} {h.os_version}
-                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                  <span>
+                    {h.os_name} {h.os_version}
+                  </span>
+                  <EOLBadge status={h.os_eol_status} date={h.os_eol_date} />
+                </div>
               </div>
               {h.vuln_count > 0 ? (
                 <span className="rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-rose-300">
