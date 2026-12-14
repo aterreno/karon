@@ -34,7 +34,7 @@
 [![CI](https://github.com/aterreno/karon/actions/workflows/ci.yml/badge.svg)](https://github.com/aterreno/karon/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-indigo.svg)](./LICENSE)
 
-**Karon** is a lightweight, open-source-powered discovery daemon (`karon-agent`), central inventory & CVE server (`karon-server`), and web dashboard that maps **what is actually running in production** across Kubernetes, Docker, VMware, cloud VMs, bare metal, and macOS — and joins that live tech landscape with open vulnerability data (**OSV.dev** & **Anchore Grype**).
+**Karon** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central inventory & CVE server (`karon-server`), and web dashboard that maps **what is actually running in production** — even software deployed years ago — across **Kubernetes, Docker, VMware, cloud VMs, bare metal, IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe), and macOS**, joined automatically with open vulnerability data (**OSV.dev** & **Anchore Grype**) and End-of-Life (EOL) intelligence.
 
 ---
 
@@ -42,21 +42,21 @@
 
 ```mermaid
 flowchart LR
-  subgraph Targets["Production & Local Hosts (K8s / Docker / VMware / Bare Metal / macOS)"]
-    P["Running Processes (Java, Kotlin, Node, Python, Go, .NET, ...)"]
-    A["karon-agent Daemon\n(/proc & gopsutil + Syft / native SBOM)"]
-    P -->|inspect PID, runtime version, served folder| A
+  subgraph Targets["Production & Local Fleets (K8s · Docker · VMware · Bare Metal · IBM Z / z/OS · macOS)"]
+    P["Running Processes (Java, Kotlin, Node, Python, Go, COBOL, CICS, Db2, .NET, PHP, ...)"]
+    A["karon-agent Daemon / z/OSMF Collector\n(/proc, debug/elf, z/OSMF REST + Syft / native SBOM)"]
+    P -->|inspect PID, runtime version, served folder, age| A
   end
 
   subgraph Central["Central Server (karon-server)"]
     API["REST API + Static Web UI\n(POST /api/v1/snapshots gzip)"]
-    DB[("SQLite Inventory\nApps · Hosts · Processes · SBOM · CVEs")]
-    CVE["CVE Enricher\n(OSV.dev Batch API + Anchore Grype)"]
+    DB[("SQLite Inventory\nApps · Hosts · Processes · SBOM · CVEs · EOL")]
+    CVE["CVE & EOL Engine\n(OSV.dev Batch API + Anchore Grype + EOL Catalog)"]
     API --> DB
     CVE <--> DB
   end
 
-  UI["Web Landscape UI\n(React + Vite + TypeScript)"]
+  UI["Web Landscape UI\n(Landing Page / + Live Console /app)"]
   A -->|"CycloneDX 1.5 SBOM + Runtime Snapshot"| API
   UI <--> API
 ```
@@ -132,14 +132,28 @@ Karon includes unit tests, integration tests, frontend component tests, and a fu
 | **Docker Linux Lab** | `make docker-lab` | Real Alpine Linux containers + Anchore **Syft** (agent) + Anchore **Grype** (server). |
 | **Local Kubernetes Cluster (`kind`)** | `make k8s-lab` | Boots a real local `kind` K8s cluster with our read-only `hostPID: true` DaemonSet (`testenv/k8s-lab.yaml`) discovering Node & Python pods via `/proc/<pid>/root` + Syft. |
 | **Local Linux VM (`lima`)** | `make vm-lab` | Boots a real Ubuntu 24.04 Linux VM (`testenv/lima-vm.yaml`) with a backdated 2021 legacy service + hardened least-privilege `karon-agent` systemd unit (`CPUQuota=10%`, `MemoryMax=128M`). |
-| **Local IBM Z Mainframe Lab** | `make mainframe-lab` | Runs a real `linux/s390x` IBM Z container via Docker QEMU emulation executing `karon-agent-linux-s390x` + a local IBM z/OSMF REST API emulator (`testenv/mainframe-lab/`) streaming live `ibm-z` and `ibm-zos` LPAR snapshots. |
+| **Local IBM Z Mainframe Lab** | `make mainframe-lab` | Runs a real `linux/s390x` Ubuntu IBM Z container via Docker QEMU emulation compiling & running a real native `s390x` **COBOL daemon** (`ledger-daemon`, auto-detected via `debug/elf` / `/proc/<pid>/maps` → `libcob.so.4`) + a local IBM z/OSMF REST API emulator (`testenv/mainframe-lab/`) streaming live `ibm-z` and `ibm-zos` LPAR snapshots. |
+
+---
+
+## Production Safety & Measured Footprint
+
+`karon-agent` is engineered to be safe on critical legacy VMs, production Kubernetes nodes, and mainframes:
+
+- **Strictly read-only**: Never mutates application files, never attaches debuggers, and never signals target workloads.
+- **Hardened least-privilege systemd unit** ([deploy/systemd/karon-agent.service](./deploy/systemd/karon-agent.service)): Runs as unprivileged user `karon` with `ProtectSystem=strict`, `NoNewPrivileges=true`, `Nice=19`, `IOSchedulingClass=idle`, `CPUQuota=10%`, and `MemoryMax=128M`.
+- **Bounded runtime resources**: Enforces `GOMAXPROCS(1)`, `debug.FreeOSMemory()` after each sweep, `±15%` fleet jitter, `16 MiB` manifest read caps, and `nice -n 19` when invoking Syft.
+- **Measured real-world footprint**:
+  - **Linux VM (`systemd`)**: `4.8 MiB` idle RAM (`9.7 MiB` peak), `108 ms` CPU total (`2–5 ms` per sweep across 1,000+ OS packages).
+  - **IBM Z `s390x` (QEMU emulated)**: `5 ms` per sweep inspecting a compiled COBOL daemon + 138 `dpkg` packages (`14 ms` for agentless z/OSMF LPAR poll).
+  - **Docker / K8s with Syft active**: `0.00%` idle CPU, `6–9 MiB` RAM.
 
 ---
 
 ## Production & Cloud Demo Deployment
 
 ### 1-Click Live Demo on Render (Free Docker Tier)
-Deploys the integrated Landing Page (`/`), Live Dashboard (`/app`), Go REST API, SQLite, and Anchore Grype with sample enterprise data pre-seeded (`render.yaml`):
+Deploys the integrated Landing Page (`/`), Live Dashboard (`/app`), Go REST API, SQLite, and OSV.dev CVE enrichment with sample enterprise data (Kubernetes, VMware, Docker, bare metal, and IBM z/OS mainframe) pre-seeded (`render.yaml`):
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/aterreno/karon)
 
@@ -150,14 +164,22 @@ fly deploy
 ```
 
 ### Self-Hosted Infrastructure
-- **Legacy Bare Metal / VMware (RHEL 6/7/8/9, CentOS 7, Ubuntu 18.04+, no git/Go/Docker/Syft required)**:
-  - **One-line install** (auto-detects `amd64`/`arm64` and `systemd` vs zero-daemon `cron` mode):
+- **Legacy Bare Metal / VMware (RHEL 6/7/8/9, CentOS 7, SLES 12/15, Ubuntu 18.04+, no git/Go/Docker/Syft required)**:
+  - **One-line install** (auto-detects `amd64`/`arm64`/`s390x`/`ppc64le` and `systemd` vs zero-daemon `cron` mode):
     ```bash
     curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \
       sudo KARON_SERVER_URL="https://karon.internal:8080" KARON_APP_NAME="warehouse-erp" KARON_ENV="prod" sh
     ```
-  - **Air-gapped / manual binary**: download the pre-built static zero-glibc binary (`karon-agent-linux-amd64` / `arm64`) from [GitHub Releases](https://github.com/aterreno/karon/releases/latest) (or build from source with `make build-linux`).
+  - **Air-gapped / manual binary**: Download the pre-built static zero-glibc binary (`karon-agent-linux-{amd64,arm64,s390x,ppc64le}`) from [GitHub Releases](https://github.com/aterreno/karon/releases/latest) (or build from source with `make build-linux`).
   - **Fleet rollout across 100s of VMs**: `ansible-playbook -i inventory.ini deploy/ansible/karon-agent.yml -e karon_server_url=https://karon.internal`.
+  - **VMware golden images**: Cloud-init ([deploy/vmware/cloud-init-karon.yaml](./deploy/vmware/cloud-init-karon.yaml)) and Packer template ([deploy/vmware/karon-vmware.pkr.hcl](./deploy/vmware/karon-vmware.pkr.hcl)).
+- **IBM Z Mainframes (`s390x` Linux on Z & Classic IBM z/OS)**:
+  - **Linux on IBM Z / LinuxONE / z/VM**: Run the static `karon-agent-linux-s390x` binary (`install-agent.sh` auto-detects `s390x`, reads `/proc/sysinfo`, and detects compiled GnuCOBOL / Micro Focus / IBM COBOL binaries automatically).
+  - **Classic IBM z/OS (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty)**: Run agentless from any Linux/K8s host via IBM z/OSMF or Open Mainframe Zowe REST APIs (zero mainframe agent install, zero LPAR MIPS impact):
+    ```bash
+    karon-agent --zosmf-only --zosmf-url=https://zosmf.corp.internal:10443 \
+      --server=https://karon.internal:8080 --app=core-ledger-cics --env=prod
+    ```
 - **Kubernetes DaemonSet**: `kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml` (runs with `hostPID: true`, read-only root filesystem, and ConfigMap config).
 - **Docker Compose**: `docker compose -f deploy/docker-compose.yml up --build`.
 

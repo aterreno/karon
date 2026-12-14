@@ -4,18 +4,18 @@ Karon is an enterprise runtime discovery daemon (`karon-agent`), central SBOM/CV
 
 ## Repository Map
 
-- `cmd/karon-agent/` — Daemon CLI (`--config`, `--once`, `--dry-run`, `--interval`).
-- `cmd/karon-server/` — Central API + SPA server (`--addr`, `--db`, `--web-dir`, `--seed-demo`).
+- `cmd/karon-agent/` — Daemon CLI (`--config`, `--once`, `--dry-run`, `--interval`, `--zosmf-url`, `--zosmf-only`).
+- `cmd/karon-server/` — Central API + SPA server (`--addr`, `--db`, `--web-dir`, `--seed-demo`, `--enable-grype`).
 - `internal/model/` — Shared domain types (`Snapshot`, `HostInfo`, `ProcessInfo`, `CycloneDXBOM`, `VulnerabilityRecord`).
-- `internal/agent/` — Cross-platform OS collector, live process/runtime/served-folder crawler, Syft + native SBOM extractors, gzipped HTTP client.
-- `internal/server/` — Pure-Go SQLite store (`modernc.org/sqlite`), OSV.dev + Grype CVE enricher, REST API, demo seeder.
-- `web/` — React 19 + Vite + TypeScript + Tailwind CSS v4 landscape UI + Vitest tests.
-- `testenv/` & `scripts/e2e-local.sh` — Reproducible local multi-runtime E2E lab (Node.js, Python 3, Go).
-- `deploy/` — Dockerfiles (bundling Syft & Grype), Docker Compose (prod & test lab), Kubernetes DaemonSet, systemd unit.
+- `internal/agent/` — Cross-platform OS collector (`/proc/sysinfo` for IBM Z), live process/runtime/served-folder crawler (`proc_crawler.go`, native ELF/maps COBOL detector `cobol.go`), agentless IBM z/OSMF/Zowe collector (`zosmf.go`), Syft + native SBOM extractors, gzipped HTTP client.
+- `internal/server/` — Pure-Go SQLite store (`modernc.org/sqlite`), OSV.dev + Grype CVE enricher, EOL intelligence (`eol.go`), REST API, demo seeder.
+- `web/` — React 19 + Vite + TypeScript + Tailwind CSS v4 landing page (`/`) & landscape console (`/app`) + Vitest tests.
+- `testenv/` & `scripts/e2e-local.sh` — Reproducible local multi-runtime E2E lab (Node.js, Python 3, Go), local K8s lab (`k8s-lab.yaml`), Ubuntu Lima VM lab (`lima-vm.yaml`), and IBM Z `s390x` compiled COBOL + z/OSMF lab (`testenv/mainframe-lab/`).
+- `deploy/` & `Brewfile` — Dockerfiles (bundling Syft & Grype), Docker Compose, Kubernetes DaemonSet, hardened systemd/cron/Ansible/VMware templates, Render/Fly configs, and Homebrew `Brewfile`.
 
 ## Architectural Invariants
 
-1. **Cross-platform agent**: `karon-agent` must compile and work cleanly on both Linux (`amd64`/`arm64`) and macOS (`darwin/arm64`). Never break macOS local testing when adding Linux `/proc` features.
+1. **Cross-platform agent**: `karon-agent` must compile and work cleanly on Linux (`amd64`, `arm64`, `s390x`, `ppc64le`) and macOS (`darwin/arm64`). Never break macOS local testing when adding Linux `/proc` features.
 2. **Zero-CGO Go binaries**: Keep `modernc.org/sqlite` (pure Go) so `CGO_ENABLED=0` static builds always succeed for containers, VMs, and bare metal.
 3. **Read-only inspection**: The agent only *observes* running processes and served directories; never mutate target application files or signal target workloads.
 4. **Standard CycloneDX 1.5 SBOMs**: Every extracted dependency must emit valid PURLs (e.g., `pkg:npm/%40scope/name@ver`, `pkg:maven/group/artifact@ver`, `pkg:golang/mod@vX.Y.Z`, `pkg:pypi/name@ver`) so OSV.dev and Grype matching remain accurate.

@@ -51,8 +51,8 @@ const QUICKSTART_TABS = [
     label: 'Local Dev Lab',
     cmd: `git clone ${GITHUB_URL}.git
 cd karon
-make dev-lab
-# Spins up karon-server + live Node, Python & Go services + karon-agent
+brew bundle          # optional on macOS: installs Go, Node, Syft, Grype, kind, Lima
+make dev-lab         # karon-server + live Node, Python & Go services + karon-agent
 # Open http://127.0.0.1:8080`,
   },
   {
@@ -66,14 +66,14 @@ docker compose -f deploy/docker-compose.test.yml up --build
   {
     id: 'legacy',
     label: 'Bare Metal / VMware (Legacy)',
-    cmd: `# One-line install on RHEL 6/7/8/9, CentOS 7, Ubuntu 18.04+ (no git, Go, or Docker needed):
+    cmd: `# One-line install on RHEL 6/7/8/9, CentOS 7, SLES 12/15, Ubuntu 18.04+ (auto-detects amd64/arm64/s390x/ppc64le):
 curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \\
   sudo KARON_SERVER_URL="https://karon.internal:8080" \\
        KARON_APP_NAME="warehouse-erp" \\
        KARON_ENV="prod" \\
        sh
 
-# Air-gapped / zero-daemon cron mode — download the 7.9MB static zero-glibc binary directly:
+# Air-gapped / zero-daemon cron mode — download the ~8MB static zero-glibc binary directly:
 curl -fsSL -o /usr/local/bin/karon-agent \\
   ${GITHUB_URL}/releases/latest/download/karon-agent-linux-amd64
 chmod +x /usr/local/bin/karon-agent
@@ -84,16 +84,17 @@ chmod +x /usr/local/bin/karon-agent
     label: 'Kubernetes DaemonSet',
     cmd: `kubectl create namespace karon-system
 kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
-# Runs read-only hostPID discovery across every cluster node`,
+# Runs read-only hostPID discovery across every cluster node
+# Local macOS test cluster (kind): make k8s-lab`,
   },
   {
     id: 'mainframe',
-    label: 'IBM Z / Mainframe',
-    cmd: `# 1. Linux on IBM Z / LinuxONE / z/VM (s390x static zero-glibc binary):
+    label: 'IBM Z / Mainframe & COBOL',
+    cmd: `# 1. Linux on IBM Z / LinuxONE / z/VM (s390x static binary — auto-detects compiled COBOL via ELF/libcob):
 curl -fsSL -o /usr/local/bin/karon-agent \\
   ${GITHUB_URL}/releases/latest/download/karon-agent-linux-s390x
 chmod +x /usr/local/bin/karon-agent
-/usr/local/bin/karon-agent --once --server=https://karon.internal:8080 --app=core-zlinux --env=prod
+/usr/local/bin/karon-agent --once --server=https://karon.internal:8080 --app=zlinux-ledger-cobol --env=prod
 
 # 2. Classic IBM z/OS (CICS, COBOL, Db2, MQ, USS Liberty) — agentless via z/OSMF / Zowe REST API:
 karon-agent --zosmf-only --zosmf-url=https://zosmf.corp.internal:10443 \\
@@ -268,6 +269,11 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                       <span className="text-amber-300">/var/www/promo-2020</span>
                     </div>
                     <div className="text-slate-400">
+                      <span className="text-indigo-400">✔</span> arch=<span className="text-indigo-300">s390x</span>{' '}
+                      <span className="text-indigo-200">cobol 3.1.2 (GnuCOBOL)</span> +{' '}
+                      <span className="text-indigo-300">z/OS 2.4 CICS 5.5 [EOL]</span>
+                    </div>
+                    <div className="text-slate-400">
                       <span className="text-rose-400">⚠</span> matched{' '}
                       <span className="font-semibold text-rose-300">CVE-2021-44228 (10.0 CRITICAL)</span> →{' '}
                       <span className="text-slate-200">warehouse-erp-legacy</span>
@@ -288,7 +294,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
               </h2>
               <p className="mt-2 text-sm text-slate-400">
                 Built for any organization with years of accumulated infrastructure — from cloud-native Kubernetes
-                microservices down to the VMware boxes nobody has touched since 2019.
+                microservices down to the VMware boxes, compiled COBOL services, and IBM Z mainframes nobody has
+                touched since 2019.
               </p>
             </div>
 
@@ -346,7 +353,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 step: '01',
                 icon: Terminal,
                 title: 'Run karon-agent Anywhere',
-                desc: 'Deploy as a Kubernetes DaemonSet (hostPID), Docker sidecar, or systemd service on VMware VMs & bare metal. Configure app names and folder-to-app mappings in YAML.',
+                desc: 'Deploy as a Kubernetes DaemonSet (hostPID), Docker sidecar, hardened <10 MiB systemd/cron binary on VMware, bare metal & IBM Z (s390x), or agentless against IBM z/OS via z/OSMF & Zowe.',
                 action: 'View Hosts & OS',
                 tab: 'hosts',
               },
@@ -412,7 +419,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   'Ruby',
                   'PHP',
                   'Nginx / Envoy',
-                  'CICS / COBOL / Db2 / MQ',
+                  'COBOL (GnuCOBOL / Micro Focus / IBM)',
+                  'CICS / Db2 / IBM MQ',
                   'WebSphere Liberty (z/OS)',
                 ].map((tag) => (
                   <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
@@ -455,7 +463,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
             <div className="text-center">
               <h2 className="text-2xl font-bold text-white sm:text-3xl">Run It Locally in 30 Seconds</h2>
               <p className="mt-2 text-sm text-slate-400">
-                Includes a reproducible local multi-runtime lab (Node.js, Python, Go) and Docker Compose setup.
+                Includes reproducible local labs for multi-runtime apps (Node, Python, Go), Docker Compose (Syft +
+                Grype), Kubernetes (kind), Ubuntu VM (Lima), and IBM Z s390x COBOL + z/OSMF emulation.
               </p>
             </div>
 
