@@ -42,6 +42,8 @@ export function RuntimeBadge({ label }: { label: string }) {
     lower.startsWith('zowe')
   )
     cls = 'bg-indigo-500/15 text-indigo-200 border-indigo-400/40';
+  else if (lower.startsWith('esxi') || lower.startsWith('vcenter'))
+    cls = 'bg-amber-500/15 text-amber-200 border-amber-400/40';
 
   return (
     <span className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs ${cls}`}>
@@ -70,11 +72,11 @@ export function PlatformBadge({ platform }: { platform: string }) {
   const cls =
     lower === 'kubernetes'
       ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-      : lower === 'vmware'
+      : lower === 'vmware' || lower === 'vmware-esxi' || lower === 'vcenter'
       ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
       : lower === 'docker'
       ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
-      : lower.startsWith('ibm-')
+      : lower.startsWith('ibm-') || lower === 'aix'
       ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/50'
       : lower === 'bare-metal'
       ? 'bg-slate-600/30 text-slate-200 border-slate-500/40'

@@ -12,15 +12,17 @@ import (
 
 // Config configures the karon-agent daemon.
 type Config struct {
-	AgentID      string        `yaml:"agent_id"`
-	ServerURL    string        `yaml:"server_url"`
-	APIKey       string        `yaml:"api_key"`
-	Interval     time.Duration `yaml:"interval"`
-	App          model.AppMeta `yaml:"app"`
-	Scan         ScanConfig    `yaml:"scan"`
-	AppMappings  []AppMapping  `yaml:"app_mappings"`
-	ZOSMFTargets []ZOSMFTarget `yaml:"zosmf_targets,omitempty"`
-	ZOSMFOnly    bool          `yaml:"zosmf_only,omitempty"`
+	AgentID        string          `yaml:"agent_id"`
+	ServerURL      string          `yaml:"server_url"`
+	APIKey         string          `yaml:"api_key"`
+	Interval       time.Duration   `yaml:"interval"`
+	App            model.AppMeta   `yaml:"app"`
+	Scan           ScanConfig      `yaml:"scan"`
+	AppMappings    []AppMapping    `yaml:"app_mappings"`
+	ZOSMFTargets   []ZOSMFTarget   `yaml:"zosmf_targets,omitempty"`
+	ZOSMFOnly      bool            `yaml:"zosmf_only,omitempty"`
+	VCenterTargets []VCenterTarget `yaml:"vcenter_targets,omitempty"`
+	VCenterOnly    bool            `yaml:"vcenter_only,omitempty"`
 }
 
 // ZOSMFTarget configures agentless remote discovery of an IBM z/OS LPAR via z/OSMF or Zowe REST APIs.
@@ -144,6 +146,23 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if strings.EqualFold(os.Getenv("KARON_ZOSMF_ONLY"), "true") || os.Getenv("KARON_ZOSMF_ONLY") == "1" {
 		cfg.ZOSMFOnly = true
+	}
+	if v := strings.TrimSpace(os.Getenv("KARON_VCENTER_URL")); v != "" {
+		vcApp := cfg.App
+		if vcName := strings.TrimSpace(os.Getenv("KARON_VCENTER_APP_NAME")); vcName != "" {
+			vcApp.Name = vcName
+		}
+		cfg.VCenterTargets = append(cfg.VCenterTargets, VCenterTarget{
+			Name:               vcApp.Name,
+			URL:                v,
+			Username:           os.Getenv("KARON_VCENTER_USER"),
+			Password:           os.Getenv("KARON_VCENTER_PASSWORD"),
+			InsecureSkipVerify: strings.EqualFold(os.Getenv("KARON_VCENTER_INSECURE"), "true") || os.Getenv("KARON_VCENTER_INSECURE") == "1",
+			App:                vcApp,
+		})
+	}
+	if strings.EqualFold(os.Getenv("KARON_VCENTER_ONLY"), "true") || os.Getenv("KARON_VCENTER_ONLY") == "1" {
+		cfg.VCenterOnly = true
 	}
 
 	if cfg.Interval <= 0 {

@@ -33,6 +33,21 @@ app:
 #       business_unit: "Core Operations"
 #       criticality: "tier-1"
 
+# Optional: agentless VMware vCenter / ESXi hypervisor discovery (zero agents installed on ESXi!)
+# vcenter_only: false
+# vcenter_targets:
+#   - name: "vcenter-dc1"
+#     url: "https://vcenter-dc1.corp.internal"
+#     username: "karon-ro@vsphere.local"
+#     password: "read-only-password"
+#     insecure_skip_verify: true
+#     app:
+#       name: "vmware-virtualization"
+#       environment: "prod"
+#       team: "infrastructure-platform"
+#       business_unit: "Infrastructure & Cloud"
+#       criticality: "tier-1"
+
 # Optional: map specific served folders or commands on a shared VM/host to distinct apps
 app_mappings:
   - path_prefix: "/opt/payments-api"

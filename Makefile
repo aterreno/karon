@@ -1,4 +1,4 @@
-.PHONY: build build-go build-linux build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
+.PHONY: build build-go build-linux build-aix build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -12,6 +12,10 @@ build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o bin/karon-agent-linux-arm64 ./cmd/karon-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build -ldflags="-s -w" -o bin/karon-agent-linux-s390x ./cmd/karon-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=ppc64le go build -ldflags="-s -w" -o bin/karon-agent-linux-ppc64le ./cmd/karon-agent
+
+# IBM AIX 7.2+ Power binary (ppc64)
+build-aix:
+	CGO_ENABLED=0 GOOS=aix GOARCH=ppc64 go build -ldflags="-s -w" -o bin/karon-agent-aix-ppc64 ./cmd/karon-agent
 
 build-web:
 	npm --prefix web run build

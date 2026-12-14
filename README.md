@@ -67,9 +67,11 @@ flowchart LR
   - Crawls running processes (`gopsutil`) + listening TCP ports.
   - Extracts exact versions for **Java / Kotlin (JVM)** (inspecting running `.jar` archives for `kotlin-stdlib`, Spring Boot, Quarkus, Micronaut, Ktor, and Tomcat `catalina.base`), **Node.js / Bun / Deno** (walking up to `package.json` & detecting Next.js, Express, NestJS, Vite), **Python** (`pyproject.toml`/`requirements.txt`/FastAPI/Django/Flask), **Go** (reading `debug/buildinfo` directly from compiled binaries), **COBOL** (zero-CGO ELF `DT_NEEDED` & `/proc/<pid>/maps` detection for GnuCOBOL `libcob.so`, Micro Focus / Rocket Visual COBOL, and IBM COBOL for Linux), **.NET**, **Ruby**, **PHP**, **Nginx**, **Postgres**, **Redis**, **Envoy**, and **HAProxy**.
   - Resolves the exact **served directory** (`served_dir`) for each running process and maps shared hosts/folders to named applications via `app_mappings`.
-- **OS & Platform Intelligence** (`internal/agent/osinfo.go`, `internal/agent/zosmf.go`):
-  - Captures OS distro/version, kernel, CPU/RAM, architecture (`amd64`, `arm64`, `s390x`, `ppc64le`), IPs, and hosting platform (`kubernetes`, `docker`, `vmware`, `aws`, `gcp`, `azure`, `bare-metal`, `ibm-z`, `ibm-zvm`, `ibm-zos`, `ibm-power`, `macos`).
-  - Supports **Linux on IBM Z (`s390x`)** natively via static zero-CGO binaries + `/proc/sysinfo` detection, and **classic IBM z/OS** (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty) agentlessly via **IBM z/OSMF / Zowe REST APIs**.
+- **OS & Platform Intelligence** (`internal/agent/osinfo.go`, `internal/agent/aix.go`, `internal/agent/zosmf.go`, `internal/agent/vcenter.go`):
+  - Captures OS distro/version, kernel, CPU/RAM, architecture (`amd64`, `arm64`, `s390x`, `ppc64le`, `ppc64`), IPs, and hosting platform (`kubernetes`, `docker`, `vmware`, `vmware-esxi`, `vcenter`, `aws`, `gcp`, `azure`, `bare-metal`, `aix`, `ibm-z`, `ibm-zvm`, `ibm-zos`, `ibm-power`, `macos`).
+  - **Linux on IBM Z (`s390x`) & IBM AIX (`ppc64`)**: Native static binaries with `/proc/sysinfo`, `oslevel -s`, `lslpp -Lc`, and ELF/maps COBOL discovery.
+  - **Agentless Enterprise Collectors**: Polls **IBM z/OS** (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty via z/OSMF / Zowe) and **VMware vCenter / ESXi 6.0–8.0** (vSphere REST API) with zero software installed on hypervisors or LPARs.
+  - **Ultra-Legacy POSIX Probe** (`scripts/karon-legacy-probe.sh`): Zero-dependency `/bin/sh` probe for Linux kernel 2.6.x (SLES 10, openSUSE 11.1, RHEL 5/6) and AIX 7.1 over SSH or cron.
 - **Standard CycloneDX 1.5 SBOMs** (`internal/agent/sbom.go`):
   - Automatically invokes **Anchore Syft** on discovered served folders/JARs when installed (bundled in `deploy/Dockerfile.agent`).
   - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`/`package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`).
@@ -163,16 +165,42 @@ fly launch --copy-config --no-deploy
 fly deploy
 ```
 
-### Self-Hosted Infrastructure
-- **Legacy Bare Metal / VMware (RHEL 6/7/8/9, CentOS 7, SLES 12/15, Ubuntu 18.04+, no git/Go/Docker/Syft required)**:
+### Self-Hosted Infrastructure & Enterprise OS Matrix
+
+| Target OS / Platform | Deployment Mode | Command / Artifact |
+| :--- | :--- | :--- |
+| **RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+, Debian, Alpine** | Static zero-CGO binary (`systemd` / `cron` / Ansible) | `scripts/install-agent.sh` or `karon-agent-linux-{amd64,arm64,s390x,ppc64le}` |
+| **VMware ESXi (6.0–8.0) & vCenter (6.5–8.0)** | **Agentless** read-only vSphere REST API | `karon-agent --vcenter-only --vcenter-url=https://vcenter...` |
+| **IBM AIX 7.2 / 7.3 (`ppc64`)** | Native Go binary (`oslevel` + `lslpp -Lc`) | `karon-agent-aix-ppc64` (`make build-aix`) |
+| **IBM Z / LinuxONE / z/VM (`s390x`)** | Static `s390x` binary (`/proc/sysinfo` + ELF COBOL) | `karon-agent-linux-s390x` |
+| **Classic IBM z/OS (CICS, COBOL, Db2, MQ)** | **Agentless** read-only z/OSMF / Zowe REST API | `karon-agent --zosmf-only --zosmf-url=https://zosmf...:10443` |
+| **Ultra-Legacy Linux (Kernel 2.6: SLES 10, openSUSE 11.1, RHEL 5/6) & AIX 7.1** | **Agentless SSH** or POSIX `/bin/sh` probe | `scripts/karon-legacy-probe.sh` |
+| **Kubernetes / OpenShift** | Read-only `hostPID: true` DaemonSet | `deploy/k8s/daemonset.yaml` |
+
+- **Legacy Bare Metal / VMware VMs (RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+, no git/Go/Docker/Syft required)**:
   - **One-line install** (auto-detects `amd64`/`arm64`/`s390x`/`ppc64le` and `systemd` vs zero-daemon `cron` mode):
     ```bash
     curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \
       sudo KARON_SERVER_URL="https://karon.internal:8080" KARON_APP_NAME="warehouse-erp" KARON_ENV="prod" sh
     ```
-  - **Air-gapped / manual binary**: Download the pre-built static zero-glibc binary (`karon-agent-linux-{amd64,arm64,s390x,ppc64le}`) from [GitHub Releases](https://github.com/aterreno/karon/releases/latest) (or build from source with `make build-linux`).
+  - **Air-gapped / manual binary**: Download the pre-built static binary (`karon-agent-linux-{amd64,arm64,s390x,ppc64le}` or `karon-agent-aix-ppc64`) from [GitHub Releases](https://github.com/aterreno/karon/releases/latest) (or build from source with `make build-linux build-aix`).
   - **Fleet rollout across 100s of VMs**: `ansible-playbook -i inventory.ini deploy/ansible/karon-agent.yml -e karon_server_url=https://karon.internal`.
   - **VMware golden images**: Cloud-init ([deploy/vmware/cloud-init-karon.yaml](./deploy/vmware/cloud-init-karon.yaml)) and Packer template ([deploy/vmware/karon-vmware.pkr.hcl](./deploy/vmware/karon-vmware.pkr.hcl)).
+- **VMware ESXi & vCenter Hypervisor Fleets (Agentless — zero software on ESXi)**:
+  ```bash
+  karon-agent --vcenter-only --vcenter-url=https://vcenter-dc1.corp.internal \
+    --vcenter-user="karon-ro@vsphere.local" --vcenter-password="..." --vcenter-insecure \
+    --server=https://karon.internal:8080
+  ```
+- **IBM AIX 7.2 / 7.3 & Ultra-Legacy Kernel 2.6 / AIX 7.1**:
+  - **AIX 7.2+**: Run `karon-agent-aix-ppc64` directly (`oslevel -s` + `lslpp -Lc` SBOM).
+  - **SLES 10 / openSUSE 11.1 / RHEL 5-6 / AIX 7.1 (100% agentless over SSH)**:
+    ```bash
+    ssh readonly@sles10-host 'KARON_APP_NAME=legacy-erp KARON_ENV=prod sh -s -- --dry-run' \
+      < scripts/karon-legacy-probe.sh \
+      | curl -fsSL -X POST -H "Content-Type: application/json" --data-binary @- \
+        https://karon.internal:8080/api/v1/snapshots
+    ```
 - **IBM Z Mainframes (`s390x` Linux on Z & Classic IBM z/OS)**:
   - **Linux on IBM Z / LinuxONE / z/VM**: Run the static `karon-agent-linux-s390x` binary (`install-agent.sh` auto-detects `s390x`, reads `/proc/sysinfo`, and detects compiled GnuCOBOL / Micro Focus / IBM COBOL binaries automatically).
   - **Classic IBM z/OS (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty)**: Run agentless from any Linux/K8s host via IBM z/OSMF or Open Mainframe Zowe REST APIs (zero mainframe agent install, zero LPAR MIPS impact):

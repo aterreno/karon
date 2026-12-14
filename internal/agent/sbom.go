@@ -214,10 +214,16 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		}
 	}
 
-	// 4. Scan OS packages on Linux
-	if s.cfg.Scan.ScanOSPackages && runtime.GOOS == "linux" {
-		for _, c := range extractLinuxOSPackages(host.OSDistro) {
-			addComp(c)
+	// 4. Scan OS packages on Linux (dpkg/apk/rpm) and IBM AIX (lslpp)
+	if s.cfg.Scan.ScanOSPackages {
+		if runtime.GOOS == "linux" {
+			for _, c := range extractLinuxOSPackages(host.OSDistro) {
+				addComp(c)
+			}
+		} else if runtime.GOOS == "aix" {
+			for _, c := range collectAIXLPPPackages() {
+				addComp(c)
+			}
 		}
 	}
 

@@ -171,8 +171,58 @@ var eolCatalog = map[string]eolProduct{
 	"sles": {
 		latest: "15",
 		cycles: []eolCycle{
+			{cycle: "10", eolDate: "2016-07-31"},
+			{cycle: "11", eolDate: "2019-03-31"},
 			{cycle: "12", eolDate: "2024-10-31"},
 			{cycle: "15", eolDate: "2028-07-31"},
+		},
+	},
+	"opensuse": {
+		latest: "15.6",
+		cycles: []eolCycle{
+			{cycle: "11", eolDate: "2011-01-14"},
+			{cycle: "12", eolDate: "2015-01-31"},
+			{cycle: "13", eolDate: "2017-01-16"},
+			{cycle: "15.4", eolDate: "2023-12-07"},
+			{cycle: "15.5", eolDate: "2024-12-31"},
+			{cycle: "15.6", eolDate: "2026-04-30"},
+		},
+	},
+	"oracle-linux": {
+		latest: "9",
+		cycles: []eolCycle{
+			{cycle: "6", eolDate: "2021-03-31"},
+			{cycle: "7", eolDate: "2024-12-31"},
+			{cycle: "8", eolDate: "2029-07-31"},
+			{cycle: "9", eolDate: "2032-06-30"},
+		},
+	},
+	"aix": {
+		latest: "7.3",
+		cycles: []eolCycle{
+			{cycle: "6.1", eolDate: "2017-04-30"},
+			{cycle: "7.1", eolDate: "2023-04-30"},
+			{cycle: "7.2", eolDate: "2026-04-30"},
+			{cycle: "7.3", eolDate: "2029-12-31"},
+		},
+	},
+	"esxi": {
+		latest: "8.0",
+		cycles: []eolCycle{
+			{cycle: "6.0", eolDate: "2020-03-12"},
+			{cycle: "6.5", eolDate: "2022-10-15"},
+			{cycle: "6.7", eolDate: "2022-10-15"},
+			{cycle: "7.0", eolDate: "2025-10-02"},
+			{cycle: "8.0", eolDate: "2027-10-11"},
+		},
+	},
+	"vcenter": {
+		latest: "8.0",
+		cycles: []eolCycle{
+			{cycle: "6.5", eolDate: "2022-10-15"},
+			{cycle: "6.7", eolDate: "2022-10-15"},
+			{cycle: "7.0", eolDate: "2025-10-02"},
+			{cycle: "8.0", eolDate: "2027-10-11"},
 		},
 	},
 	"ubuntu": {
@@ -244,8 +294,18 @@ func EvaluateOSEOL(distro, version string, now time.Time) EOLInfo {
 		key = "alpine"
 	case strings.Contains(key, "z/os") || key == "zos" || strings.Contains(key, "ibm z/os"):
 		key = "zos"
+	case strings.Contains(key, "opensuse"):
+		key = "opensuse"
 	case strings.Contains(key, "sles") || strings.Contains(key, "suse"):
 		key = "sles"
+	case key == "ol" || strings.Contains(key, "oracle"):
+		key = "oracle-linux"
+	case strings.Contains(key, "aix"):
+		key = "aix"
+	case strings.Contains(key, "esxi"):
+		key = "esxi"
+	case strings.Contains(key, "vcenter"):
+		key = "vcenter"
 	}
 	return evaluateProductEOL(key, version, now)
 }

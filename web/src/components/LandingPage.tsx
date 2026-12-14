@@ -103,6 +103,26 @@ karon-agent --zosmf-only --zosmf-url=https://zosmf.corp.internal:10443 \\
 # 3. Try it locally on macOS (Docker QEMU s390x compiled COBOL daemon + z/OSMF emulator):
 make mainframe-lab`,
   },
+  {
+    id: 'enterprise',
+    label: 'vCenter / AIX / Kernel 2.6',
+    cmd: `# 1. VMware ESXi (6.0–8.0) & vCenter — agentless read-only poll (zero software on ESXi hypervisors):
+karon-agent --vcenter-only --vcenter-url=https://vcenter-dc1.corp.internal \\
+  --vcenter-user="karon-ro@vsphere.local" --vcenter-password="..." --vcenter-insecure \\
+  --server=https://karon.internal:8080
+
+# 2. IBM AIX 7.2 / 7.3 (ppc64 native binary — oslevel + lslpp SBOM):
+curl -fsSL -o /usr/local/bin/karon-agent \\
+  ${GITHUB_URL}/releases/latest/download/karon-agent-aix-ppc64
+chmod +x /usr/local/bin/karon-agent
+/usr/local/bin/karon-agent --once --server=https://karon.internal:8080 --app=erp-order-aix --env=prod
+
+# 3. Ultra-legacy Linux (Kernel 2.6: SLES 10, openSUSE 11.1, RHEL 5/6) & AIX 7.1 — agentless SSH POSIX probe:
+ssh readonly@sles10-host 'KARON_APP_NAME=legacy-erp KARON_ENV=prod sh -s -- --dry-run' \\
+  < scripts/karon-legacy-probe.sh \\
+  | curl -fsSL -X POST -H "Content-Type: application/json" --data-binary @- \\
+    https://karon.internal:8080/api/v1/snapshots`,
+  },
 ];
 
 export function LandingPage({ overview, onLaunchDemo }: Props) {
@@ -437,16 +457,15 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 {[
                   'Kubernetes DaemonSet',
                   'Docker Containers',
-                  'VMware ESXi / vSphere',
+                  'VMware ESXi / vCenter (agentless)',
                   'AWS / GCP / Azure VMs',
-                  'Bare Metal Linux',
+                  'RHEL / Oracle Linux / SLES (rpm)',
+                  'Debian / Ubuntu (dpkg) · Alpine (apk)',
+                  'IBM AIX 7.1 / 7.2 / 7.3 (ppc64)',
                   'IBM Z / LinuxONE (s390x)',
                   'IBM z/OS (z/OSMF / Zowe)',
-                  'IBM Power (ppc64le)',
+                  'Kernel 2.6 Legacy SSH Probe',
                   'macOS (local dev)',
-                  'Debian / Ubuntu (dpkg)',
-                  'Alpine (apk)',
-                  'RHEL / SLES (rpm)',
                 ].map((tag) => (
                   <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
                     {tag}

@@ -31,11 +31,16 @@ func main() {
 		envName       = flag.String("env", "", "Override environment (prod, staging, dev)")
 		teamName      = flag.String("team", "", "Override owning team")
 		interval      = flag.Duration("interval", 0, "Override scan interval (e.g. 60s, 5m)")
-		zosmfURL      = flag.String("zosmf-url", "", "Optional IBM z/OSMF or Zowe REST API URL for agentless mainframe discovery")
-		zosmfOnly     = flag.Bool("zosmf-only", false, "Only poll configured z/OSMF targets (skip local host crawl)")
-		zosmfInsecure = flag.Bool("zosmf-insecure", false, "Skip TLS verification for self-signed internal z/OSMF certificates")
-		once          = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
-		dryRun        = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
+		zosmfURL        = flag.String("zosmf-url", "", "Optional IBM z/OSMF or Zowe REST API URL for agentless mainframe discovery")
+		zosmfOnly       = flag.Bool("zosmf-only", false, "Only poll configured z/OSMF targets (skip local host crawl)")
+		zosmfInsecure   = flag.Bool("zosmf-insecure", false, "Skip TLS verification for self-signed internal z/OSMF certificates")
+		vcenterURL      = flag.String("vcenter-url", "", "Optional VMware vCenter REST API URL for agentless ESXi/vCenter discovery")
+		vcenterUser     = flag.String("vcenter-user", "", "Read-only VMware vCenter username")
+		vcenterPassword = flag.String("vcenter-password", "", "Read-only VMware vCenter password")
+		vcenterOnly     = flag.Bool("vcenter-only", false, "Only poll configured vCenter targets (skip local host crawl)")
+		vcenterInsecure = flag.Bool("vcenter-insecure", false, "Skip TLS verification for internal vCenter certificates")
+		once            = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
+		dryRun          = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 	)
 	flag.Parse()
 
@@ -69,6 +74,19 @@ func main() {
 	if *zosmfOnly {
 		cfg.ZOSMFOnly = true
 	}
+	if *vcenterURL != "" {
+		cfg.VCenterTargets = append(cfg.VCenterTargets, agent.VCenterTarget{
+			Name:               cfg.App.Name,
+			URL:                *vcenterURL,
+			Username:           *vcenterUser,
+			Password:           *vcenterPassword,
+			InsecureSkipVerify: *vcenterInsecure,
+			App:                cfg.App,
+		})
+	}
+	if *vcenterOnly {
+		cfg.VCenterOnly = true
+	}
 
 	crawler := agent.NewProcessCrawler(cfg)
 	sbomCollector := agent.NewSBOMCollector(cfg)
@@ -100,7 +118,7 @@ func main() {
 			crawler.ResetCaches()
 		}
 
-		if !cfg.ZOSMFOnly {
+		if !cfg.ZOSMFOnly && !cfg.VCenterOnly {
 			log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
 
 			hostInfo := agent.CollectHostInfo()
@@ -140,6 +158,19 @@ func main() {
 				snap.Host.Hostname, snap.Host.OSName, snap.Host.OSVersion,
 				len(snap.Processes), len(snap.SBOM.Components), snap.Scanner.DurationMS)
 			submitOrPrint(snap)
+		}
+
+		for _, target := range cfg.VCenterTargets {
+			log.Printf("[karon-agent] polling VMware vCenter target=%s url=%s ...", target.Name, target.URL)
+			snaps, err := agent.CollectVCenter(ctx, target, agentVersion)
+			if err != nil {
+				log.Printf("[karon-agent] vCenter poll error (%s): %v", target.URL, err)
+				continue
+			}
+			log.Printf("[karon-agent] discovered vCenter + %d ESXi hosts from %s", len(snaps)-1, target.URL)
+			for _, snap := range snaps {
+				submitOrPrint(snap)
+			}
 		}
 
 		// Return transient scan buffers to the OS to keep idle RSS low
