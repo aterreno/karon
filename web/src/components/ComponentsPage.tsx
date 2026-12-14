@@ -25,7 +25,23 @@ export function ComponentsPage({ onSelectApp }: Props) {
     return () => clearTimeout(t);
   }, [search, ecosystem]);
 
-  const ecosystems = ['', 'Maven', 'npm', 'PyPI', 'Go', 'Alpine', 'Debian', 'Red Hat', 'runtime', 'os'];
+  const ecosystems = [
+    '',
+    'Maven',
+    'npm',
+    'PyPI',
+    'Go',
+    'Red Hat',
+    'Ubuntu',
+    'Debian',
+    'Alpine',
+    'IBM-AIX-LPP',
+    'IBM-SMP/E',
+    'VMware-vSphere',
+    'AWS-Lambda',
+    'GCP-Cloud-Functions',
+    'Azure-Functions',
+  ];
 
   return (
     <div className="space-y-4">

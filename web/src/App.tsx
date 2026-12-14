@@ -205,7 +205,7 @@ export default function App() {
           <div className="flex items-center justify-between">
             <span>CVE Engine</span>
             <span className="font-mono text-emerald-400">
-              {syncStatus?.grype_available ? 'Grype + OSV.dev' : 'OSV.dev API'}
+              {syncStatus?.grype_available ? 'Grype + OSV + KEV' : 'OSV.dev + CISA KEV'}
             </span>
           </div>
           <div className="mt-1 flex items-center justify-between">
@@ -215,7 +215,7 @@ export default function App() {
           <div className="mt-1 flex items-center justify-between">
             <span>Version</span>
             <span className="font-mono text-slate-300">
-              v{(overview?.server_version || (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.3.0')).replace(/^v/, '')}
+              v{(overview?.server_version || (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.4.0')).replace(/^v/, '')}
             </span>
           </div>
         </div>
@@ -286,6 +286,13 @@ export default function App() {
             {error && (
               <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200">
                 Could not reach karon-server API: {error}
+              </div>
+            )}
+
+            {tab === 'overview' && !overview && !error && (
+              <div className="flex flex-col items-center justify-center gap-3 py-20 text-sm text-slate-400">
+                <RefreshCw className="h-5 w-5 animate-spin text-indigo-400" />
+                <span>Loading Karon landscape inventory...</span>
               </div>
             )}
 

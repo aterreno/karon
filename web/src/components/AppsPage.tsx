@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Search, ChevronRight } from 'lucide-react';
 import type { AppSummary } from '../types';
-import { EnvBadge, PlatformBadge, RuntimeBadge, VulnCountPills } from './Badges';
+import { AgeBadge, EnvBadge, PlatformBadge, RuntimeBadge, ShadowBadge, VulnCountPills } from './Badges';
 
 interface Props {
   apps: AppSummary[];
@@ -89,7 +89,7 @@ export function AppsPage({ apps, onSelectApp }: Props) {
                   className="cursor-pointer transition hover:bg-slate-800/40"
                 >
                   <td className="px-5 py-4">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-white">{app.name}</span>
                       <EnvBadge env={app.environment} />
                       {app.criticality && (
@@ -97,6 +97,13 @@ export function AppsPage({ apps, onSelectApp }: Props) {
                           {app.criticality}
                         </span>
                       )}
+                      {app.has_eol && (
+                        <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-rose-300">
+                          EOL
+                        </span>
+                      )}
+                      {app.has_shadow && <ShadowBadge />}
+                      {(app.oldest_artifact_days || 0) >= 365 && <AgeBadge days={app.oldest_artifact_days} />}
                     </div>
                     {app.business_unit && (
                       <div className="mt-0.5 text-xs text-slate-500">{app.business_unit}</div>

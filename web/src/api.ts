@@ -72,7 +72,16 @@ export const api = {
 
   triggerCVESync: async () => {
     const res = await fetch('/api/v1/vulnerabilities/sync', { method: 'POST' });
-    if (!res.ok) throw new Error(`Sync failed: ${res.status}`);
+    if (!res.ok) {
+      let msg = `Sync failed (${res.status})`;
+      try {
+        const body = await res.json();
+        if (body?.error) msg = body.error;
+      } catch {
+        // keep status fallback
+      }
+      throw new Error(msg);
+    }
     return res.json();
   },
 };

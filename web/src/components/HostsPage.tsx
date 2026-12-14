@@ -78,7 +78,9 @@ export function HostsPage({ hosts }: Props) {
               <div>
                 <span className="text-slate-500">Specs:</span>{' '}
                 <span className="text-slate-300">
-                  {h.cpus} vCPU · {(h.memory_mb / 1024).toFixed(1)} GB
+                  {h.cpus > 0 || h.memory_mb > 0
+                    ? `${h.cpus} vCPU · ${(h.memory_mb / 1024).toFixed(1)} GB`
+                    : 'Serverless (managed)'}
                 </span>
               </div>
               <div>

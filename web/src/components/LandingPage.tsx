@@ -158,7 +158,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '0.3.0'
+    '0.4.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -325,7 +325,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                     </div>
                     <div className="text-slate-400">
                       <span className="text-rose-400">⚠</span> matched{' '}
-                      <span className="font-semibold text-rose-300">CVE-2021-44228 (10.0 CRITICAL)</span> →{' '}
+                      <span className="font-semibold text-rose-300">CVE-2021-44228 (10.0 CRITICAL · CISA KEV)</span> →{' '}
                       <span className="text-slate-200">warehouse-erp-legacy</span>
                     </div>
                   </div>
@@ -508,6 +508,37 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 ))}
               </div>
             </div>
+          </div>
+          {/* Production Architecture & Safety Guarantees */}
+          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                metric: '<10 MiB RAM',
+                label: 'Bounded Production Footprint',
+                detail: '0.00% idle CPU, GOMAXPROCS(1), nice 19, and hardened systemd CPUQuota=10% / MemoryMax=128M.',
+              },
+              {
+                metric: '100% Read-Only',
+                label: 'Secret-Redacted Inspection',
+                detail: 'Never mutates files or signals workloads. Scrubs passwords, tokens & DB URLs before leaving the host.',
+              },
+              {
+                metric: 'Zero-Agent Mode',
+                label: 'ESXi · z/OS · Serverless',
+                detail: 'Agentless read-only APIs for VMware vCenter/ESXi, IBM z/OSMF, AWS Lambda, GCP & Azure Functions.',
+              },
+              {
+                metric: 'Air-Gap Ready',
+                label: 'Enterprise Auth & Metrics',
+                detail: 'Single static binary, mTLS corporate PKI, Prometheus /metrics, CISA KEV & Slack/Teams webhooks.',
+              },
+            ].map((g) => (
+              <div key={g.label} className="rounded-xl border border-slate-800/90 bg-slate-900/50 p-4">
+                <div className="font-mono text-sm font-bold text-emerald-300">{g.metric}</div>
+                <div className="mt-1 text-xs font-semibold text-white">{g.label}</div>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{g.detail}</p>
+              </div>
+            ))}
           </div>
         </section>
 

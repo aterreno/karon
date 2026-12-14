@@ -466,6 +466,15 @@ func TestCISAKEVTaggingFilterAndSorting(t *testing.T) {
 	if err != nil || ov.KEVCount != 2 {
 		t.Fatalf("expected Overview.KEVCount == 2, got %d (err=%v)", ov.KEVCount, err)
 	}
+
+	// Verify executive CSV export includes Critical CVEs, CISA KEV CVEs, and Total CVEs columns
+	var csvBuf bytes.Buffer
+	if err := store.ExportInventoryCSV(ctx, &csvBuf); err != nil {
+		t.Fatalf("ExportInventoryCSV: %v", err)
+	}
+	if !strings.Contains(csvBuf.String(), "Critical CVEs,CISA KEV CVEs,Total CVEs") {
+		t.Fatalf("expected CVE/KEV columns in executive CSV header, got:\n%s", csvBuf.String())
+	}
 }
 
 func TestConcurrentUncappedOSVSyncAndFreshnessCache(t *testing.T) {

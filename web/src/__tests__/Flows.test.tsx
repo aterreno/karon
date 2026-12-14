@@ -66,7 +66,7 @@ const appsList = [
 ];
 
 const overviewPayload = {
-  server_version: '0.3.0',
+  server_version: '0.4.0',
   total_apps: 3,
   total_hosts: 3,
   total_processes: 3,
@@ -306,7 +306,7 @@ describe('End-to-End Karon UI Flows', () => {
     window.history.pushState({}, '', '/');
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/v0\.3\.0 · Apache-2\.0/)).toBeInTheDocument();
+      expect(screen.getByText(/v0\.4\.0 · Apache-2\.0/)).toBeInTheDocument();
     });
 
     for (const label of [

@@ -1,4 +1,4 @@
-VERSION ?= $(shell (git describe --tags --abbrev=0 2>/dev/null || cat VERSION) | sed 's/^v//')
+VERSION ?= $(shell (git describe --tags --exact-match 2>/dev/null || cat VERSION) | sed 's/^v//')
 LDFLAGS := -s -w -X github.com/toni/karon/internal/version.Version=$(VERSION)
 
 .PHONY: build build-go build-linux build-aix build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean

@@ -1170,12 +1170,39 @@ func (s *Store) ListLegacyRadar(ctx context.Context) ([]ProcessView, error) {
 	return flagged, nil
 }
 
-// ExportInventoryCSV writes an executive CSV report of all discovered live runtimes, served folders, EOL status, and ages.
+// ExportInventoryCSV writes an executive CSV report of all discovered live runtimes, served folders, EOL status, ages, and CVE/KEV exposure.
 func (s *Store) ExportInventoryCSV(ctx context.Context, w io.Writer) error {
 	procs, err := s.queryProcesses(ctx, "")
 	if err != nil {
 		return err
 	}
+
+	type appRisk struct {
+		total int
+		crit  int
+		kev   int
+	}
+	riskByApp := map[string]appRisk{}
+	if r, err := s.db.QueryContext(ctx, `
+		SELECT c.app_id,
+		       COUNT(DISTINCT v.id) AS total_cves,
+		       COUNT(DISTINCT CASE WHEN UPPER(v.severity) = 'CRITICAL' THEN v.id END) AS crit_cves,
+		       COUNT(DISTINCT CASE WHEN v.is_kev = 1 THEN v.id END) AS kev_cves
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		GROUP BY c.app_id
+	`); err == nil {
+		for r.Next() {
+			var aid string
+			var rk appRisk
+			if r.Scan(&aid, &rk.total, &rk.crit, &rk.kev) == nil {
+				riskByApp[aid] = rk
+			}
+		}
+		r.Close()
+	}
+
 	cw := csv.NewWriter(w)
 	defer cw.Flush()
 
@@ -1183,17 +1210,19 @@ func (s *Store) ExportInventoryCSV(ctx context.Context, w io.Writer) error {
 		"App", "Environment", "Team", "Domain", "Hostname", "Platform",
 		"OS", "OS EOL Status", "Runtime", "Runtime Version", "Runtime EOL Status",
 		"Runtime EOL Date", "Recommended Cycle", "Framework", "Served Folder",
-		"Deployed Age (Days)", "Shadow / Unmapped", "PID",
+		"Deployed Age (Days)", "Shadow / Unmapped", "Critical CVEs", "CISA KEV CVEs", "Total CVEs", "PID",
 	}
 	if err := cw.Write(header); err != nil {
 		return err
 	}
 	for _, p := range procs {
+		rk := riskByApp[p.AppID]
 		row := []string{
 			p.AppName, p.Environment, p.Team, p.BusinessUnit, p.Hostname, p.Platform,
 			p.OSName, p.OSEOLStatus, p.Runtime, p.RuntimeVersion, p.EOLStatus,
 			p.EOLDate, p.LatestCycle, p.Framework, p.ServedDir,
-			strconv.Itoa(p.ArtifactAgeDays), strconv.FormatBool(p.IsUnmapped), strconv.Itoa(int(p.PID)),
+			strconv.Itoa(p.ArtifactAgeDays), strconv.FormatBool(p.IsUnmapped),
+			strconv.Itoa(rk.crit), strconv.Itoa(rk.kev), strconv.Itoa(rk.total), strconv.Itoa(int(p.PID)),
 		}
 		if err := cw.Write(row); err != nil {
 			return err
