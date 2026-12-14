@@ -33,6 +33,10 @@ spec:
     metadata:
       labels:
         app: karon-server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
     spec:
       containers:
         - name: karon-server
@@ -48,12 +52,29 @@ spec:
               value: "true"
             - name: GRYPE_DB_CACHE_DIR
               value: /data/grype-db
-            # Optional: protect snapshot ingestion with a shared bearer token
+            - name: KARON_POD_TTL
+              value: "2h"
+            - name: KARON_HOST_TTL
+              value: "72h"
+            - name: KARON_SNAPSHOT_RETENTION
+              value: "168h"
+            # Optional: protect snapshot ingestion & read APIs with constant-time Bearer tokens
             # - name: KARON_API_KEY
             #   valueFrom:
             #     secretKeyRef:
-            #       name: karon-server-auth
+            #       name: karon-auth
             #       key: api-key
+            # - name: KARON_READ_API_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: karon-auth
+            #       key: read-api-key
+            # Optional: deduplicated Slack / MS Teams / JSON alerts for new CRITICAL & CISA KEV CVEs
+            # - name: KARON_WEBHOOK_URL
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: karon-auth
+            #       key: webhook-url
           livenessProbe:
             httpGet:
               path: /healthz
