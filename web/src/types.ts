@@ -33,10 +33,14 @@ export interface OverviewResponse {
   total_vuln_instances: number;
   unique_cves: number;
   kev_count?: number;
+  exploitable_cves?: number;
   eol_processes?: number;
   eol_hosts?: number;
   shadow_processes?: number;
   legacy_processes?: number;
+  expiring_certs?: number;
+  expired_certs?: number;
+  recent_changes?: number;
   severity_counts: Record<string, number>;
   runtime_breakdown: CountItem[];
   os_breakdown: CountItem[];
@@ -71,6 +75,8 @@ export interface ProcessView {
   runtime_detail: string;
   framework: string;
   listening_ports: number[];
+  listening_bindings?: string[];
+  exposure?: string;
   memory_rss_mb: number;
   artifact_modified_at?: string;
   artifact_age_days?: number;
@@ -149,6 +155,7 @@ export interface VulnImpactTarget {
   host_id: string;
   hostname: string;
   platform: string;
+  exposure?: string;
   package_name: string;
   installed_version: string;
   fixed_version: string;
@@ -168,6 +175,9 @@ export interface VulnerabilitySummary {
   published_at: string;
   source: string;
   is_kev?: boolean;
+  epss_score?: number;
+  epss_percentile?: number;
+  reachability?: string;
   affected_apps: number;
   affected_hosts: number;
   blast_radius: VulnImpactTarget[];
@@ -179,6 +189,82 @@ export interface AppDetailResponse {
   processes: ProcessView[];
   components: ComponentView[];
   vulnerabilities: VulnerabilitySummary[];
+  tls_certs?: TLSCertView[];
+}
+
+export interface TLSCertView {
+  id: number;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  host_id: string;
+  hostname: string;
+  port: number;
+  source: string;
+  subject_cn: string;
+  issuer: string;
+  not_before: string;
+  not_after: string;
+  days_until_expiry: number;
+  is_expired: boolean;
+  is_self_signed: boolean;
+  signature_algo: string;
+  weak_algo: boolean;
+  status: string;
+  process_name: string;
+  served_dir: string;
+  last_seen_at: string;
+}
+
+export interface ChangeEvent {
+  id: number;
+  occurred_at: string;
+  app_id: string;
+  app_name: string;
+  host_id: string;
+  hostname: string;
+  event_type: string;
+  severity: string;
+  summary: string;
+  details: string;
+}
+
+export interface ComplianceControl {
+  id: string;
+  article: string;
+  title: string;
+  status: 'PASS' | 'WARN' | 'FAIL' | string;
+  metric: string;
+  details: string;
+  affected_apps: string[];
+}
+
+export interface ComplianceReport {
+  framework: string;
+  title: string;
+  generated_at: string;
+  score_percent: number;
+  passed_controls: number;
+  warn_controls: number;
+  failed_controls: number;
+  total_controls: number;
+  sha256_digest: string;
+  controls: ComplianceControl[];
+  markdown_report: string;
+}
+
+export interface AuthStatus {
+  sso_enabled: boolean;
+  provider?: string;
+  demo_mode: boolean;
+  authenticated: boolean;
+  user?: {
+    email: string;
+    name: string;
+    picture?: string;
+    domain?: string;
+  };
+  login_url?: string;
 }
 
 export interface SyncStatus {

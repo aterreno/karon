@@ -154,6 +154,9 @@ beforeEach(() => {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
+      if (url.includes('/api/v1/auth/me'))
+        return ok({ sso_enabled: false, demo_mode: true, authenticated: true });
+      if (url.includes('/api/v1/changes')) return ok([]);
       if (url.includes('/api/v1/overview')) return ok(mockOverview);
       if (url.includes('/api/v1/apps/'))
         return ok({

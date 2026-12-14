@@ -1,0 +1,91 @@
+# Karon Enterprise Helm Chart Values
+# Supports zero-config SQLite (single replica) or external PostgreSQL (multi-replica HA),
+# optional Google Workspace OIDC SSO, optional AI Modernization LLM provider, and read-only hostPID DaemonSet.
+
+server:
+  enabled: true
+  replicas: 1
+  image:
+    repository: ghcr.io/aterreno/karon-server
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8080
+  enableGrype: true
+  seedDemo: false
+  retention:
+    podTTL: "2h"
+    hostTTL: "72h"
+    snapshotRetention: "168h"
+  storage:
+    # "sqlite" (uses PVC) or "postgres" (multi-replica HA via external Postgres DSN / Secret)
+    type: sqlite
+    sqlitePath: /data/karon.db
+    pvcSize: 5Gi
+    storageClassName: ""
+    # Used when storage.type == "postgres" (prefer existingSecret for production credentials)
+    postgresDsn: ""
+    existingSecret: ""
+    existingSecretDsnKey: "postgres-dsn"
+  auth:
+    # Optional constant-time Bearer token Secrets (set existingSecret to avoid plaintext values)
+    existingSecret: ""
+    apiKeySecretKey: "api-key"
+    readApiKeySecretKey: "read-api-key"
+    # Optional Google Workspace OIDC SSO (when unset, Demo/Open Read or Bearer auth applies)
+    google:
+      enabled: false
+      existingSecret: ""
+      clientIdKey: "google-client-id"
+      clientSecretKey: "google-client-secret"
+      sessionSecretKey: "session-secret"
+      redirectUrl: ""
+      allowedDomains: ""
+  alerts:
+    # Optional Slack / MS Teams / generic JSON webhook Secret
+    existingSecret: ""
+    webhookUrlKey: "webhook-url"
+  llm:
+    # Optional AI Modernization narrative provider: gemini | openai | ollama
+    provider: ""
+    model: ""
+    endpoint: ""
+    existingSecret: ""
+    apiKeyKey: "llm-api-key"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+agent:
+  enabled: true
+  image:
+    repository: ghcr.io/aterreno/karon-agent
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  # Override to point DaemonSet at a central Karon server outside this cluster
+  serverUrl: ""
+  interval: "120s"
+  appName: "k8s-cluster-node"
+  env: "prod"
+  team: "platform-infra"
+  criticality: "tier-1"
+  scanOsPackages: true
+  scanServedDirs: true
+  scanTlsCerts: true
+  useSyft: true
+  existingAuthSecret: ""
+  authSecretKey: "api-key"
+  tolerations:
+    - operator: Exists
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 192Mi

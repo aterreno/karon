@@ -1,12 +1,17 @@
 import type {
   AppDetailResponse,
   AppSummary,
+  AuthStatus,
+  ChangeEvent,
+  ComplianceReport,
   ComponentView,
   HostSummary,
   OverviewResponse,
   ProcessView,
+  RemediationBrief,
   RuntimeMatrixRow,
   SyncStatus,
+  TLSCertView,
   VulnerabilitySummary,
 } from './types';
 
@@ -34,7 +39,28 @@ export const api = {
     getJSON<AppDetailResponse>(`/api/v1/apps/${encodeURIComponent(id)}`),
 
   getAppRemediation: (id: string) =>
-    getJSON<import('./types').RemediationBrief>(`/api/v1/apps/${encodeURIComponent(id)}/remediation`),
+    getJSON<RemediationBrief>(`/api/v1/apps/${encodeURIComponent(id)}/remediation`),
+
+  getAuthMe: () => getJSON<AuthStatus>('/api/v1/auth/me'),
+
+  logout: async () => {
+    await fetch('/auth/logout', { method: 'POST' });
+  },
+
+  listChanges: (params?: { type?: string; app_id?: string; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.type) sp.set('type', params.type);
+    if (params?.app_id) sp.set('app_id', params.app_id);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return getJSON<ChangeEvent[]>(`/api/v1/changes${qs ? '?' + qs : ''}`);
+  },
+
+  listCertificates: (appId?: string) =>
+    getJSON<TLSCertView[]>(`/api/v1/certificates${appId ? '?app_id=' + encodeURIComponent(appId) : ''}`),
+
+  getCompliance: (framework = 'dora') =>
+    getJSON<ComplianceReport>(`/api/v1/compliance?framework=${encodeURIComponent(framework)}`),
 
   getAppSBOMUrl: (id: string) =>
     `/api/v1/apps/${encodeURIComponent(id)}/sbom`,

@@ -2,7 +2,16 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, Copy, Download, FolderOpen, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
 import { api } from '../api';
 import type { AppDetailResponse, RemediationBrief } from '../types';
-import { EnvBadge, KEVBadge, PlatformBadge, RuntimeBadge, SeverityBadge, VulnCountPills } from './Badges';
+import {
+  CertStatusBadge,
+  EnvBadge,
+  KEVBadge,
+  PlatformBadge,
+  ReachabilityBadge,
+  RuntimeBadge,
+  SeverityBadge,
+  VulnCountPills,
+} from './Badges';
 
 interface Props {
   appId: string;
@@ -84,6 +93,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
   const processes = detail.processes ?? [];
   const components = detail.components ?? [];
   const vulnerabilities = detail.vulnerabilities ?? [];
+  const tlsCerts = detail.tls_certs ?? [];
 
   return (
     <div className="space-y-6">
@@ -170,6 +180,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
                   <span className="text-xs text-slate-500">on</span>
                   <span className="font-mono text-xs text-slate-200">{p.hostname}</span>
                   <PlatformBadge platform={p.platform} />
+                  {p.exposure && <ReachabilityBadge reachability={p.exposure} />}
                 </div>
                 <div className="flex items-center gap-3 text-xs text-slate-400">
                   {p.listening_ports && p.listening_ports.length > 0 && (
@@ -296,32 +307,63 @@ export function AppDetailPage({ appId, onBack }: Props) {
         </div>
       )}
 
-      {/* Hosts */}
+      {/* Hosts & TLS Certificates */}
       {subTab === 'hosts' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {hosts.map((h) => (
-            <div key={h.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-sm font-semibold text-white">{h.hostname}</span>
-                <PlatformBadge platform={h.platform} />
-              </div>
-              <div className="mt-2 space-y-1 text-slate-400">
-                <div>OS: <span className="text-slate-200">{h.os_name} {h.os_version}</span></div>
-                <div>Kernel: <span className="font-mono text-slate-300">{h.kernel_version || '—'}</span> ({h.arch})</div>
-                <div>
-                  Hardware:{' '}
-                  <span className="text-slate-300">
-                    {(h.cpus ?? 0) > 0 || (h.memory_mb ?? 0) > 0
-                      ? `${h.cpus ?? 0} vCPU · ${((h.memory_mb ?? 0) / 1024).toFixed(1)} GB RAM`
-                      : 'Serverless (managed)'}
-                  </span>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {hosts.map((h) => (
+              <div key={h.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-sm font-semibold text-white">{h.hostname}</span>
+                  <PlatformBadge platform={h.platform} />
                 </div>
-                {h.k8s_namespace && (
-                  <div>Kubernetes: <span className="font-mono text-sky-300">{h.k8s_namespace}/{h.k8s_pod}</span></div>
-                )}
+                <div className="mt-2 space-y-1 text-slate-400">
+                  <div>OS: <span className="text-slate-200">{h.os_name} {h.os_version}</span></div>
+                  <div>Kernel: <span className="font-mono text-slate-300">{h.kernel_version || '—'}</span> ({h.arch})</div>
+                  <div>
+                    Hardware:{' '}
+                    <span className="text-slate-300">
+                      {(h.cpus ?? 0) > 0 || (h.memory_mb ?? 0) > 0
+                        ? `${h.cpus ?? 0} vCPU · ${((h.memory_mb ?? 0) / 1024).toFixed(1)} GB RAM`
+                        : 'Serverless (managed)'}
+                    </span>
+                  </div>
+                  {h.k8s_namespace && (
+                    <div>Kubernetes: <span className="font-mono text-sky-300">{h.k8s_namespace}/{h.k8s_pod}</span></div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {tlsCerts.length > 0 && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <h4 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Discovered TLS Certificates ({tlsCerts.length})
+              </h4>
+              <div className="space-y-2">
+                {tlsCerts.map((cert) => (
+                  <div
+                    key={cert.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-mono font-semibold text-white">{cert.subject_cn}</span>
+                      <span className="ml-2 font-mono text-slate-400">
+                        {cert.hostname}
+                        {cert.port > 0 ? `:${cert.port}` : ''} ({cert.source})
+                      </span>
+                      <div className="text-[11px] text-slate-500">
+                        Issuer: {cert.issuer} · {cert.signature_algo}
+                        {cert.weak_algo ? ' (WEAK)' : ''} · Expires {cert.not_after.slice(0, 10)}
+                      </div>
+                    </div>
+                    <CertStatusBadge status={cert.status} days={cert.days_until_expiry} />
+                  </div>
+                ))}
               </div>
             </div>
-          ))}
+          )}
         </div>
       )}
       {/* Modernization & Remediation Assistant */}

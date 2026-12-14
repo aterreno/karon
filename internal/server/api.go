@@ -30,7 +30,7 @@ const (
 	defaultSyncCooldown         = 15 * time.Second
 )
 
-// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, and operational rate limits.
+// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, and operational rate limits.
 type ServerOptions struct {
 	APIKey       string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
 	ReadAPIKey   string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
@@ -38,6 +38,7 @@ type ServerOptions struct {
 	WebDir       string              // Optional directory containing built frontend SPA assets
 	SyncCooldown time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
 	Advisor      *RemediationAdvisor // Optional remediation & AI modernization advisor
+	Auth         *AuthManager        // Optional Google OAuth2/OIDC SSO manager (nil/disabled preserves demo mode)
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -45,6 +46,7 @@ type Server struct {
 	store             *Store
 	enricher          *CVEEnricher
 	advisor           *RemediationAdvisor
+	auth              *AuthManager
 	apiKey            string
 	readAPIKey        string
 	corsOrigin        string
@@ -75,6 +77,10 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 	if advisor == nil {
 		advisor = NewRemediationAdvisor(LLMConfig{})
 	}
+	authMgr := opts.Auth
+	if authMgr == nil {
+		authMgr = NewAuthManager(GoogleAuthConfig{})
+	}
 	absWeb := ""
 	if opts.WebDir != "" {
 		if resolved, err := filepath.Abs(opts.WebDir); err == nil {
@@ -85,6 +91,7 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		store:        store,
 		enricher:     enricher,
 		advisor:      advisor,
+		auth:         authMgr,
 		apiKey:       opts.APIKey,
 		readAPIKey:   opts.ReadAPIKey,
 		corsOrigin:   strings.TrimSpace(opts.CORSOrigin),
@@ -124,14 +131,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerRoutes() {
-	// Health endpoints remain open for Kubernetes liveness/readiness probes and load balancers
+	// Health & auth status endpoints remain open for probes and SPA login discovery
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
+	s.mux.HandleFunc("GET /auth/google/login", s.auth.HandleGoogleLogin)
+	s.mux.HandleFunc("GET /auth/google/callback", s.auth.HandleGoogleCallback)
+	s.mux.HandleFunc("POST /auth/logout", s.auth.HandleLogout)
 
 	// Agent ingestion (protected by APIKey when configured)
 	s.mux.HandleFunc("POST /api/v1/snapshots", s.handleIngestSnapshot)
 
-	// Prometheus metrics & read/query APIs (protected by ReadAPIKey when configured)
+	// Prometheus metrics & read/query APIs (protected by Google SSO session or ReadAPIKey when configured)
 	s.mux.HandleFunc("GET /metrics", s.withReadAuth(s.handleMetrics))
 	s.mux.HandleFunc("GET /api/v1/overview", s.withReadAuth(s.handleOverview))
 	s.mux.HandleFunc("GET /api/v1/apps", s.withReadAuth(s.handleListApps))
@@ -140,6 +151,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/remediation", s.withReadAuth(s.handleGetAppRemediation))
 	s.mux.HandleFunc("GET /api/v1/runtimes", s.withReadAuth(s.handleListRuntimes))
 	s.mux.HandleFunc("GET /api/v1/legacy", s.withReadAuth(s.handleListLegacyRadar))
+	s.mux.HandleFunc("GET /api/v1/changes", s.withReadAuth(s.handleListChanges))
+	s.mux.HandleFunc("GET /api/v1/certificates", s.withReadAuth(s.handleListCertificates))
+	s.mux.HandleFunc("GET /api/v1/compliance", s.withReadAuth(s.handleCompliance))
 	s.mux.HandleFunc("GET /api/v1/export/inventory.csv", s.withReadAuth(s.handleExportInventoryCSV))
 	s.mux.HandleFunc("GET /api/v1/hosts", s.withReadAuth(s.handleListHosts))
 	s.mux.HandleFunc("GET /api/v1/components", s.withReadAuth(s.handleListComponents))
@@ -165,7 +179,22 @@ func validBearerToken(authHeader, expected string) bool {
 
 func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.readAPIKey != "" && !validBearerToken(r.Header.Get("Authorization"), s.readAPIKey) {
+		// Allow programmatic callers with valid ReadAPIKey (e.g. Prometheus scraper or CI)
+		if s.readAPIKey != "" && validBearerToken(r.Header.Get("Authorization"), s.readAPIKey) {
+			next(w, r)
+			return
+		}
+		// If Google SSO is enabled, require a verified signed session cookie
+		if s.auth.Enabled() {
+			if s.auth.CurrentUser(r) != nil {
+				next(w, r)
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "google sso authentication required")
+			return
+		}
+		// Otherwise enforce ReadAPIKey if configured (demo mode when both are empty)
+		if s.readAPIKey != "" {
 			writeError(w, http.StatusUnauthorized, "invalid read api key")
 			return
 		}
@@ -173,11 +202,16 @@ func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.auth.Status(r))
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "ok",
 		"version":            version.Normalized(),
 		"db_backend":         s.store.Dialect(),
+		"sso_enabled":        s.auth.Enabled(),
 		"ai_remediation_llm": s.advisor.Enabled(),
 		"time":               time.Now().UTC().Format(time.RFC3339),
 		"cve":                s.enricher.Status(),
@@ -206,6 +240,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeGauge("karon_legacy_processes_total", "Processes with legacy deployment artifacts (>1 year old)", int64(ov.LegacyProcesses))
 	writeGauge("karon_unique_cves_total", "Distinct CVEs currently affecting deployed components", int64(ov.UniqueCVEs))
 	writeGauge("karon_kev_vulnerabilities_total", "Actively exploited CISA KEV vulnerabilities currently affecting deployed components", int64(ov.KEVCount))
+	writeGauge("karon_exploitable_cves_total", "High-likelihood exploitable CVEs (CISA KEV or EPSS >= 10%)", int64(ov.ExploitableCVEs))
+	writeGauge("karon_tls_certs_expiring_total", "Discovered TLS certificates expiring within 30 days", int64(ov.ExpiringCerts))
+	writeGauge("karon_tls_certs_expired_total", "Discovered TLS certificates already expired", int64(ov.ExpiredCerts))
 
 	fmt.Fprintf(&b, "# HELP karon_vulnerabilities_total Vulnerability instances grouped by severity\n# TYPE karon_vulnerabilities_total gauge\n")
 	for _, sev := range []string{"CRITICAL", "HIGH", "MEDIUM", "LOW"} {
@@ -383,6 +420,41 @@ func (s *Server) handleListLegacyRadar(w http.ResponseWriter, r *http.Request) {
 		rows = []ProcessView{}
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+func (s *Server) handleListChanges(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	events, err := s.store.ListChangeEvents(r.Context(), q.Get("type"), q.Get("app_id"), limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if events == nil {
+		events = []ChangeEvent{}
+	}
+	writeJSON(w, http.StatusOK, events)
+}
+
+func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) {
+	certs, err := s.store.ListTLSCerts(r.Context(), r.URL.Query().Get("app_id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if certs == nil {
+		certs = []TLSCertView{}
+	}
+	writeJSON(w, http.StatusOK, certs)
+}
+
+func (s *Server) handleCompliance(w http.ResponseWriter, r *http.Request) {
+	report, err := s.store.EvaluateCompliance(r.Context(), r.URL.Query().Get("framework"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (s *Server) handleExportInventoryCSV(w http.ResponseWriter, r *http.Request) {

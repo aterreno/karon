@@ -1,0 +1,18 @@
+{{- if and .Values.server.enabled (eq .Values.server.storage.type "sqlite") }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "karon.fullname" . }}-server-data
+  labels:
+    {{- include "karon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.server.storage.storageClassName }}
+  storageClassName: {{ .Values.server.storage.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.storage.pvcSize }}
+{{- end }}

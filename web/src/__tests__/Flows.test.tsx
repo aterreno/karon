@@ -170,6 +170,9 @@ const vulnsPayload = [
     published_at: '2021-12-10T00:00:00Z',
     source: 'osv.dev',
     is_kev: true,
+    epss_score: 0.975,
+    epss_percentile: 0.999,
+    reachability: 'internet-exposed',
     affected_apps: 1,
     affected_hosts: 1,
     blast_radius: [
@@ -201,6 +204,9 @@ const vulnsPayload = [
     published_at: '2020-04-29T00:00:00Z',
     source: 'osv.dev',
     is_kev: false,
+    epss_score: 0.032,
+    epss_percentile: 0.45,
+    reachability: 'local-only',
     affected_apps: 1,
     affected_hosts: 1,
     blast_radius: [
@@ -233,6 +239,82 @@ beforeEach(() => {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
+      if (url.includes('/api/v1/auth/me'))
+        return ok({ sso_enabled: false, demo_mode: true, authenticated: true });
+      if (url.includes('/api/v1/changes'))
+        return ok([
+          {
+            id: 1,
+            occurred_at: '2026-12-14T11:30:00Z',
+            host_id: 'k8s-pod-1',
+            hostname: 'order-fulfilment-pod',
+            app_id: 'order-fulfilment-api::prod',
+            app_name: 'order-fulfilment-api',
+            event_type: 'runtime_changed',
+            severity: 'warning',
+            summary: 'Runtime drifted on order-fulfilment-pod: kotlin 17.0.9 -> 21.0.5',
+            details: '/opt/fulfilment · upgraded JDK base image',
+          },
+          {
+            id: 2,
+            occurred_at: '2026-12-14T10:15:00Z',
+            host_id: 'vmw-spa-01',
+            hostname: 'vmw-portal-01',
+            app_id: 'partner-portal-spa::prod',
+            app_name: 'partner-portal-spa',
+            event_type: 'cert_expiring',
+            severity: 'critical',
+            summary: 'TLS cert partners.example.org expires in 9 days',
+            details: 'nginx /etc/nginx/ssl/partners.pem',
+          },
+        ]);
+      if (url.includes('/api/v1/certificates'))
+        return ok([
+          {
+            id: 10,
+            host_id: 'vmw-spa-01',
+            hostname: 'vmw-portal-01',
+            app_id: 'partner-portal-spa::prod',
+            app_name: 'partner-portal-spa',
+            source: '/etc/nginx/ssl/partners.pem',
+            port: 443,
+            subject_cn: 'partners.example.org',
+            issuer: 'Corporate Issuing CA',
+            not_before: '2025-12-14T00:00:00Z',
+            not_after: '2026-12-23T00:00:00Z',
+            days_until_expiry: 9,
+            status: 'expiring_soon',
+            signature_algo: 'SHA256-RSA',
+            weak_algo: false,
+            is_self_signed: false,
+          },
+        ]);
+      if (url.includes('/api/v1/compliance')) {
+        const fw = url.includes('pci-dss') ? 'pci-dss' : 'dora';
+        return ok({
+          framework: fw,
+          title: fw === 'pci-dss' ? 'PCI-DSS v4.0 Technical Readiness' : 'EU DORA (ICT Risk & Resilience)',
+          generated_at: '2026-12-14T12:00:00Z',
+          sha256_digest: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+          total_controls: 3,
+          passed_controls: 2,
+          warn_controls: 0,
+          failed_controls: 1,
+          score_percent: 67,
+          controls: [
+            {
+              id: fw === 'pci-dss' ? 'PCI-6.3.3' : 'DORA-Art9',
+              article: fw === 'pci-dss' ? 'Req 6.3.3' : 'Article 9',
+              title: 'Zero Exploited KEV Vulnerabilities on Internet-Exposed Apps',
+              status: 'FAIL',
+              metric: '1 KEV found',
+              details: 'Actively exploited CVE-2021-44228 detected on order-fulfilment-api.',
+              affected_apps: ['order-fulfilment-api'],
+            },
+          ],
+          markdown_report: '# Audit Report',
+        });
+      }
       if (url.includes('/api/v1/overview')) return ok(overviewPayload);
       if (url.includes('/remediation')) {
         return ok({
@@ -444,6 +526,81 @@ describe('End-to-End Karon UI Flows', () => {
     await waitFor(() => {
       expect(screen.getByText('CVE-2021-44228')).toBeInTheDocument();
       expect(screen.queryByText('CVE-2020-11022')).not.toBeInTheDocument();
+    });
+
+    // Also test Exploitable (Reachable + KEV/High EPSS) filter and EPSS badge
+    fireEvent.click(screen.getByText('Exploitable (1)'));
+    await waitFor(() => {
+      expect(screen.getByText('CVE-2021-44228')).toBeInTheDocument();
+      expect(screen.getByText(/EPSS 97\.5%/)).toBeInTheDocument();
+      expect(screen.getByText('Internet-Exposed')).toBeInTheDocument();
+    });
+  });
+
+  it('opens Change Timeline, Compliance & Audit (EU DORA -> PCI-DSS 4.0 + TLS Certs), and Connect Host Wizard', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // Change Timeline tab
+    fireEvent.click(screen.getAllByText('Change Timeline')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Runtime drifted on order-fulfilment-pod/)).toBeInTheDocument();
+      expect(screen.getByText(/TLS cert partners\.example\.org expires in 9 days/)).toBeInTheDocument();
+    });
+
+    // Compliance & Audit tab
+    fireEvent.click(screen.getAllByText('Compliance & Audit')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('EU DORA (ICT Risk & Resilience)')).toBeInTheDocument();
+      expect(screen.getByText('DORA-Art9')).toBeInTheDocument();
+      expect(screen.getByText('partners.example.org')).toBeInTheDocument();
+    });
+
+    // Switch framework to PCI-DSS 4.0
+    fireEvent.click(screen.getByText('PCI-DSS 4.0'));
+    await waitFor(() => {
+      expect(screen.getByText('PCI-DSS v4.0 Technical Readiness')).toBeInTheDocument();
+      expect(screen.getByText('PCI-6.3.3')).toBeInTheDocument();
+    });
+
+    // Open Connect Host wizard & switch to Windows Server / IIS
+    fireEvent.click(screen.getByText('Connect Host'));
+    await waitFor(() => {
+      expect(screen.getByText('Connect a Host, Cluster, or Cloud Account')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Windows Server / IIS'));
+    await waitFor(() => {
+      expect(screen.getByText(/karon-agent-windows-amd64\.exe/)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText('Close onboarding wizard'));
+  });
+
+  it('shows Sign in with Google gate when Google SSO is enabled and user is unauthenticated', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/auth/me')) {
+          return new Response(
+            JSON.stringify({
+              sso_enabled: true,
+              demo_mode: false,
+              authenticated: false,
+              login_url: '/auth/google/login',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 });
+      })
+    );
+
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Sign in with Google')).toBeInTheDocument();
+      expect(screen.getByText('Google Workspace SSO Required')).toBeInTheDocument();
     });
   });
 });

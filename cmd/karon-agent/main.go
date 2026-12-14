@@ -170,6 +170,7 @@ func main() {
 				log.Printf("[karon-agent] process crawl error: %v", err)
 			}
 			sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
+			tlsCerts := agent.CollectTLSCerts(procs, cfg.Scan.ScanTLSCerts)
 
 			snap := &model.Snapshot{
 				SchemaVersion: "1.0",
@@ -179,13 +180,14 @@ func main() {
 				App:           cfg.App,
 				Host:          hostInfo,
 				Processes:     procs,
+				TLSCerts:      tlsCerts,
 				SBOM:          sbom,
 				Scanner:       scannerInfo,
 			}
 
-			log.Printf("[karon-agent] discovered os=%s %s arch=%s platform=%s processes=%d sbom_components=%d syft=%v (%dms)",
+			log.Printf("[karon-agent] discovered os=%s %s arch=%s platform=%s processes=%d tls_certs=%d sbom_components=%d syft=%v (%dms)",
 				hostInfo.OSName, hostInfo.OSVersion, hostInfo.Arch, hostInfo.Platform,
-				len(procs), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
+				len(procs), len(tlsCerts), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
 
 			submitOrPrint(snap)
 		}

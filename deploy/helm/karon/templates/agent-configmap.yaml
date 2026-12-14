@@ -1,0 +1,23 @@
+{{- if .Values.agent.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "karon.fullname" . }}-agent-config
+  labels:
+    {{- include "karon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+data:
+  agent.yaml: |
+    server_url: {{ include "karon.agentServerUrl" . | quote }}
+    interval: {{ .Values.agent.interval | quote }}
+    app:
+      name: {{ .Values.agent.appName | quote }}
+      environment: {{ .Values.agent.env | quote }}
+      team: {{ .Values.agent.team | quote }}
+      criticality: {{ .Values.agent.criticality | quote }}
+    scan:
+      scan_os_packages: {{ .Values.agent.scanOsPackages }}
+      scan_served_dirs: {{ .Values.agent.scanServedDirs }}
+      scan_tls_certs: {{ .Values.agent.scanTlsCerts }}
+      use_syft: {{ .Values.agent.useSyft }}
+{{- end }}

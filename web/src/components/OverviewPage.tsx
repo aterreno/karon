@@ -163,6 +163,14 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
                 <span>
                   <strong className="font-mono text-fuchsia-300">{data.shadow_processes || 0}</strong> shadow / unmapped
                 </span>
+                {((data.expired_certs || 0) > 0 || (data.expiring_certs || 0) > 0) && (
+                  <span>
+                    <strong className="font-mono text-rose-300">
+                      {(data.expired_certs || 0) + (data.expiring_certs || 0)}
+                    </strong>{' '}
+                    TLS certs expired / expiring
+                  </span>
+                )}
               </div>
             </div>
           </div>

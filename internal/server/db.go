@@ -25,6 +25,7 @@ type Store struct {
 	db      *sql.DB
 	dialect dbDialect
 	kev     *KEVCatalog
+	epss    *EPSSClient
 }
 
 // OpenStore opens either a PostgreSQL database (when dbPathOrDSN starts with postgres:// or postgresql://)
@@ -65,12 +66,17 @@ func OpenStore(dbPathOrDSN string) (*Store, error) {
 		db.SetMaxOpenConns(1) // SQLite serializes writes cleanly with single writer conn
 	}
 
-	s := &Store{db: db, dialect: dialect, kev: NewKEVCatalog()}
+	s := &Store{db: db, dialect: dialect, kev: NewKEVCatalog(), epss: NewEPSSClient()}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// EPSS returns the FIRST.org EPSS client attached to this store.
+func (s *Store) EPSS() *EPSSClient {
+	return s.epss
 }
 
 // Dialect returns the active storage backend ("sqlite" or "postgres").
@@ -120,13 +126,21 @@ func (s *Store) migrate() error {
 	if s.dialect == dialectPostgres {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS artifact_modified_at TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS is_unmapped INTEGER NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS listening_bindings_json TEXT NOT NULL DEFAULT '[]'`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS exposure TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS sbom_sha256 TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS is_kev INTEGER NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS epss_score DOUBLE PRECISION NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS epss_percentile DOUBLE PRECISION NOT NULL DEFAULT 0`)
 	} else {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN artifact_modified_at TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN is_unmapped INTEGER NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN listening_bindings_json TEXT NOT NULL DEFAULT '[]'`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN exposure TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN sbom_sha256 TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN is_kev INTEGER NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_score REAL NOT NULL DEFAULT 0`)
+		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_percentile REAL NOT NULL DEFAULT 0`)
 	}
 	return nil
 }
@@ -207,12 +221,18 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		}
 	}
 
-	// 2. Upsert Apps & clear stale processes/components atomically
+	// 2. Detect drift against previous sweep BEFORE replacing current host state
+	s.detectAndRecordHostDrift(ctx, tx, hostID, snap.Host.Hostname, defaultAppID, snap.App.Name, nowStr, snap)
+
+	// Upsert Apps & clear stale processes/components/certs atomically
 	// Full host sweeps clear all prior processes/components for host_id so stopped apps on shared VMs never linger as ghosts.
 	if _, err = s.txExec(ctx, tx, `DELETE FROM processes WHERE host_id = ?`, hostID); err != nil {
 		return "", err
 	}
 	if _, err = s.txExec(ctx, tx, `DELETE FROM components WHERE host_id = ?`, hostID); err != nil {
+		return "", err
+	}
+	if _, err = s.txExec(ctx, tx, `DELETE FROM tls_certs WHERE host_id = ?`, hostID); err != nil {
 		return "", err
 	}
 
@@ -248,6 +268,18 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		if p.ListeningPorts == nil {
 			portsJSON = []byte("[]")
 		}
+		bindingsJSON, _ := json.Marshal(p.ListeningBindings)
+		if p.ListeningBindings == nil {
+			bindingsJSON = []byte("[]")
+		}
+		exp := p.Exposure
+		if exp == "" {
+			if len(p.ListeningPorts) > 0 {
+				exp = "network"
+			} else {
+				exp = "none"
+			}
+		}
 		startedStr := ""
 		if !p.StartedAt.IsZero() {
 			startedStr = p.StartedAt.UTC().Format(time.RFC3339)
@@ -263,11 +295,11 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		_, err = s.txExec(ctx, tx, `
 			INSERT INTO processes (app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
 			                       entrypoint, runtime, runtime_version, runtime_detail, framework,
-			                       listening_ports_json, memory_rss_mb, started_at, artifact_modified_at, is_unmapped, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                       listening_ports_json, listening_bindings_json, exposure, memory_rss_mb, started_at, artifact_modified_at, is_unmapped, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
 			p.Entrypoint, p.Runtime, p.RuntimeVersion, p.RuntimeDetail, p.Framework,
-			string(portsJSON), p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt, nowStr)
+			string(portsJSON), string(bindingsJSON), exp, p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert process: %w", err)
 		}
@@ -288,6 +320,34 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		`, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert component: %w", err)
+		}
+	}
+
+	// 4b. Insert discovered TLS Certificates
+	for _, tc := range snap.TLSCerts {
+		aid := defaultAppID
+		if mapped, ok := dirToAppID[tc.ServedDir]; ok {
+			aid = mapped
+		}
+		expInt, selfInt, weakInt := 0, 0, 0
+		if tc.IsExpired {
+			expInt = 1
+		}
+		if tc.IsSelfSigned {
+			selfInt = 1
+		}
+		if tc.WeakAlgo {
+			weakInt = 1
+		}
+		_, err = s.txExec(ctx, tx, `
+			INSERT INTO tls_certs (app_id, host_id, port, source, subject_cn, issuer, not_before, not_after,
+			                       days_until_expiry, is_expired, is_self_signed, signature_algo, weak_algo,
+			                       status, process_name, served_dir, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, aid, hostID, tc.Port, tc.Source, tc.SubjectCN, tc.Issuer, tc.NotBefore, tc.NotAfter,
+			tc.DaysUntilExpiry, expInt, selfInt, tc.SignatureAlgo, weakInt, tc.Status, tc.ProcessName, tc.ServedDir, nowStr)
+		if err != nil {
+			return "", fmt.Errorf("insert tls cert: %w", err)
 		}
 	}
 
@@ -342,10 +402,14 @@ type OverviewResponse struct {
 	TotalVulnInstances int            `json:"total_vuln_instances"`
 	UniqueCVEs         int            `json:"unique_cves"`
 	KEVCount           int            `json:"kev_count"`
+	ExploitableCVEs    int            `json:"exploitable_cves"`
 	EOLProcesses       int            `json:"eol_processes"`
 	EOLHosts           int            `json:"eol_hosts"`
 	ShadowProcesses    int            `json:"shadow_processes"`
 	LegacyProcesses    int            `json:"legacy_processes"`
+	ExpiringCerts      int            `json:"expiring_certs"`
+	ExpiredCerts       int            `json:"expired_certs"`
+	RecentChanges      int            `json:"recent_changes"`
 	SeverityCounts     map[string]int `json:"severity_counts"`
 	RuntimeBreakdown   []CountItem    `json:"runtime_breakdown"`
 	OSBreakdown        []CountItem    `json:"os_breakdown"`
@@ -401,6 +465,8 @@ type ProcessView struct {
 	RuntimeDetail      string   `json:"runtime_detail"`
 	Framework          string   `json:"framework"`
 	ListeningPorts     []uint32 `json:"listening_ports"`
+	ListeningBindings  []string `json:"listening_bindings"`
+	Exposure           string   `json:"exposure"`
 	MemoryRSSMB        float64  `json:"memory_rss_mb"`
 	ArtifactModifiedAt string   `json:"artifact_modified_at,omitempty"`
 	ArtifactAgeDays    int      `json:"artifact_age_days"`
@@ -472,19 +538,22 @@ type RuntimeMatrixRow struct {
 }
 
 type VulnerabilitySummary struct {
-	ID            string             `json:"id"`
-	Aliases       []string           `json:"aliases"`
-	Severity      string             `json:"severity"`
-	CVSSScore     float64            `json:"cvss_score"`
-	Summary       string             `json:"summary"`
-	Details       string             `json:"details"`
-	References    []string           `json:"references"`
-	PublishedAt   string             `json:"published_at"`
-	Source        string             `json:"source"`
-	IsKEV         bool               `json:"is_kev"`
-	AffectedApps  int                `json:"affected_apps"`
-	AffectedHosts int                `json:"affected_hosts"`
-	BlastRadius   []VulnImpactTarget `json:"blast_radius"`
+	ID             string             `json:"id"`
+	Aliases        []string           `json:"aliases"`
+	Severity       string             `json:"severity"`
+	CVSSScore      float64            `json:"cvss_score"`
+	Summary        string             `json:"summary"`
+	Details        string             `json:"details"`
+	References     []string           `json:"references"`
+	PublishedAt    string             `json:"published_at"`
+	Source         string             `json:"source"`
+	IsKEV          bool               `json:"is_kev"`
+	EPSSScore      float64            `json:"epss_score"`
+	EPSSPercentile float64            `json:"epss_percentile"`
+	Reachability   string             `json:"reachability"` // internet-exposed, network-exposed, local-only
+	AffectedApps   int                `json:"affected_apps"`
+	AffectedHosts  int                `json:"affected_hosts"`
+	BlastRadius    []VulnImpactTarget `json:"blast_radius"`
 }
 
 type VulnImpactTarget struct {
@@ -495,6 +564,7 @@ type VulnImpactTarget struct {
 	HostID           string `json:"host_id"`
 	Hostname         string `json:"hostname"`
 	Platform         string `json:"platform"`
+	Exposure         string `json:"exposure"`
 	PackageName      string `json:"package_name"`
 	InstalledVersion string `json:"installed_version"`
 	FixedVersion     string `json:"fixed_version"`
@@ -509,6 +579,7 @@ type AppDetailResponse struct {
 	Processes       []ProcessView          `json:"processes"`
 	Components      []ComponentView        `json:"components"`
 	Vulnerabilities []VulnerabilitySummary `json:"vulnerabilities"`
+	TLSCerts        []TLSCertView          `json:"tls_certs"`
 }
 
 // GetOverview returns org-wide landscape KPIs and charts.
@@ -554,6 +625,16 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 		JOIN vulnerabilities v ON cv.vuln_id = v.id
 		WHERE v.is_kev = 1
 	`).Scan(&ov.KEVCount)
+	_ = s.queryRow(ctx, `
+		SELECT COUNT(DISTINCT v.id)
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		WHERE v.is_kev = 1 OR v.epss_score >= 0.10
+	`).Scan(&ov.ExploitableCVEs)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE is_expired = 1 OR status = 'expired'`).Scan(&ov.ExpiredCerts)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE is_expired = 0 AND status IN ('expiring_soon', 'warning')`).Scan(&ov.ExpiringCerts)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM change_events`).Scan(&ov.RecentChanges)
 
 	ov.RuntimeBreakdown = s.queryCounts(ctx, `
 		SELECT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END AS lbl, COUNT(*)
@@ -831,6 +912,7 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 		Processes:       []ProcessView{},
 		Components:      []ComponentView{},
 		Vulnerabilities: []VulnerabilitySummary{},
+		TLSCerts:        []TLSCertView{},
 	}
 
 	// 1. Processes for this app only
@@ -883,9 +965,12 @@ func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailRespo
 	}
 	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE app_id = ?`, appID).Scan(&a.ComponentCount)
 
-	// 4. Vulnerabilities affecting this app
+	// 4. Vulnerabilities & TLS certificates affecting this app
 	if vulns, err := s.ListVulnerabilities(ctx, "", "", appID); err == nil && vulns != nil {
 		detail.Vulnerabilities = vulns
+	}
+	if certs, err := s.ListTLSCerts(ctx, appID); err == nil && certs != nil {
+		detail.TLSCerts = certs
 	}
 	if r, err := s.query(ctx, `
 		SELECT v.severity, COUNT(DISTINCT v.id || '|' || c.purl)
@@ -955,8 +1040,8 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 		SELECT p.id, p.app_id, a.name, a.environment, a.team, a.business_unit, p.host_id, h.hostname, h.platform,
 		       TRIM(h.os_name || ' ' || h.os_version), h.os_distro, h.os_version, p.pid, p.user_name, p.name, p.exe,
 		       p.cmdline, p.cwd, p.served_dir, p.entrypoint, p.runtime, p.runtime_version,
-		       p.runtime_detail, p.framework, p.listening_ports_json, p.memory_rss_mb,
-		       p.artifact_modified_at, p.is_unmapped, p.last_seen_at
+		       p.runtime_detail, p.framework, p.listening_ports_json, p.listening_bindings_json, p.exposure,
+		       p.memory_rss_mb, p.artifact_modified_at, p.is_unmapped, p.last_seen_at
 		FROM processes p
 		JOIN apps a ON p.app_id = a.id
 		JOIN hosts h ON p.host_id = h.id
@@ -973,19 +1058,30 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 	list := []ProcessView{}
 	for rows.Next() {
 		var pv ProcessView
-		var portsRaw string
+		var portsRaw, bindingsRaw string
 		var unmappedInt int
 		if err := rows.Scan(
 			&pv.ID, &pv.AppID, &pv.AppName, &pv.Environment, &pv.Team, &pv.BusinessUnit, &pv.HostID, &pv.Hostname, &pv.Platform,
 			&pv.OSName, &pv.OSDistro, &pv.OSVersion, &pv.PID, &pv.User, &pv.Name, &pv.Exe, &pv.Cmdline, &pv.Cwd, &pv.ServedDir,
 			&pv.Entrypoint, &pv.Runtime, &pv.RuntimeVersion, &pv.RuntimeDetail, &pv.Framework,
-			&portsRaw, &pv.MemoryRSSMB, &pv.ArtifactModifiedAt, &unmappedInt, &pv.LastSeenAt,
+			&portsRaw, &bindingsRaw, &pv.Exposure, &pv.MemoryRSSMB, &pv.ArtifactModifiedAt, &unmappedInt, &pv.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(portsRaw), &pv.ListeningPorts)
 		if pv.ListeningPorts == nil {
 			pv.ListeningPorts = []uint32{}
+		}
+		_ = json.Unmarshal([]byte(bindingsRaw), &pv.ListeningBindings)
+		if pv.ListeningBindings == nil {
+			pv.ListeningBindings = []string{}
+		}
+		if pv.Exposure == "" {
+			if len(pv.ListeningPorts) > 0 {
+				pv.Exposure = "network"
+			} else {
+				pv.Exposure = "none"
+			}
 		}
 		pv.IsUnmapped = unmappedInt != 0
 		if pv.ArtifactModifiedAt != "" {
@@ -1349,12 +1445,31 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 	return comps, nil
 }
 
-// ListVulnerabilities joins open CVE data with live deployed components to compute full org blast radius.
+// ListVulnerabilities joins open CVE data with live deployed components to compute full org blast radius,
+// CISA KEV status, FIRST.org EPSS probability, and network/internet reachability.
 func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search, appID string) ([]VulnerabilitySummary, error) {
+	// Preload highest network exposure per (app_id, host_id) in one O(1) query
+	exposureMap := map[string]string{}
+	if er, err := s.query(ctx, `SELECT app_id, host_id, exposure, listening_ports_json FROM processes`); err == nil {
+		for er.Next() {
+			var aid, hid, exp, portsRaw string
+			if er.Scan(&aid, &hid, &exp, &portsRaw) == nil {
+				if exp == "" && portsRaw != "" && portsRaw != "[]" {
+					exp = "network"
+				}
+				k := aid + "|" + hid
+				if exposureTierRank(exp) > exposureTierRank(exposureMap[k]) {
+					exposureMap[k] = exp
+				}
+			}
+		}
+		er.Close()
+	}
+
 	q := `
 		SELECT v.id, v.aliases_json, v.severity, v.cvss_score, v.summary, v.details,
-		       v.references_json, v.published_at, v.source, v.is_kev,
-		       c.app_id, a.name, a.environment, a.team, c.host_id, h.hostname, h.platform,
+		       v.references_json, v.published_at, v.source, v.is_kev, v.epss_score, v.epss_percentile,
+		       c.app_id, a.name, a.environment, a.team, a.tags_json, c.host_id, h.hostname, h.platform,
 		       c.name, c.version, cv.fixed_version, c.ecosystem, c.source_dir, c.purl
 		FROM vulnerabilities v
 		JOIN component_vulnerabilities cv ON v.id = cv.vuln_id
@@ -1367,6 +1482,8 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 	if severityFilter != "" {
 		if strings.EqualFold(severityFilter, "KEV") {
 			q += ` AND v.is_kev = 1`
+		} else if strings.EqualFold(severityFilter, "EXPLOITABLE") {
+			q += ` AND (v.is_kev = 1 OR v.epss_score >= 0.10)`
 		} else {
 			q += ` AND UPPER(v.severity) = UPPER(?)`
 			args = append(args, severityFilter)
@@ -1381,7 +1498,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		like := "%" + strings.ToLower(search) + "%"
 		args = append(args, like, like, like, like, like)
 	}
-	q += ` ORDER BY v.is_kev DESC, CASE v.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END, v.cvss_score DESC, v.id ASC`
+	q += ` ORDER BY v.is_kev DESC, v.epss_score DESC, CASE v.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END, v.cvss_score DESC, v.id ASC`
 
 	rows, err := s.query(ctx, q, args...)
 	if err != nil {
@@ -1400,16 +1517,28 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 
 	for rows.Next() {
 		var (
-			id, aliasesRaw, sev, summary, details, refsRaw, pubAt, src string
-			isKEVInt                                                   int
-			score                                                      float64
-			t                                                          VulnImpactTarget
+			id, aliasesRaw, sev, summary, details, refsRaw, pubAt, src, tagsRaw string
+			isKEVInt                                                            int
+			score, epssScore, epssPct                                           float64
+			t                                                                   VulnImpactTarget
 		)
-		if err := rows.Scan(&id, &aliasesRaw, &sev, &score, &summary, &details, &refsRaw, &pubAt, &src, &isKEVInt,
-			&t.AppID, &t.AppName, &t.Environment, &t.Team, &t.HostID, &t.Hostname, &t.Platform,
+		if err := rows.Scan(&id, &aliasesRaw, &sev, &score, &summary, &details, &refsRaw, &pubAt, &src, &isKEVInt, &epssScore, &epssPct,
+			&t.AppID, &t.AppName, &t.Environment, &t.Team, &tagsRaw, &t.HostID, &t.Hostname, &t.Platform,
 			&t.PackageName, &t.InstalledVersion, &t.FixedVersion, &t.Ecosystem, &t.SourceDir, &t.PURL); err != nil {
 			return nil, err
 		}
+
+		// Determine exposure for this target (internet-facing tag or public bind -> internet-exposed)
+		exp := exposureMap[t.AppID+"|"+t.HostID]
+		if strings.Contains(strings.ToLower(tagsRaw), `"internet-facing":"true"`) ||
+			strings.Contains(strings.ToLower(tagsRaw), `"internet-facing": "true"`) {
+			exp = "internet"
+		}
+		if exp == "" {
+			exp = "local-only"
+		}
+		t.Exposure = normalizeReachabilityLabel(exp)
+
 		g, ok := byID[id]
 		if !ok {
 			aliases := []string{}
@@ -1423,19 +1552,27 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 				refs = []string{}
 			}
 			isKEV := isKEVInt != 0 || s.kev.IsKEV(id, aliases)
+			if epssScore == 0 {
+				if base, ok := s.epss.Baseline(id); ok {
+					epssScore, epssPct = base.Score, base.Percentile
+				}
+			}
 			g = &acc{
 				v: VulnerabilitySummary{
-					ID:          id,
-					Aliases:     aliases,
-					Severity:    sev,
-					CVSSScore:   score,
-					Summary:     summary,
-					Details:     details,
-					References:  refs,
-					PublishedAt: pubAt,
-					Source:      src,
-					IsKEV:       isKEV,
-					BlastRadius: []VulnImpactTarget{},
+					ID:             id,
+					Aliases:        aliases,
+					Severity:       sev,
+					CVSSScore:      score,
+					Summary:        summary,
+					Details:        details,
+					References:     refs,
+					PublishedAt:    pubAt,
+					Source:         src,
+					IsKEV:          isKEV,
+					EPSSScore:      epssScore,
+					EPSSPercentile: epssPct,
+					Reachability:   t.Exposure,
+					BlastRadius:    []VulnImpactTarget{},
 				},
 				apps:    map[string]bool{},
 				hosts:   map[string]bool{},
@@ -1443,6 +1580,9 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 			}
 			byID[id] = g
 			order = append(order, id)
+		}
+		if exposureTierRank(t.Exposure) > exposureTierRank(g.v.Reachability) {
+			g.v.Reachability = t.Exposure
 		}
 		g.apps[t.AppID] = true
 		g.hosts[t.HostID] = true
@@ -1461,6 +1601,30 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		out = append(out, g.v)
 	}
 	return out, nil
+}
+
+func normalizeReachabilityLabel(exp string) string {
+	switch exp {
+	case "internet", "internet-exposed":
+		return "internet-exposed"
+	case "network", "network-exposed":
+		return "network-exposed"
+	default:
+		return "local-only"
+	}
+}
+
+func exposureTierRank(e string) int {
+	switch e {
+	case "internet", "internet-exposed":
+		return 3
+	case "network", "network-exposed":
+		return 2
+	case "loopback", "local-only":
+		return 1
+	default:
+		return 0
+	}
 }
 
 // DistinctQueryComponent represents a unique package coordinate to check against CVE databases.
@@ -1530,7 +1694,7 @@ func (s *Store) LinkComponentVulnerability(ctx context.Context, comp DistinctQue
 	return err
 }
 
-// UpsertVulnerability stores a vulnerability (auto-tagging CISA KEV status) and links it to a component PURL.
+// UpsertVulnerability stores a vulnerability (auto-tagging CISA KEV & baseline EPSS) and links it to a component PURL.
 func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRecord) error {
 	aliasesJSON, _ := json.Marshal(v.Aliases)
 	refsJSON, _ := json.Marshal(v.References)
@@ -1538,6 +1702,12 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRe
 	isKEVInt := 0
 	if v.IsKEV || s.kev.IsKEV(v.ID, v.Aliases) {
 		isKEVInt = 1
+	}
+	epssScore, epssPct := v.EPSSScore, v.EPSSPercentile
+	if epssScore == 0 {
+		if base, ok := s.epss.Baseline(v.ID); ok {
+			epssScore, epssPct = base.Score, base.Percentile
+		}
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1547,15 +1717,17 @@ func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRe
 	defer tx.Rollback()
 
 	_, err = s.txExec(ctx, tx, `
-		INSERT INTO vulnerabilities (id, aliases_json, severity, cvss_score, summary, details, references_json, published_at, source, is_kev, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO vulnerabilities (id, aliases_json, severity, cvss_score, summary, details, references_json, published_at, source, is_kev, epss_score, epss_percentile, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			aliases_json=excluded.aliases_json, severity=excluded.severity, cvss_score=excluded.cvss_score,
 			summary=excluded.summary, details=excluded.details, references_json=excluded.references_json,
 			published_at=excluded.published_at, source=excluded.source,
 			is_kev=CASE WHEN excluded.is_kev > vulnerabilities.is_kev THEN excluded.is_kev ELSE vulnerabilities.is_kev END,
+			epss_score=CASE WHEN excluded.epss_score > 0 THEN excluded.epss_score ELSE vulnerabilities.epss_score END,
+			epss_percentile=CASE WHEN excluded.epss_percentile > 0 THEN excluded.epss_percentile ELSE vulnerabilities.epss_percentile END,
 			updated_at=excluded.updated_at
-	`, v.ID, string(aliasesJSON), v.Severity, v.CVSSScore, v.Summary, v.Details, string(refsJSON), v.PublishedAt, v.Source, isKEVInt, nowStr)
+	`, v.ID, string(aliasesJSON), v.Severity, v.CVSSScore, v.Summary, v.Details, string(refsJSON), v.PublishedAt, v.Source, isKEVInt, epssScore, epssPct, nowStr)
 	if err != nil {
 		return err
 	}
@@ -1634,6 +1806,13 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 		`, podCutoff); err != nil {
 			return res, err
 		}
+		if _, err := s.txExec(ctx, tx, `
+			DELETE FROM tls_certs WHERE host_id IN (
+				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			)
+		`, podCutoff); err != nil {
+			return res, err
+		}
 		if r, err := s.txExec(ctx, tx, `
 			DELETE FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
 		`, podCutoff); err != nil {
@@ -1653,6 +1832,11 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 		}
 		if _, err := s.txExec(ctx, tx, `
 			DELETE FROM components WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+		`, hostCutoff); err != nil {
+			return res, err
+		}
+		if _, err := s.txExec(ctx, tx, `
+			DELETE FROM tls_certs WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
 		`, hostCutoff); err != nil {
 			return res, err
 		}

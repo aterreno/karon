@@ -184,6 +184,17 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 		}
 	}
 
+	// 2b. Refresh FIRST.org EPSS 30-day exploitation probability scores (best-effort, offline-safe)
+	if epss := e.store.EPSS(); epss != nil {
+		if cveIDs, err := e.store.ListAllCVEIDs(ctx); err == nil && len(cveIDs) > 0 {
+			epssCtx, epssCancel := context.WithTimeout(ctx, 15*time.Second)
+			if scores, err := epss.FetchBatch(epssCtx, e.httpClient, cveIDs); err == nil && len(scores) > 0 {
+				_ = e.store.UpdateEPSSScores(ctx, scores)
+			}
+			epssCancel()
+		}
+	}
+
 	e.mu.Lock()
 	e.lastSyncCount = totalMatched
 	e.mu.Unlock()

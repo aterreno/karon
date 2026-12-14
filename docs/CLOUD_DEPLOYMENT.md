@@ -114,6 +114,7 @@ docker run --rm \
 | :--- | :--- | :--- |
 | **VMware ESXi (6.0–8.0) & vCenter (6.5–8.0)** | **Agentless** read-only vSphere REST API | `karon-agent --vcenter-only --vcenter-url=https://vcenter...` (never install agents on ESXi!) |
 | **RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+** | Static zero-CGO binary (`systemd` / `cron` / Ansible) | `scripts/install-agent.sh` or `karon-agent-linux-{amd64,arm64,s390x,ppc64le}` |
+| **Windows Server 2012–2025 & IIS** | Native static `.exe` (Scheduled Task / PowerShell) | `scripts/install-agent.ps1` or `karon-agent-windows-amd64.exe` (`w3wp.exe` + `applicationHost.config` + NuGet SBOM) |
 | **VMware Golden Images** | Cloud-init / Packer | `deploy/vmware/cloud-init-karon.yaml`, `deploy/vmware/karon-vmware.pkr.hcl` |
 | **IBM AIX 7.2 / 7.3 (`ppc64`)** | Native AIX binary (`oslevel -s` + `lslpp -Lc`) | `karon-agent-aix-ppc64` (`make build-aix`) |
 | **IBM Z / LinuxONE / z/VM (`s390x`)** | Static `s390x` binary (`/proc/sysinfo` + ELF COBOL) | `karon-agent-linux-s390x` |
@@ -135,6 +136,9 @@ docker run --rm \
 | `KARON_LLM_API_KEY` / `KARON_LLM_ENDPOINT` | *(offline engine)* | Optional Gemini / OpenAI API key or local air-gapped Ollama endpoint for AI migration narratives (zero cmdlines/IPs sent) |
 | `KARON_API_KEY` / `--api-key` | *(none)* | Required Bearer token for agent `POST /api/v1/snapshots` (constant-time compared) |
 | `KARON_READ_API_KEY` / `--read-api-key` | *(none)* | Optional Bearer token guarding read APIs, `/metrics`, and manual CVE sync (`/healthz` stays open) |
+| `KARON_GOOGLE_CLIENT_ID` / `KARON_GOOGLE_CLIENT_SECRET` | *(demo / open)* | Enable built-in Google Workspace OAuth2/OIDC SSO (`/auth/google/login`, HMAC-SHA256 HttpOnly cookie). Leave unset to keep zero-login Demo Mode |
+| `KARON_GOOGLE_ALLOWED_DOMAINS` | *(any Google)* | Optional comma-separated allow-list of Google Workspace domains (e.g. `example.org,subsidiary.com`) |
+| `KARON_GOOGLE_REDIRECT_URL` / `KARON_SESSION_SECRET` | *(auto)* | Explicit OAuth callback URL (`https://karon.example.org/auth/google/callback`) & 32-byte HMAC session signing secret |
 | `KARON_CORS_ORIGIN` / `--cors-origin` | *(disabled)* | Explicit `Access-Control-Allow-Origin` header (empty = strict same-origin) |
 | `KARON_WEBHOOK_URL` / `--webhook-url` | *(none)* | Slack / MS Teams / JSON webhook URL for deduplicated new `CRITICAL` & **CISA KEV** alerts |
 | `KARON_POD_TTL` / `--pod-ttl` | `2h` | Auto-prune terminated ephemeral `kubernetes` / `docker` pods (`0` disables; disabled with `--seed-demo`) |

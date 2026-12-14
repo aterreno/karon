@@ -36,5 +36,15 @@ jobs:
       - name: Build binaries
         run: make build-go
 
+      - name: Lint Kubernetes Helm chart
+        run: |
+          helm lint deploy/helm/karon
+          helm template karon deploy/helm/karon > /dev/null
+          helm template karon deploy/helm/karon \
+            --set server.storage.type=postgres \
+            --set server.storage.postgresDsn=postgres://karon:pass@pg:5432/karon \
+            --set server.auth.google.enabled=true \
+            --set server.auth.google.existingSecret=karon-google-sso > /dev/null
+
       - name: Local multi-runtime E2E suite
         run: ./scripts/e2e-local.sh

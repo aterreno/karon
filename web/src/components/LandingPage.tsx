@@ -70,13 +70,16 @@ docker compose -f deploy/docker-compose.test.yml up --build`,
   {
     id: 'k8s',
     label: 'Kubernetes (EKS/GKE/AKS)',
-    cmd: `# 1. Deploy karon-server (5Gi PVC + Grype + Web UI) & read-only hostPID DaemonSet:
+    cmd: `# Option 1 — Official Helm Chart (SQLite PVC or HA PostgreSQL + Google SSO + DaemonSet):
+helm upgrade --install karon ./deploy/helm/karon -n karon-system --create-namespace
+
+# Option 2 — Raw manifests (karon-server + read-only hostPID DaemonSet):
 kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/server.yaml
 kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
 
-# 2. Port-forward & open the console (works on EKS, GKE, AKS, OpenShift):
+# Port-forward & open the console (works on EKS, GKE, AKS, OpenShift):
 kubectl -n karon-system port-forward svc/karon-server 8080:8080
-# Full guide (incl. GKE Autopilot / Fargate sidecar mode): docs/KUBERNETES.md`,
+# Full guide (incl. GKE Autopilot / Fargate sidecar mode & Cosign verify): docs/KUBERNETES.md`,
   },
   {
     id: 'cloud',
@@ -378,13 +381,12 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 text-rose-300">
                   <ShieldAlert className="h-5 w-5" />
                 </div>
-                <h3 className="mt-4 text-base font-semibold text-white">CISA KEV &amp; Instant Blast Radius</h3>
+                <h3 className="mt-4 text-base font-semibold text-white">CISA KEV, EPSS &amp; Compliance Packs</h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">
                   Joins every live component PURL with <strong className="text-slate-200">OSV.dev</strong>,{' '}
-                  <strong className="text-slate-200">Grype</strong>, and the{' '}
-                  <strong className="text-rose-300">CISA KEV</strong> exploited catalog — with Slack/Teams webhooks,
-                  Prometheus <code className="text-slate-300">/metrics</code>, mTLS, and automatic cmdline secret
-                  redaction.
+                  <strong className="text-slate-200">Grype</strong>, <strong className="text-rose-300">CISA KEV</strong>,{' '}
+                  <strong className="text-slate-200">FIRST.org EPSS</strong> &amp; TCP exposure — plus passive TLS cert
+                  expiry, drift timelines, Google SSO, and <strong className="text-slate-200">DORA / PCI-DSS 4.0 / ISO 27001 / NIS2</strong> audit packs.
                 </p>
               </div>
             </div>
@@ -473,6 +475,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   'Ruby',
                   'PHP',
                   'Nginx / Apache / Envoy',
+                  'Oracle / MSSQL / Postgres / Redis',
+                  'RabbitMQ / Kafka / ActiveMQ',
                   'COBOL (GnuCOBOL / Micro Focus / IBM)',
                   'CICS / Db2 / IBM MQ',
                   'WebSphere Liberty (z/OS)',

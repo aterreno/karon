@@ -357,7 +357,7 @@ func TestAllSeededAppsHaveNonNullArrays(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 			t.Fatalf("decode app detail %s: %v", a.ID, err)
 		}
-		for _, field := range []string{"hosts", "processes", "components", "vulnerabilities"} {
+		for _, field := range []string{"hosts", "processes", "components", "vulnerabilities", "tls_certs"} {
 			if _, ok := raw[field].([]any); !ok {
 				t.Errorf("app %s: field %q is %T (%v), want JSON array []", a.ID, field, raw[field], raw[field])
 			}

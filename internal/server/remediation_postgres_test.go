@@ -100,6 +100,15 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 	if err := store.RefreshKEVFlags(ctx); err != nil {
 		t.Fatalf("postgres RefreshKEVFlags: %v", err)
 	}
+	if evs, err := store.ListChangeEvents(ctx, "", "", 20); err != nil || len(evs) < 3 {
+		t.Fatalf("postgres ListChangeEvents: len=%d err=%v", len(evs), err)
+	}
+	if certs, err := store.ListTLSCerts(ctx, ""); err != nil || len(certs) < 2 {
+		t.Fatalf("postgres ListTLSCerts: len=%d err=%v", len(certs), err)
+	}
+	if compRep, err := store.EvaluateCompliance(ctx, "dora"); err != nil || len(compRep.Controls) != 6 {
+		t.Fatalf("postgres EvaluateCompliance: err=%v", err)
+	}
 	var csvOut strings.Builder
 	if err := store.ExportInventoryCSV(ctx, &csvOut); err != nil || !strings.Contains(csvOut.String(), "store-pos-gateway-iis") {
 		t.Fatalf("postgres ExportInventoryCSV: err=%v", err)

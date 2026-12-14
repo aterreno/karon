@@ -1,0 +1,152 @@
+{{- if .Values.server.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "karon.fullname" . }}-server
+  labels:
+    {{- include "karon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ if eq .Values.server.storage.type "sqlite" }}1{{ else }}{{ .Values.server.replicas }}{{ end }}
+  strategy:
+    type: {{ if eq .Values.server.storage.type "sqlite" }}Recreate{{ else }}RollingUpdate{{ end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: karon-server
+          image: "{{ .Values.server.image.repository }}:{{ .Values.server.image.tag }}"
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            {{- if eq .Values.server.storage.type "postgres" }}
+            {{- if .Values.server.storage.existingSecret }}
+            - name: KARON_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.storage.existingSecret }}
+                  key: {{ .Values.server.storage.existingSecretDsnKey }}
+            {{- else }}
+            - name: KARON_DB
+              value: {{ .Values.server.storage.postgresDsn | quote }}
+            {{- end }}
+            {{- else }}
+            - name: KARON_DB
+              value: {{ .Values.server.storage.sqlitePath | quote }}
+            {{- end }}
+            - name: KARON_ENABLE_GRYPE
+              value: {{ .Values.server.enableGrype | quote }}
+            - name: GRYPE_DB_CACHE_DIR
+              value: /data/grype-db
+            - name: KARON_SEED_DEMO
+              value: {{ .Values.server.seedDemo | quote }}
+            - name: KARON_POD_TTL
+              value: {{ .Values.server.retention.podTTL | quote }}
+            - name: KARON_HOST_TTL
+              value: {{ .Values.server.retention.hostTTL | quote }}
+            - name: KARON_SNAPSHOT_RETENTION
+              value: {{ .Values.server.retention.snapshotRetention | quote }}
+            {{- if .Values.server.auth.existingSecret }}
+            - name: KARON_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.existingSecret }}
+                  key: {{ .Values.server.auth.apiKeySecretKey }}
+                  optional: true
+            - name: KARON_READ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.existingSecret }}
+                  key: {{ .Values.server.auth.readApiKeySecretKey }}
+                  optional: true
+            {{- end }}
+            {{- if and .Values.server.auth.google.enabled .Values.server.auth.google.existingSecret }}
+            - name: KARON_GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.google.existingSecret }}
+                  key: {{ .Values.server.auth.google.clientIdKey }}
+            - name: KARON_GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.google.existingSecret }}
+                  key: {{ .Values.server.auth.google.clientSecretKey }}
+            - name: KARON_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.google.existingSecret }}
+                  key: {{ .Values.server.auth.google.sessionSecretKey }}
+            {{- if .Values.server.auth.google.redirectUrl }}
+            - name: KARON_GOOGLE_REDIRECT_URL
+              value: {{ .Values.server.auth.google.redirectUrl | quote }}
+            {{- end }}
+            {{- if .Values.server.auth.google.allowedDomains }}
+            - name: KARON_GOOGLE_ALLOWED_DOMAINS
+              value: {{ .Values.server.auth.google.allowedDomains | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.server.alerts.existingSecret }}
+            - name: KARON_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.alerts.existingSecret }}
+                  key: {{ .Values.server.alerts.webhookUrlKey }}
+            {{- end }}
+            {{- if .Values.server.llm.provider }}
+            - name: KARON_LLM_PROVIDER
+              value: {{ .Values.server.llm.provider | quote }}
+            {{- if .Values.server.llm.model }}
+            - name: KARON_LLM_MODEL
+              value: {{ .Values.server.llm.model | quote }}
+            {{- end }}
+            {{- if .Values.server.llm.endpoint }}
+            - name: KARON_LLM_ENDPOINT
+              value: {{ .Values.server.llm.endpoint | quote }}
+            {{- end }}
+            {{- if .Values.server.llm.existingSecret }}
+            - name: KARON_LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.llm.existingSecret }}
+                  key: {{ .Values.server.llm.apiKeyKey }}
+            {{- end }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          {{- if eq .Values.server.storage.type "sqlite" }}
+          persistentVolumeClaim:
+            claimName: {{ include "karon.fullname" . }}-server-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}

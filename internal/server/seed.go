@@ -142,6 +142,24 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					comp("operating-system", "openssl", "1.0.2k-26.el7_9", "pkg:rpm/rhel/openssl@1.0.2k-26.el7_9", "Red Hat", "", "syft"),
 				},
 			},
+			TLSCerts: []model.TLSCertInfo{
+				{
+					Port:            8443,
+					Source:          "loopback-tls",
+					SubjectCN:       "erp-legacy.corp.internal",
+					Issuer:          "Internal Legacy CA v1",
+					NotBefore:       daysAgo(400).Format(time.RFC3339),
+					NotAfter:        now.Add(-4 * 24 * time.Hour).Format(time.RFC3339),
+					DaysUntilExpiry: -4,
+					IsExpired:       true,
+					IsSelfSigned:    false,
+					SignatureAlgo:   "SHA1-RSA",
+					WeakAlgo:        true,
+					Status:          "expired",
+					ProcessName:     "java",
+					ServedDir:       "/opt/tomcat-erp/webapps",
+				},
+			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/opt/tomcat-erp/webapps"}, DurationMS: 610},
 		},
 		{
@@ -959,6 +977,24 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					comp("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/var/www/partner-portal/dist", "native-frontend-cdn"),
 				},
 			},
+			TLSCerts: []model.TLSCertInfo{
+				{
+					Port:            443,
+					Source:          "nginx-config",
+					SubjectCN:       "partners.example.org",
+					Issuer:          "DigiCert TLS RSA SHA256 2020 CA1",
+					NotBefore:       daysAgo(356).Format(time.RFC3339),
+					NotAfter:        now.Add(9 * 24 * time.Hour).Format(time.RFC3339),
+					DaysUntilExpiry: 9,
+					IsExpired:       false,
+					IsSelfSigned:    false,
+					SignatureAlgo:   "SHA256-RSA",
+					WeakAlgo:        false,
+					Status:          "expiring_soon",
+					ProcessName:     "nginx",
+					ServedDir:       "/var/www/partner-portal/dist",
+				},
+			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/var/www/partner-portal/dist"}, DurationMS: 42},
 		},
 		{
@@ -1229,6 +1265,68 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 		if err := store.UpsertVulnerability(ctx, v); err != nil {
 			return err
 		}
+	}
+
+	// Seed realistic recent drift / change timeline events for the demo landscape
+	seededEvents := []ChangeEvent{
+		{
+			OccurredAt: now.Add(-35 * time.Minute).Format(time.RFC3339),
+			AppID:      "unmapped-vm-web04::prod",
+			AppName:    "unmapped-vm-web04",
+			HostID:     "vmw-legacy-web-04",
+			Hostname:   "legacy-web04.corp.internal",
+			EventType:  "shadow_detected",
+			Severity:   "critical",
+			Summary:    "New unmapped shadow process on legacy-web04.corp.internal: php 7.4.33",
+			Details:    "Served folder: /var/www/seasonal-promo-2020 (EOL PHP 7.4, deployed >6 yrs ago)",
+		},
+		{
+			OccurredAt: now.Add(-2 * time.Hour).Format(time.RFC3339),
+			AppID:      "warehouse-erp-legacy::prod",
+			AppName:    "warehouse-erp-legacy",
+			HostID:     "vmw-erp-prod-01",
+			Hostname:   "dc2-vmw-erp01.corp.internal",
+			EventType:  "cert_expiring",
+			Severity:   "critical",
+			Summary:    "TLS certificate expired on dc2-vmw-erp01.corp.internal:8443 (erp-legacy.corp.internal)",
+			Details:    "Expired 4 days ago · weak signature algorithm SHA1-RSA",
+		},
+		{
+			OccurredAt: now.Add(-6 * time.Hour).Format(time.RFC3339),
+			AppID:      "order-fulfilment-api::prod",
+			AppName:    "order-fulfilment-api",
+			HostID:     "k8s-pod-fulfilment-01",
+			Hostname:   "order-fulfilment-7f9c8b4d-xk2lm",
+			EventType:  "runtime_changed",
+			Severity:   "info",
+			Summary:    "order-fulfilment-api runtime upgraded on order-fulfilment-7f9c8b4d-xk2lm: kotlin 17.0.9 → 21.0.5",
+			Details:    "Served folder: /srv/fulfilment (OpenJDK 21 LTS rollout)",
+		},
+		{
+			OccurredAt: now.Add(-14 * time.Hour).Format(time.RFC3339),
+			AppID:      "partner-portal-spa::prod",
+			AppName:    "partner-portal-spa",
+			HostID:     "vmw-portal-spa-01",
+			Hostname:   "dc2-web-portal01.corp.internal",
+			EventType:  "sbom_changed",
+			Severity:   "warning",
+			Summary:    "SBOM changed on dc2-web-portal01.corp.internal (partner-portal-spa): +5 / -0 frontend libs",
+			Details:    "Added: jquery@3.4.1, angular@1.8.2, bootstrap@4.5.3, dompurify@2.3.8, lodash@4.17.20",
+		},
+		{
+			OccurredAt: now.Add(-22 * time.Hour).Format(time.RFC3339),
+			AppID:      "store-pos-gateway-iis::prod",
+			AppName:    "store-pos-gateway-iis",
+			HostID:     "win-pos-iis-01",
+			Hostname:   "win-pos-iis01.corp.internal",
+			EventType:  "process_added",
+			Severity:   "warning",
+			Summary:    "IIS AppPool discovered on win-pos-iis01.corp.internal: dotnet-framework 4.6.1 (EOL)",
+			Details:    `Served folder: C:\inetpub\wwwroot\pos-gateway · CVE-2021-26701 (EPSS 91.4%)`,
+		},
+	}
+	for _, ev := range seededEvents {
+		_ = store.RecordChangeEvent(ctx, ev)
 	}
 	return nil
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink, FolderOpen, Search } from 'lucide-react';
 import type { VulnerabilitySummary } from '../types';
-import { EnvBadge, KEVBadge, PlatformBadge, SeverityBadge } from './Badges';
+import { EnvBadge, EPSSBadge, KEVBadge, PlatformBadge, ReachabilityBadge, SeverityBadge } from './Badges';
 
 interface Props {
   vulns: VulnerabilitySummary[];
@@ -14,10 +14,13 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const kevCount = vulns.filter((v) => v.is_kev).length;
+  const exploitableCount = vulns.filter((v) => v.is_kev || (v.epss_score || 0) >= 0.1).length;
 
   const filtered = vulns.filter((v) => {
     if (sevFilter === 'KEV') {
       if (!v.is_kev) return false;
+    } else if (sevFilter === 'EXPLOITABLE') {
+      if (!v.is_kev && (v.epss_score || 0) < 0.1) return false;
     } else if (sevFilter !== 'ALL' && v.severity.toUpperCase() !== sevFilter) {
       return false;
     }
@@ -54,21 +57,25 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {['ALL', 'KEV', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((sev) => (
+          {['ALL', 'EXPLOITABLE', 'KEV', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((sev) => (
             <button
               key={sev}
               onClick={() => setSevFilter(sev)}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 sevFilter === sev
-                  ? sev === 'KEV'
+                  ? sev === 'KEV' || sev === 'EXPLOITABLE'
                     ? 'bg-rose-600 text-white'
                     : 'bg-indigo-600 text-white'
-                  : sev === 'KEV'
+                  : sev === 'KEV' || sev === 'EXPLOITABLE'
                   ? 'border border-rose-500/40 bg-rose-950/30 text-rose-300 hover:bg-rose-900/40'
                   : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              {sev === 'KEV' ? `CISA KEV (${kevCount})` : sev}
+              {sev === 'KEV'
+                ? `CISA KEV (${kevCount})`
+                : sev === 'EXPLOITABLE'
+                ? `Exploitable (${exploitableCount})`
+                : sev}
             </button>
           ))}
         </div>
@@ -100,6 +107,8 @@ export function VulnerabilitiesPage({ vulns, onSelectApp }: Props) {
                     <div className="flex flex-wrap items-center gap-2">
                       <SeverityBadge severity={v.severity} score={v.cvss_score} />
                       {v.is_kev && <KEVBadge />}
+                      <EPSSBadge score={v.epss_score} />
+                      <ReachabilityBadge reachability={v.reachability} />
                       <span className="font-mono text-sm font-bold text-white">{v.id}</span>
                       {(v.aliases || []).map((a) => (
                         <span key={a} className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-400">

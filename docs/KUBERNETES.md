@@ -18,7 +18,38 @@ Karon supports **two deployment patterns** depending on your cluster security po
 
 ---
 
-## Quick Deploy (DaemonSet + Central Server)
+## Quick Deploy Option A: Official Helm Chart (Recommended)
+
+Deploy `karon-server` (SQLite PVC or HA external PostgreSQL + optional Google Workspace SSO + optional AI LLM provider) and the read-only `hostPID: true` `karon-agent` DaemonSet in one command:
+
+```bash
+# Single-node SQLite + DaemonSet:
+helm upgrade --install karon ./deploy/helm/karon \
+  -n karon-system --create-namespace
+
+# Production HA with external PostgreSQL + Google Workspace SSO:
+helm upgrade --install karon ./deploy/helm/karon \
+  -n karon-system --create-namespace \
+  --set server.replicas=2 \
+  --set server.storage.type=postgres \
+  --set server.storage.existingSecret=karon-pg-secret \
+  --set server.auth.google.enabled=true \
+  --set server.auth.google.existingSecret=karon-google-sso \
+  --set server.auth.google.allowedDomains="example.org"
+```
+
+All container images (`ghcr.io/aterreno/karon-server` & `ghcr.io/aterreno/karon-agent`) are signed with keyless **Sigstore Cosign** in GitHub Actions:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp='https://github\.com/aterreno/karon/.*' \
+  --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
+  ghcr.io/aterreno/karon-server:latest
+```
+
+---
+
+## Quick Deploy Option B: Raw Manifests (DaemonSet + Central Server)
 
 ### 1. Deploy `karon-server` (with 5 GiB PVC + Grype enabled)
 
@@ -111,5 +142,5 @@ spec:
 4. **Prometheus Scraping & Webhook Alerting**:
    - Scrape `GET /metrics` (Prometheus text exposition format) for `karon_eol_processes_total`, `karon_kev_vulnerabilities_total`, `karon_vulnerabilities_total{severity="CRITICAL"}`, and `karon_snapshots_ingested_total`.
    - Set `KARON_WEBHOOK_URL` on `karon-server` to dispatch deduplicated Slack/Teams/JSON alerts whenever new `CRITICAL` or actively exploited **CISA KEV** vulnerabilities are detected.
-5. **Expose UI via Ingress + TLS + SSO**: Put `karon-server` behind your corporate Ingress / OAuth2 Proxy (OIDC/SAML). Cross-origin CORS is disabled by default unless `KARON_CORS_ORIGIN` is explicitly set.
+5. **Built-in Google Workspace SSO (OIDC) & CORS**: Set `KARON_GOOGLE_CLIENT_ID`, `KARON_GOOGLE_CLIENT_SECRET`, `KARON_SESSION_SECRET`, and `KARON_GOOGLE_ALLOWED_DOMAINS` (or enable `server.auth.google.enabled=true` in the Helm chart) for built-in Google OAuth2/OIDC sign-in — or place `karon-server` behind your corporate Ingress / OAuth2 Proxy (OIDC/SAML). When OIDC env vars are unset, anonymous **Demo Mode** remains open out of the box. Cross-origin CORS is disabled by default unless `KARON_CORS_ORIGIN` is explicitly set.
 6. **App Attribution on Shared Nodes**: Configure `app_mappings` in `karon-agent-config` ConfigMap to map served paths or command substrings to named apps — any unmatched process automatically appears under **Shadow / Unmapped** in Karon's **Legacy & EOL Radar**.

@@ -1,0 +1,20 @@
+apiVersion: v2
+name: karon
+description: Enterprise live runtime, served-folder, CycloneDX SBOM, TLS certificate, and CVE/KEV/EPSS discovery platform
+type: application
+version: 0.5.0
+appVersion: "0.5.0"
+home: https://github.com/aterreno/karon
+sources:
+  - https://github.com/aterreno/karon
+keywords:
+  - sbom
+  - cyclonedx
+  - cve
+  - runtime-discovery
+  - security
+  - dora
+  - pci-dss
+maintainers:
+  - name: Antonio Terreno
+    url: https://github.com/aterreno

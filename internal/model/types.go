@@ -11,6 +11,7 @@ type Snapshot struct {
 	App           AppMeta       `json:"app"`
 	Host          HostInfo      `json:"host"`
 	Processes     []ProcessInfo `json:"processes"`
+	TLSCerts      []TLSCertInfo `json:"tls_certs,omitempty"`
 	SBOM          CycloneDXBOM  `json:"sbom"`
 	Scanner       ScannerInfo   `json:"scanner"`
 }
@@ -63,10 +64,30 @@ type ProcessInfo struct {
 	Framework      string    `json:"framework,omitempty"`       // Spring Boot, Next.js, Express, FastAPI, etc.
 	AppName        string    `json:"app_name,omitempty"`        // optional per-process app override from path mapping
 	ListeningPorts     []uint32  `json:"listening_ports,omitempty"`      // TCP ports bound by this PID
+	ListeningBindings  []string  `json:"listening_bindings,omitempty"`   // Exact bind IP:port pairs (e.g. 0.0.0.0:8080, 127.0.0.1:5432)
+	Exposure           string    `json:"exposure,omitempty"`             // internet, network, loopback, none
 	MemoryRSSMB        float64   `json:"memory_rss_mb"`
 	StartedAt          time.Time `json:"started_at,omitempty"`
 	ArtifactModifiedAt time.Time `json:"artifact_modified_at,omitempty"` // Last-modified time of served JAR/package/binary ("when was this deployed?")
 	IsUnmapped         bool      `json:"is_unmapped,omitempty"`          // True if host has app_mappings and this process matched none (shadow/unowned)
+}
+
+// TLSCertInfo captures an observed TLS/X.509 certificate from disk config or local TLS handshake.
+type TLSCertInfo struct {
+	Port            uint32 `json:"port,omitempty"`
+	Source          string `json:"source"` // pem-file, nginx-config, apache-config, loopback-tls
+	SubjectCN       string `json:"subject_cn"`
+	Issuer          string `json:"issuer"`
+	NotBefore       string `json:"not_before"`
+	NotAfter        string `json:"not_after"`
+	DaysUntilExpiry int    `json:"days_until_expiry"`
+	IsExpired       bool   `json:"is_expired"`
+	IsSelfSigned    bool   `json:"is_self_signed"`
+	SignatureAlgo   string `json:"signature_algo"`
+	WeakAlgo        bool   `json:"weak_algo"`
+	Status          string `json:"status"` // expired, expiring_soon, warning, valid
+	ProcessName     string `json:"process_name,omitempty"`
+	ServedDir       string `json:"served_dir,omitempty"`
 }
 
 // ScannerInfo describes which SBOM extraction engines were used by the agent.
@@ -142,6 +163,8 @@ type VulnerabilityRecord struct {
 	PURL             string   `json:"purl"`
 	Source           string   `json:"source"` // osv.dev, grype
 	IsKEV            bool     `json:"is_kev,omitempty"`
+	EPSSScore        float64  `json:"epss_score,omitempty"`
+	EPSSPercentile   float64  `json:"epss_percentile,omitempty"`
 	References       []string `json:"references,omitempty"`
 	PublishedAt      string   `json:"published_at,omitempty"`
 }

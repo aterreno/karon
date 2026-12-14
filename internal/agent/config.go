@@ -55,6 +55,7 @@ type ZOSMFTarget struct {
 type ScanConfig struct {
 	ScanOSPackages  bool     `yaml:"scan_os_packages"`
 	ScanServedDirs  bool     `yaml:"scan_served_dirs"`
+	ScanTLSCerts    bool     `yaml:"scan_tls_certs"`
 	UseSyft         bool     `yaml:"use_syft"`
 	SyftPath        string   `yaml:"syft_path"`
 	IncludeAllProcs bool     `yaml:"include_all_procs"` // false = only detected runtimes/services
@@ -89,6 +90,7 @@ func DefaultConfig() *Config {
 		Scan: ScanConfig{
 			ScanOSPackages: true,
 			ScanServedDirs: true,
+			ScanTLSCerts:   true,
 			UseSyft:        true,
 			SyftPath:       "syft",
 			MaxSBOMDirs:    25,

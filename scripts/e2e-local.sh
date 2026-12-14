@@ -118,6 +118,11 @@ curl -fsS "http://127.0.0.1:${PORT}/api/v1/runtimes" >"$TMP_DIR/runtimes.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/components?app_id=demo-node-api::local-test" >"$TMP_DIR/node-comps.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/components?app_id=demo-python-svc::local-test" >"$TMP_DIR/py-comps.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/sbom" >"$TMP_DIR/sbom.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/auth/me" >"$TMP_DIR/auth.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/changes" >"$TMP_DIR/changes.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/certificates" >"$TMP_DIR/certs.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/compliance?framework=dora" >"$TMP_DIR/dora.json"
+curl -fsS "http://127.0.0.1:${PORT}/metrics" >"$TMP_DIR/metrics.txt"
 
 node -e '
 const fs = require("fs");
@@ -129,9 +134,20 @@ const runtimes = JSON.parse(fs.readFileSync(tmpDir + "/runtimes.json", "utf8"));
 const nodeComps = JSON.parse(fs.readFileSync(tmpDir + "/node-comps.json", "utf8"));
 const pyComps = JSON.parse(fs.readFileSync(tmpDir + "/py-comps.json", "utf8"));
 const sbom = JSON.parse(fs.readFileSync(tmpDir + "/sbom.json", "utf8"));
+const auth = JSON.parse(fs.readFileSync(tmpDir + "/auth.json", "utf8"));
+const changes = JSON.parse(fs.readFileSync(tmpDir + "/changes.json", "utf8"));
+const certs = JSON.parse(fs.readFileSync(tmpDir + "/certs.json", "utf8"));
+const dora = JSON.parse(fs.readFileSync(tmpDir + "/dora.json", "utf8"));
+const metrics = fs.readFileSync(tmpDir + "/metrics.txt", "utf8");
 
 const appNames = new Set(apps.map(a => a.name));
 const assert = (cond, msg) => { if (!cond) { console.error("FAIL:", msg); process.exit(1); } };
+
+assert(auth.authenticated === true && auth.sso_enabled === false, "unexpected auth/me status: " + JSON.stringify(auth));
+assert(Array.isArray(changes), "expected array from /api/v1/changes");
+assert(Array.isArray(certs), "expected array from /api/v1/certificates");
+assert(dora.framework === "dora" && dora.sha256_digest && dora.controls.length >= 4, "invalid DORA compliance pack");
+assert(metrics.includes("karon_apps_total") && metrics.includes("karon_tls_certs_expired_total"), "missing Prometheus metrics");
 
 assert(appNames.has("demo-node-api"), "demo-node-api not discovered: " + [...appNames]);
 assert(appNames.has("demo-go-svc"), "demo-go-svc not discovered: " + [...appNames]);

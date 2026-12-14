@@ -5,6 +5,8 @@ import (
 	"context"
 	"debug/buildinfo"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,8 +113,17 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 		if ct, err := p.CreateTime(); err == nil && ct > 0 {
 			info.StartedAt = time.UnixMilli(ct).UTC()
 		}
-		if ports, ok := portMap[p.Pid]; ok {
-			info.ListeningPorts = ports
+		if pb, ok := portMap[p.Pid]; ok {
+			info.ListeningPorts = pb.ports
+			info.ListeningBindings = pb.bindings
+			info.Exposure = pb.exposure
+		}
+		if info.Exposure == "" {
+			if len(info.ListeningPorts) > 0 {
+				info.Exposure = "network"
+			} else {
+				info.Exposure = "none"
+			}
 		}
 
 		if info.ServedDir == "" && cwd != "" {
@@ -260,6 +271,21 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 	case exeBase == "haproxy":
 		c.inspectSimpleService(pi, "haproxy", "-v", args)
 		return pi
+	case exeBase == "sqlservr" || baseName == "sqlservr":
+		c.inspectSimpleService(pi, "mssql", "-v", args)
+		pi.Framework = "Microsoft SQL Server"
+		return pi
+	case exeBase == "tnslsnr" || strings.HasPrefix(baseName, "ora_pmon_"):
+		pi.Runtime = "oracle-db"
+		pi.Framework = "Oracle Database"
+		pi.Entrypoint = name
+		pi.ServedDir = cwd
+		return pi
+	case (exeBase == "beam.smp" || baseName == "beam.smp") && strings.Contains(strings.ToLower(cmdline), "rabbit"):
+		pi.Runtime = "rabbitmq"
+		pi.Framework = "RabbitMQ (Erlang/BEAM)"
+		pi.ServedDir = cwd
+		return pi
 
 	// 8. COBOL Runtime Runners (GnuCOBOL cobcrun, Micro Focus / Rocket cobrun/rts64/casstart)
 	case exeBase == "cobcrun" || baseName == "cobcrun" ||
@@ -319,6 +345,10 @@ func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
 			if pi.Framework == "" {
 				pi.Framework = "Spring Boot"
 			}
+		case strings.Contains(arg, "kafka.Kafka"):
+			pi.Framework = "Apache Kafka"
+		case strings.Contains(strings.ToLower(arg), "activemq"):
+			pi.Framework = "Apache ActiveMQ"
 		case !strings.HasPrefix(arg, "-") && jarPath == "" && mainClass == "":
 			mainClass = arg
 		}
@@ -702,26 +732,79 @@ func (c *ProcessCrawler) execVersion(exe string, arg string) versionResult {
 	return res
 }
 
-func collectListeningPorts() map[int32][]uint32 {
-	out := make(map[int32][]uint32)
+type pidPortBinding struct {
+	ports    []uint32
+	bindings []string
+	exposure string // internet, network, loopback, none
+}
+
+func collectListeningPorts() map[int32]pidPortBinding {
+	out := make(map[int32]pidPortBinding)
 	conns, err := gnet.Connections("tcp")
 	if err != nil {
 		return out
 	}
-	seen := make(map[int32]map[uint32]bool)
+	seenPort := make(map[int32]map[uint32]bool)
+	seenBind := make(map[int32]map[string]bool)
 	for _, conn := range conns {
 		if conn.Status != "LISTEN" || conn.Pid <= 0 || conn.Laddr.Port == 0 {
 			continue
 		}
-		if seen[conn.Pid] == nil {
-			seen[conn.Pid] = make(map[uint32]bool)
+		if seenPort[conn.Pid] == nil {
+			seenPort[conn.Pid] = make(map[uint32]bool)
+			seenBind[conn.Pid] = make(map[string]bool)
 		}
-		if !seen[conn.Pid][conn.Laddr.Port] {
-			seen[conn.Pid][conn.Laddr.Port] = true
-			out[conn.Pid] = append(out[conn.Pid], conn.Laddr.Port)
+		entry := out[conn.Pid]
+		if !seenPort[conn.Pid][conn.Laddr.Port] {
+			seenPort[conn.Pid][conn.Laddr.Port] = true
+			entry.ports = append(entry.ports, conn.Laddr.Port)
 		}
+		ip := strings.TrimSpace(conn.Laddr.IP)
+		if ip == "" {
+			ip = "0.0.0.0"
+		}
+		bindStr := fmt.Sprintf("%s:%d", ip, conn.Laddr.Port)
+		if !seenBind[conn.Pid][bindStr] {
+			seenBind[conn.Pid][bindStr] = true
+			entry.bindings = append(entry.bindings, bindStr)
+		}
+		exp := classifyBindExposure(ip)
+		if exposureRank(exp) > exposureRank(entry.exposure) {
+			entry.exposure = exp
+		}
+		out[conn.Pid] = entry
 	}
 	return out
+}
+
+func classifyBindExposure(ipStr string) string {
+	if ipStr == "" || ipStr == "0.0.0.0" || ipStr == "::" || ipStr == "*" {
+		return "network"
+	}
+	parsed := net.ParseIP(ipStr)
+	if parsed == nil {
+		return "network"
+	}
+	if parsed.IsLoopback() {
+		return "loopback"
+	}
+	if parsed.IsPrivate() || parsed.IsLinkLocalUnicast() {
+		return "network"
+	}
+	return "internet"
+}
+
+func exposureRank(e string) int {
+	switch e {
+	case "internet":
+		return 3
+	case "network":
+		return 2
+	case "loopback":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func resolvePath(cwd, p string) string {

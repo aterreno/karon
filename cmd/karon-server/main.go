@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -133,12 +134,30 @@ func main() {
 		Model:    os.Getenv("KARON_LLM_MODEL"),
 	})
 
+	var allowedDomains []string
+	if rawDom := os.Getenv("KARON_GOOGLE_ALLOWED_DOMAINS"); rawDom != "" {
+		for _, d := range strings.Split(rawDom, ",") {
+			if clean := strings.TrimSpace(d); clean != "" {
+				allowedDomains = append(allowedDomains, clean)
+			}
+		}
+	}
+	authMgr := server.NewAuthManager(server.GoogleAuthConfig{
+		ClientID:       os.Getenv("KARON_GOOGLE_CLIENT_ID"),
+		ClientSecret:   os.Getenv("KARON_GOOGLE_CLIENT_SECRET"),
+		RedirectURL:    os.Getenv("KARON_GOOGLE_REDIRECT_URL"),
+		AllowedDomains: allowedDomains,
+		SessionSecret:  os.Getenv("KARON_SESSION_SECRET"),
+		DemoMode:       *seedDemo,
+	})
+
 	srv := server.NewServerWithOptions(store, enricher, server.ServerOptions{
 		APIKey:     *apiKey,
 		ReadAPIKey: *readAPIKey,
 		CORSOrigin: *corsOrigin,
 		WebDir:     *webDir,
 		Advisor:    advisor,
+		Auth:       authMgr,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

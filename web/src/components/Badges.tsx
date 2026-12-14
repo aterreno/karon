@@ -189,3 +189,76 @@ export function KEVBadge() {
     </span>
   );
 }
+
+export function EPSSBadge({ score }: { score?: number }) {
+  if (!score || score <= 0) return null;
+  const pct = (score * 100).toFixed(score >= 0.1 ? 1 : 2);
+  const cls =
+    score >= 0.5
+      ? 'border-rose-500/50 bg-rose-500/20 text-rose-200'
+      : score >= 0.1
+      ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+      : 'border-slate-700 bg-slate-800/80 text-slate-300';
+  return (
+    <span
+      title="FIRST.org EPSS: estimated probability of exploitation in the next 30 days"
+      className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${cls}`}
+    >
+      EPSS {pct}%
+    </span>
+  );
+}
+
+export function ReachabilityBadge({ reachability }: { reachability?: string }) {
+  if (!reachability) return null;
+  const r = reachability.toLowerCase();
+  if (r === 'internet-exposed' || r === 'internet') {
+    return (
+      <span className="inline-flex items-center rounded border border-rose-500/50 bg-rose-950/50 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-rose-300">
+        Internet-Exposed
+      </span>
+    );
+  }
+  if (r === 'network-exposed' || r === 'network') {
+    return (
+      <span className="inline-flex items-center rounded border border-amber-500/40 bg-amber-950/40 px-1.5 py-0.5 font-mono text-[10px] uppercase text-amber-300">
+        Network-Exposed
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
+      Local-Only
+    </span>
+  );
+}
+
+export function CertStatusBadge({ status, days }: { status?: string; days?: number }) {
+  const s = (status || 'valid').toLowerCase();
+  if (s === 'expired') {
+    return (
+      <span className="inline-flex items-center rounded border border-rose-500/50 bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-rose-200">
+        Cert Expired{days !== undefined ? ` (${Math.abs(days)}d ago)` : ''}
+      </span>
+    );
+  }
+  if (s === 'expiring_soon') {
+    return (
+      <span className="inline-flex items-center rounded border border-amber-500/50 bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-200">
+        Expires in {days}d
+      </span>
+    );
+  }
+  if (s === 'warning') {
+    return (
+      <span className="inline-flex items-center rounded border border-yellow-500/40 bg-yellow-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase text-yellow-200">
+        Expires in {days}d
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
+      Valid{days !== undefined ? ` (${days}d)` : ''}
+    </span>
+  );
+}
