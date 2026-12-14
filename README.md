@@ -140,11 +140,15 @@ fly deploy
 ```
 
 ### Self-Hosted Infrastructure
-- **Legacy Bare Metal / VMware (RHEL 7, CentOS 7, Ubuntu 18.04+, no Docker/Syft required)**:
-  1. Build static zero-glibc binaries: `make build-linux` (`bin/karon-agent-linux-amd64` & `arm64`).
-  2. Single host: copy binary to `/usr/local/bin/karon-agent`, configure `/etc/karon/agent.yaml` (from `configs/karon-agent.example.yaml`), and install either `deploy/systemd/karon-agent.service` (daemon) or `deploy/cron/karon-agent.cron` (zero-daemon `--once` cron job for ultra-legacy hosts).
-  3. Fleet rollout across 100s of VMs: `ansible-playbook -i inventory.ini deploy/ansible/karon-agent.yml -e karon_server_url=https://karon.internal`.
-- **Kubernetes DaemonSet**: Edit and apply `deploy/k8s/daemonset.yaml` (runs with `hostPID: true`, read-only root filesystem, and ConfigMap config).
+- **Legacy Bare Metal / VMware (RHEL 6/7/8/9, CentOS 7, Ubuntu 18.04+, no git/Go/Docker/Syft required)**:
+  - **One-line install** (auto-detects `amd64`/`arm64` and `systemd` vs zero-daemon `cron` mode):
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \
+      sudo KARON_SERVER_URL="https://karon.internal:8080" KARON_APP_NAME="warehouse-erp" KARON_ENV="prod" sh
+    ```
+  - **Air-gapped / manual binary**: download the pre-built static zero-glibc binary (`karon-agent-linux-amd64` / `arm64`) from [GitHub Releases](https://github.com/aterreno/karon/releases/latest) (or build from source with `make build-linux`).
+  - **Fleet rollout across 100s of VMs**: `ansible-playbook -i inventory.ini deploy/ansible/karon-agent.yml -e karon_server_url=https://karon.internal`.
+- **Kubernetes DaemonSet**: `kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml` (runs with `hostPID: true`, read-only root filesystem, and ConfigMap config).
 - **Docker Compose**: `docker compose -f deploy/docker-compose.yml up --build`.
 
 ---

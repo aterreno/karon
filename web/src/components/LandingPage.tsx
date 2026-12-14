@@ -66,22 +66,24 @@ docker compose -f deploy/docker-compose.test.yml up --build
   {
     id: 'legacy',
     label: 'Bare Metal / VMware (Legacy)',
-    cmd: `# 1. Build static zero-glibc binary (runs on RHEL 7, CentOS 7, Ubuntu 18.04+ — no Docker/Syft needed)
-make build-linux
+    cmd: `# One-line install on RHEL 6/7/8/9, CentOS 7, Ubuntu 18.04+ (no git, Go, or Docker needed):
+curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \\
+  sudo KARON_SERVER_URL="https://karon.internal:8080" \\
+       KARON_APP_NAME="warehouse-erp" \\
+       KARON_ENV="prod" \\
+       sh
 
-# 2. Copy binary + YAML config to the legacy host & run as systemd daemon:
-sudo install -m 0755 bin/karon-agent-linux-amd64 /usr/local/bin/karon-agent
-sudo install -D -m 0640 configs/karon-agent.example.yaml /etc/karon/agent.yaml
-sudo cp deploy/systemd/karon-agent.service /etc/systemd/system/ && sudo systemctl enable --now karon-agent
-
-# Or zero-daemon cron mode (or roll out to 100s of VMs via deploy/ansible/karon-agent.yml):
-sudo cp deploy/cron/karon-agent.cron /etc/cron.d/karon-agent`,
+# Air-gapped / zero-daemon cron mode — download the 7.9MB static zero-glibc binary directly:
+curl -fsSL -o /usr/local/bin/karon-agent \\
+  ${GITHUB_URL}/releases/latest/download/karon-agent-linux-amd64
+chmod +x /usr/local/bin/karon-agent
+/usr/local/bin/karon-agent --once --server=https://karon.internal:8080 --app=warehouse-erp --env=prod`,
   },
   {
     id: 'k8s',
     label: 'Kubernetes DaemonSet',
     cmd: `kubectl create namespace karon-system
-kubectl apply -f deploy/k8s/daemonset.yaml
+kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
 # Runs read-only hostPID discovery across every cluster node`,
   },
 ];
