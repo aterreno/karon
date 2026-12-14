@@ -1,0 +1,84 @@
+---
+# Ansible playbook to roll out karon-agent across a VMware / bare-metal Linux fleet.
+# Prerequisite: run `make build-linux` locally to build static zero-glibc binaries.
+# Usage:
+#   ansible-playbook -i inventory.ini deploy/ansible/karon-agent.yml \
+#     -e karon_server_url=https://karon.internal \
+#     -e karon_env=prod \
+#     -e karon_team=ops-platform
+
+- name: Deploy Karon read-only runtime discovery agent on legacy & bare-metal Linux hosts
+  hosts: all
+  become: true
+  vars:
+    karon_server_url: "http://karon-server.internal:8080"
+    karon_api_key: ""
+    karon_env: "prod"
+    karon_team: "platform"
+    karon_interval: "300s"
+    karon_mode: "systemd" # "systemd" or "cron" (for ultra-legacy hosts without systemd)
+    karon_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+
+  tasks:
+    - name: Install static karon-agent binary (zero glibc / runtime deps)
+      ansible.builtin.copy:
+        src: "../../bin/karon-agent-linux-{{ karon_arch }}"
+        dest: /usr/local/bin/karon-agent
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create /etc/karon config directory
+      ansible.builtin.file:
+        path: /etc/karon
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Write /etc/karon/agent.yaml
+      ansible.builtin.copy:
+        dest: /etc/karon/agent.yaml
+        owner: root
+        group: root
+        mode: "0640"
+        content: |
+          agent_id: "karon-{{ inventory_hostname }}"
+          server_url: "{{ karon_server_url }}"
+          {% if karon_api_key %}
+          api_key: "{{ karon_api_key }}"
+          {% endif %}
+          interval: {{ karon_interval }}
+          app:
+            name: "{{ karon_app_name | default(inventory_hostname) }}"
+            environment: "{{ karon_env }}"
+            team: "{{ karon_team }}"
+            criticality: "{{ karon_criticality | default('tier-2') }}"
+          scan:
+            scan_os_packages: true
+            scan_served_dirs: true
+            use_syft: true
+
+    - name: Install and start systemd unit
+      when: karon_mode == "systemd"
+      block:
+        - name: Copy systemd service file
+          ansible.builtin.copy:
+            src: "../systemd/karon-agent.service"
+            dest: /etc/systemd/system/karon-agent.service
+            mode: "0644"
+        - name: Enable and restart karon-agent
+          ansible.builtin.systemd:
+            name: karon-agent
+            daemon_reload: true
+            enabled: true
+            state: restarted
+
+    - name: Install cron job (zero-daemon mode for ultra-legacy hosts)
+      when: karon_mode == "cron"
+      ansible.builtin.copy:
+        src: "../cron/karon-agent.cron"
+        dest: /etc/cron.d/karon-agent
+        owner: root
+        group: root
+        mode: "0644"

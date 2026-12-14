@@ -64,6 +64,20 @@ docker compose -f deploy/docker-compose.test.yml up --build
 # Runs real Alpine containers + Anchore Syft agent + Anchore Grype server`,
   },
   {
+    id: 'legacy',
+    label: 'Bare Metal / VMware (Legacy)',
+    cmd: `# 1. Build static zero-glibc binary (runs on RHEL 7, CentOS 7, Ubuntu 18.04+ — no Docker/Syft needed)
+make build-linux
+
+# 2. Copy binary + YAML config to the legacy host & run as systemd daemon:
+sudo install -m 0755 bin/karon-agent-linux-amd64 /usr/local/bin/karon-agent
+sudo install -D -m 0640 configs/karon-agent.example.yaml /etc/karon/agent.yaml
+sudo cp deploy/systemd/karon-agent.service /etc/systemd/system/ && sudo systemctl enable --now karon-agent
+
+# Or zero-daemon cron mode (or roll out to 100s of VMs via deploy/ansible/karon-agent.yml):
+sudo cp deploy/cron/karon-agent.cron /etc/cron.d/karon-agent`,
+  },
+  {
     id: 'k8s',
     label: 'Kubernetes DaemonSet',
     cmd: `kubectl create namespace karon-system

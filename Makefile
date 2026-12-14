@@ -1,10 +1,15 @@
-.PHONY: build build-go build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab clean
+.PHONY: build build-go build-linux build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab clean
 
 build: build-go build-web
 
 build-go:
 	go build -o bin/karon-agent ./cmd/karon-agent
 	go build -o bin/karon-server ./cmd/karon-server
+
+# Static zero-CGO Linux binaries (zero glibc dependency — runs on RHEL 7, CentOS 7, Ubuntu 18.04+, bare metal)
+build-linux:
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o bin/karon-agent-linux-amd64 ./cmd/karon-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o bin/karon-agent-linux-arm64 ./cmd/karon-agent
 
 build-web:
 	npm --prefix web run build

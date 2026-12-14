@@ -1,0 +1,6 @@
+# Zero-daemon mode for ultra-legacy Linux hosts (RHEL 6/7, CentOS 7, bare metal without systemd)
+# Copy to /etc/cron.d/karon-agent
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+
+*/15 * * * * root /usr/local/bin/karon-agent --config /etc/karon/agent.yaml --once >/var/log/karon-agent.log 2>&1
