@@ -80,6 +80,12 @@ flowchart LR
 
 ## Quick Start
 
+### Prerequisites (macOS / Homebrew)
+Install all required build, SBOM/CVE, Kubernetes, and VM lab tooling in one command via [Brewfile](./Brewfile):
+```bash
+brew bundle   # or: make setup-brew
+```
+
 ### Option 1: Interactive Local Dev Lab (Recommended)
 Spins up `karon-server` (with optional enterprise demo data), **3 real live local services** (Node.js, Python 3, Go) under `testenv/apps/`, and `karon-agent` reporting them in real time:
 
@@ -123,6 +129,8 @@ Karon includes unit tests, integration tests, frontend component tests, and a fu
 | **Frontend Component Tests** | `make test-web` (`npm --prefix web test`) | Vitest + React Testing Library checks for Landscape Overview KPIs, Runtimes Matrix served-folder drill-down, and CVE Blast Radius expansion. |
 | **Full Local E2E Lab** | `make test-e2e` (`./scripts/e2e-local.sh`) | Launches real Node.js, Python 3, and Go servers + `karon-server` + `karon-agent --once`, asserts discovered runtimes, served folders, SBOM libraries (`lodash`, `axios`, `cryptography`), CycloneDX 1.5 SBOM export, and HTTP 200 Web UI, then tears everything down. |
 | **Docker Linux Lab** | `make docker-lab` | Real Alpine Linux containers + Anchore **Syft** (agent) + Anchore **Grype** (server). |
+| **Local Kubernetes Cluster (`kind`)** | `make k8s-lab` | Boots a real local `kind` K8s cluster with our read-only `hostPID: true` DaemonSet (`testenv/k8s-lab.yaml`) discovering Node & Python pods via `/proc/<pid>/root` + Syft. |
+| **Local Linux VM (`lima`)** | `make vm-lab` | Boots a real Ubuntu 24.04 Linux VM (`testenv/lima-vm.yaml`) with a backdated 2021 legacy service + hardened least-privilege `karon-agent` systemd unit (`CPUQuota=10%`, `MemoryMax=128M`). |
 
 ---
 

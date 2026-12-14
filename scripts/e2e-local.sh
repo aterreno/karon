@@ -37,8 +37,13 @@ if [ ! -f "$ROOT_DIR/web/dist/index.html" ]; then
   npm --prefix "$ROOT_DIR/web" run build
 fi
 
-echo "==> [2/5] Starting karon-server on http://127.0.0.1:${PORT}..."
-SERVER_ARGS=("--addr=127.0.0.1:${PORT}" "--db=${TMP_DIR}/karon-e2e.db" "--web-dir=${ROOT_DIR}/web/dist" "--cve-sync-interval=0")
+LISTEN_ADDR="127.0.0.1:${PORT}"
+if [ "$KEEP_RUNNING" = true ]; then
+  # Bind all interfaces in interactive dev-lab so local K8s (kind) and Linux VMs (lima) can report to the host
+  LISTEN_ADDR=":${PORT}"
+fi
+echo "==> [2/5] Starting karon-server on http://127.0.0.1:${PORT} (bind=${LISTEN_ADDR})..."
+SERVER_ARGS=("--addr=${LISTEN_ADDR}" "--db=${TMP_DIR}/karon-e2e.db" "--web-dir=${ROOT_DIR}/web/dist" "--cve-sync-interval=0")
 if [ "$SEED_DEMO" = true ]; then
   SERVER_ARGS+=("--seed-demo")
 fi

@@ -1,4 +1,4 @@
-.PHONY: build build-go build-linux build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab clean
+.PHONY: build build-go build-linux build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -36,6 +36,26 @@ run-agent-once: build-go
 
 docker-lab:
 	docker compose -f deploy/docker-compose.test.yml up --build
+
+setup-brew:
+	brew bundle
+
+k8s-lab:
+	docker build --provenance=false -t karon-agent:local -f deploy/Dockerfile.agent .
+	kind get clusters | grep -qx karon-lab || kind create cluster --name karon-lab
+	kind load docker-image karon-agent:local --name karon-lab
+	kubectl apply -f testenv/k8s-lab.yaml
+	kubectl -n workloads rollout status deploy/k8s-demo-node-api deploy/k8s-demo-python-svc --timeout=90s
+	kubectl -n karon-system rollout status ds/karon-agent --timeout=90s
+
+k8s-lab-down:
+	kind delete cluster --name karon-lab
+
+vm-lab: build-linux
+	limactl start --name=karon-vm --tty=false testenv/lima-vm.yaml
+
+vm-lab-down:
+	limactl delete --force karon-vm
 
 clean:
 	rm -rf bin/ web/dist/ karon.db karon.db-wal karon.db-shm

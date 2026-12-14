@@ -1,0 +1,94 @@
+# Real local Ubuntu 24.04 Linux VM (Apple Virtualization.framework / QEMU)
+# Boot with: limactl start --name=karon-vm --tty=false testenv/lima-vm.yaml
+# Stops with: limactl stop karon-vm
+
+vmType: "vz"
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+    arch: "x86_64"
+
+cpus: 2
+memory: "1GiB"
+disk: "10GiB"
+
+mounts:
+  - location: "/Users/toni/code/karon"
+    mountPoint: "/mnt/karon"
+    writable: false
+
+provision:
+  - mode: system
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      # 1. Create a realistic legacy service (backdated to 2021 to prove Software Age + EOL/CVE discovery)
+      mkdir -p /opt/legacy-warehouse-svc
+      cat >/opt/legacy-warehouse-svc/requirements.txt <<'EOF'
+      fastapi==0.104.1
+      cryptography==41.0.4
+      jinja2==3.1.2
+      EOF
+      cat >/opt/legacy-warehouse-svc/server.py <<'EOF'
+      import http.server, json, sys
+      class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+          self.send_response(200); self.end_headers()
+          self.wfile.write(json.dumps({"service": "vm-legacy-warehouse", "python": sys.version.split()[0]}).encode())
+        def log_message(self, *a): pass
+      http.server.ThreadingHTTPServer(("127.0.0.1", 19010), H).serve_forever()
+      EOF
+      touch -d "2021-06-15 10:00:00 UTC" /opt/legacy-warehouse-svc/requirements.txt /opt/legacy-warehouse-svc/server.py
+
+      cat >/etc/systemd/system/legacy-warehouse.service <<'EOF'
+      [Unit]
+      Description=Simulated Legacy Warehouse Service
+      After=network.target
+      [Service]
+      Type=simple
+      WorkingDirectory=/opt/legacy-warehouse-svc
+      ExecStart=/usr/bin/python3 /opt/legacy-warehouse-svc/server.py
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+      EOF
+      systemctl daemon-reload
+      systemctl enable --now legacy-warehouse
+
+      # 2. Install our freshly built static zero-glibc karon-agent binary from the mounted repo
+      ARCH="$(uname -m)"
+      if [ "$ARCH" = "aarch64" ]; then BIN_ARCH="arm64"; else BIN_ARCH="amd64"; fi
+      install -m 0755 "/mnt/karon/bin/karon-agent-linux-${BIN_ARCH}" /usr/local/bin/karon-agent
+
+      mkdir -p /etc/karon
+      cat >/etc/karon/agent.yaml <<'EOF'
+      agent_id: "karon-lima-ubuntu-vm"
+      server_url: "http://host.lima.internal:8080"
+      interval: 20s
+      app:
+        name: "ubuntu-vm-host"
+        environment: "vm-local"
+        team: "infra-vms"
+        owner: "vm-ops@example.org"
+        business_unit: "Virtual Machine Fleet"
+        criticality: "tier-1"
+      app_mappings:
+        - path_prefix: "/opt/legacy-warehouse-svc"
+          app_name: "vm-legacy-warehouse"
+      scan:
+        scan_os_packages: true
+        scan_served_dirs: true
+        use_syft: true
+      EOF
+
+      # 3. Install hardened least-privilege systemd unit (User=karon, CPUQuota=10%, MemoryMax=128M)
+      if ! id -u karon >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /usr/sbin/nologin karon
+      fi
+      chown root:karon /etc/karon /etc/karon/agent.yaml
+      chmod 0640 /etc/karon/agent.yaml
+      cp /mnt/karon/deploy/systemd/karon-agent.service /etc/systemd/system/karon-agent.service
+      systemctl daemon-reload
+      systemctl enable --now karon-agent
