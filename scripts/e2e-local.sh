@@ -108,18 +108,22 @@ if [ "$UI_STATUS" != "200" ]; then
   exit 1
 fi
 
-APPS_JSON="$(curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps")"
-RUNTIMES_JSON="$(curl -fsS "http://127.0.0.1:${PORT}/api/v1/runtimes")"
-COMPS_JSON="$(curl -fsS "http://127.0.0.1:${PORT}/api/v1/components")"
-SBOM_JSON="$(curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/sbom")"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps" >"$TMP_DIR/apps.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/runtimes" >"$TMP_DIR/runtimes.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/components?app_id=demo-node-api::local-test" >"$TMP_DIR/node-comps.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/components?app_id=demo-python-svc::local-test" >"$TMP_DIR/py-comps.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/sbom" >"$TMP_DIR/sbom.json"
 
 node -e '
-const apps = JSON.parse(process.argv[1]);
-const runtimes = JSON.parse(process.argv[2]);
-const comps = JSON.parse(process.argv[3]);
-const sbom = JSON.parse(process.argv[4]);
-const hasPython = process.argv[5] === "true";
-const rootDir = process.argv[6];
+const fs = require("fs");
+const tmpDir = process.argv[1];
+const hasPython = process.argv[2] === "true";
+
+const apps = JSON.parse(fs.readFileSync(tmpDir + "/apps.json", "utf8"));
+const runtimes = JSON.parse(fs.readFileSync(tmpDir + "/runtimes.json", "utf8"));
+const nodeComps = JSON.parse(fs.readFileSync(tmpDir + "/node-comps.json", "utf8"));
+const pyComps = JSON.parse(fs.readFileSync(tmpDir + "/py-comps.json", "utf8"));
+const sbom = JSON.parse(fs.readFileSync(tmpDir + "/sbom.json", "utf8"));
 
 const appNames = new Set(apps.map(a => a.name));
 const assert = (cond, msg) => { if (!cond) { console.error("FAIL:", msg); process.exit(1); } };
@@ -144,15 +148,18 @@ if (hasPython) {
   assert(pyProc.served_dir.endsWith("testenv/apps/demo-python-svc"), "unexpected python served_dir: " + pyProc.served_dir);
 }
 
-const compNames = new Set(comps.map(c => c.name + "@" + c.version));
-assert(compNames.has("lodash@4.17.20"), "lodash@4.17.20 missing from SBOM components");
-assert(compNames.has("axios@1.5.1"), "axios@1.5.1 missing from SBOM components");
-if (hasPython) assert(compNames.has("cryptography@41.0.4"), "cryptography@41.0.4 missing from SBOM components");
+const nodeCompNames = new Set(nodeComps.map(c => c.name + "@" + c.version));
+assert(nodeCompNames.has("lodash@4.17.20"), "lodash@4.17.20 missing from demo-node-api SBOM components");
+assert(nodeCompNames.has("axios@1.5.1"), "axios@1.5.1 missing from demo-node-api SBOM components");
+if (hasPython) {
+  const pyCompNames = new Set(pyComps.map(c => c.name + "@" + c.version));
+  assert(pyCompNames.has("cryptography@41.0.4"), "cryptography@41.0.4 missing from demo-python-svc SBOM components");
+}
 
 assert(sbom.bomFormat === "CycloneDX" && sbom.specVersion === "1.5", "invalid CycloneDX SBOM export");
 
 console.log("PASS: Verified live discovery of Node.js (" + nodeProc.runtime_version + "), Go (" + goProc.runtime_version + ")" + (hasPython ? ", Python" : "") + ", served folders, SBOM libraries, CycloneDX 1.5 export, and Web UI!");
-' "$APPS_JSON" "$RUNTIMES_JSON" "$COMPS_JSON" "$SBOM_JSON" "$HAS_PYTHON" "$ROOT_DIR"
+' "$TMP_DIR" "$HAS_PYTHON"
 
 if [ "$KEEP_RUNNING" = true ]; then
   echo ""
