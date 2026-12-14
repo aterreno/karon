@@ -23,9 +23,9 @@ docker pull ghcr.io/aterreno/karon-agent:latest
 | :--- | :--- | :--- |
 | **Amazon EKS** | DaemonSet (`hostPID: true`) | `kubectl apply -f deploy/k8s/daemonset.yaml` ([Kubernetes Guide](./KUBERNETES.md)) |
 | **ECS on EC2** | ECS `DAEMON` Service | Run `ghcr.io/aterreno/karon-agent:latest` with `pidMode: host` across container instances. |
-| **ECS Fargate / EKS Fargate** | Sidecar container | Add `karon-agent` sidecar with `pidMode: task` / `shareProcessNamespace: true`. |
+| **ECS Fargate / EKS Fargate** | Sidecar container | Sample: [`deploy/cloud/aws-ecs-fargate-sidecar.json`](../deploy/cloud/aws-ecs-fargate-sidecar.json) (`pidMode: task`). |
 | **Amazon EC2** | Static Linux binary (`systemd` / `cron`) | Roll out via AWS Systems Manager (SSM Run Command), `scripts/install-agent.sh`, or `deploy/ansible/karon-agent.yml`. |
-| **AWS Lambda** *(Serverless)* | **Agentless API Collector** *(built-in)* | Poll `lambda:ListFunctions` read-only across regions — catches EOL runtimes (`nodejs18.x`, `python3.8`, `dotnet6`), Layers, and LastModified age with **zero cold-start impact**! |
+| **AWS Lambda** *(Serverless)* | **Agentless API Collector** *(built-in)* | Sample: [`deploy/cloud/aws-lambda-cronjob.yaml`](../deploy/cloud/aws-lambda-cronjob.yaml) — polls `lambda:ListFunctions` read-only across regions, catching EOL runtimes (`nodejs18.x`, `python3.8`, `dotnet6`), Layers, and `LastModified` age. |
 
 ### Running the Built-In AWS Lambda Collector
 
@@ -56,7 +56,26 @@ karon-agent --aws-lambda-only --aws-region=eu-west-2 \
 | **GKE Standard** | DaemonSet (`hostPID: true`) | `kubectl apply -f deploy/k8s/daemonset.yaml` ([Kubernetes Guide](./KUBERNETES.md)) |
 | **GKE Autopilot** | Sidecar (`shareProcessNamespace: true`) | Add `ghcr.io/aterreno/karon-agent:latest` sidecar to workload Pods. |
 | **Compute Engine (GCE)** | Static binary (`systemd` / `cron`) | Install via GCE startup-script, OS Config VM Manager, or `deploy/ansible/karon-agent.yml`. |
-| **Cloud Run** | Sidecar container (multi-container Cloud Run) | Add `karon-agent` sidecar in the Cloud Run service spec pointing at central `karon-server`. |
+| **Cloud Functions (v2) & Cloud Run** *(Serverless)* | **Agentless API Collector** *(built-in)* or sidecar | Sample: [`deploy/cloud/gcp-serverless-cronjob.yaml`](../deploy/cloud/gcp-serverless-cronjob.yaml) — automatically authenticates via GKE Workload Identity / GCE metadata server or `GCP_ACCESS_TOKEN`. |
+
+### Running the Built-In GCP Serverless Collector
+
+Grant a read-only service account `roles/cloudfunctions.viewer` + `roles/run.viewer`:
+
+```bash
+# On GKE/GCE (uses Workload Identity / metadata server automatically):
+karon-agent --gcp-only --gcp-project=my-gcp-project-prod --gcp-region=europe-west2 \
+  --server=https://karon.internal:8080 --once
+
+# Or from any workstation/CI via gcloud token:
+docker run --rm \
+  -e GCP_ACCESS_TOKEN="$(gcloud auth print-access-token)" \
+  -e KARON_SERVER_URL="https://karon.internal:8080" \
+  -e KARON_GCP_PROJECT="my-gcp-project-prod" \
+  -e KARON_GCP_REGIONS="europe-west2,us-central1" \
+  -e KARON_GCP_ONLY="true" \
+  ghcr.io/aterreno/karon-agent:latest --once
+```
 
 ---
 
@@ -66,7 +85,26 @@ karon-agent --aws-lambda-only --aws-region=eu-west-2 \
 | :--- | :--- | :--- |
 | **Azure AKS** | DaemonSet (`hostPID: true`) | `kubectl apply -f deploy/k8s/daemonset.yaml` ([Kubernetes Guide](./KUBERNETES.md)) |
 | **Azure VMs / VMSS** | Static binary (`systemd` / `cron`) | Deploy via Azure Custom Script Extension (`scripts/install-agent.sh`), cloud-init, or Ansible. |
-| **Azure Container Apps** | Sidecar container | Add `ghcr.io/aterreno/karon-agent:latest` to the Container App revision alongside your workload container. |
+| **Azure Container Apps** | Sidecar container | Sidecar snippet included in [`deploy/cloud/azure-functions-cronjob.yaml`](../deploy/cloud/azure-functions-cronjob.yaml). |
+| **Azure Functions & App Service** *(Serverless)* | **Agentless ARM API Collector** *(built-in)* | Sample: [`deploy/cloud/azure-functions-cronjob.yaml`](../deploy/cloud/azure-functions-cronjob.yaml) — polls `Microsoft.Web/sites` using AKS Managed Identity IMDS (`169.254.169.254`) or `AZURE_ACCESS_TOKEN`, catching EOL `DOTNET-ISOLATED|6.0`, `NODE|18-lts`, `PYTHON|3.9`. |
+
+### Running the Built-In Azure Functions Collector
+
+Grant a read-only Managed Identity / Service Principal `Reader` on the target subscription:
+
+```bash
+# On AKS / Azure VM (uses Azure IMDS Managed Identity automatically):
+karon-agent --azure-only --azure-subscription=00001111-2222-3333-4444-555566667777 \
+  --server=https://karon.internal:8080 --once
+
+# Or from any workstation/CI via Azure CLI token:
+docker run --rm \
+  -e AZURE_ACCESS_TOKEN="$(az account get-access-token --query accessToken -o tsv)" \
+  -e KARON_SERVER_URL="https://karon.internal:8080" \
+  -e KARON_AZURE_SUBSCRIPTION_ID="00001111-2222-3333-4444-555566667777" \
+  -e KARON_AZURE_ONLY="true" \
+  ghcr.io/aterreno/karon-agent:latest --once
+```
 
 ---
 

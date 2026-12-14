@@ -41,6 +41,11 @@ func main() {
 		vcenterInsecure = flag.Bool("vcenter-insecure", false, "Skip TLS verification for internal vCenter certificates")
 		awsRegion       = flag.String("aws-region", "", "Optional AWS region to poll AWS Lambda functions agentlessly (e.g. eu-west-2)")
 		awsLambdaOnly   = flag.Bool("aws-lambda-only", false, "Only poll configured AWS Lambda targets (skip local host crawl)")
+		gcpProject      = flag.String("gcp-project", "", "Optional GCP project ID to poll Cloud Functions & Cloud Run agentlessly")
+		gcpRegion       = flag.String("gcp-region", "-", "GCP region for serverless discovery (default '-' for all locations)")
+		gcpOnly         = flag.Bool("gcp-only", false, "Only poll configured GCP serverless targets (skip local host crawl)")
+		azureSub        = flag.String("azure-subscription", "", "Optional Azure Subscription ID to poll Azure Functions & App Service agentlessly")
+		azureOnly       = flag.Bool("azure-only", false, "Only poll configured Azure Functions targets (skip local host crawl)")
 		once            = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
 		dryRun          = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 	)
@@ -98,6 +103,25 @@ func main() {
 	if *awsLambdaOnly {
 		cfg.AWSLambdaOnly = true
 	}
+	if *gcpProject != "" {
+		cfg.GCPServerlessTargets = append(cfg.GCPServerlessTargets, agent.GCPServerlessTarget{
+			Project: *gcpProject,
+			Region:  *gcpRegion,
+			App:     cfg.App,
+		})
+	}
+	if *gcpOnly {
+		cfg.GCPOnly = true
+	}
+	if *azureSub != "" {
+		cfg.AzureFunctionsTargets = append(cfg.AzureFunctionsTargets, agent.AzureFunctionsTarget{
+			SubscriptionID: *azureSub,
+			App:            cfg.App,
+		})
+	}
+	if *azureOnly {
+		cfg.AzureOnly = true
+	}
 
 	crawler := agent.NewProcessCrawler(cfg)
 	sbomCollector := agent.NewSBOMCollector(cfg)
@@ -129,7 +153,7 @@ func main() {
 			crawler.ResetCaches()
 		}
 
-		if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly {
+		if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly {
 			log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
 
 			hostInfo := agent.CollectHostInfo()
@@ -193,6 +217,30 @@ func main() {
 			}
 			log.Printf("[karon-agent] discovered %d AWS Lambda functions in %s (%dms)",
 				len(snap.Processes), target.Region, snap.Scanner.DurationMS)
+			submitOrPrint(snap)
+		}
+
+		for _, target := range cfg.GCPServerlessTargets {
+			log.Printf("[karon-agent] polling GCP Serverless project=%s region=%s ...", target.Project, target.Region)
+			snap, err := agent.CollectGCPServerless(ctx, target, agentVersion)
+			if err != nil {
+				log.Printf("[karon-agent] GCP Serverless poll error (%s/%s): %v", target.Project, target.Region, err)
+				continue
+			}
+			log.Printf("[karon-agent] discovered %d GCP Functions/Cloud Run services in %s (%dms)",
+				len(snap.Processes), target.Project, snap.Scanner.DurationMS)
+			submitOrPrint(snap)
+		}
+
+		for _, target := range cfg.AzureFunctionsTargets {
+			log.Printf("[karon-agent] polling Azure Functions subscription=%s ...", target.SubscriptionID)
+			snap, err := agent.CollectAzureFunctions(ctx, target, agentVersion)
+			if err != nil {
+				log.Printf("[karon-agent] Azure Functions poll error (%s): %v", target.SubscriptionID, err)
+				continue
+			}
+			log.Printf("[karon-agent] discovered %d Azure Functions/App Services (%dms)",
+				len(snap.Processes), snap.Scanner.DurationMS)
 			submitOrPrint(snap)
 		}
 

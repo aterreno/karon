@@ -80,17 +80,21 @@ kubectl -n karon-system port-forward svc/karon-server 8080:8080
   },
   {
     id: 'cloud',
-    label: 'AWS Lambda & Clouds',
-    cmd: `# Agentless AWS Lambda discovery across regions (catches EOL Node 18 / Python 3.8 + deployment age):
-docker run --rm \\
-  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\
-  -e KARON_SERVER_URL="https://karon.internal:8080" \\
-  -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\
-  -e KARON_AWS_LAMBDA_ONLY="true" \\
-  ghcr.io/aterreno/karon-agent:latest --once
+    label: 'AWS / GCP / Azure Serverless',
+    cmd: `# 1. AWS Lambda (agentless SigV4 across regions — catches EOL Node 18 / Python 3.8 + LastModified):
+docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\
+  -e KARON_SERVER_URL="https://karon.internal:8080" -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\
+  -e KARON_AWS_LAMBDA_ONLY="true" ghcr.io/aterreno/karon-agent:latest --once
 
-# Full AWS (EKS/ECS/EC2/Lambda), GCP (GKE/Cloud Run/GCE) & Azure (AKS/ACA/VMs) guide:
-# ${GITHUB_URL}/blob/main/docs/CLOUD_DEPLOYMENT.md`,
+# 2. Google Cloud Functions & Cloud Run (Workload Identity or GCP_ACCESS_TOKEN):
+karon-agent --gcp-only --gcp-project=my-gcp-prod --gcp-region=europe-west2 \\
+  --server=https://karon.internal:8080 --once
+
+# 3. Microsoft Azure Functions & App Service (Managed Identity IMDS or AZURE_ACCESS_TOKEN):
+karon-agent --azure-only --azure-subscription=00001111-2222-3333-4444-555566667777 \\
+  --server=https://karon.internal:8080 --once
+
+# Full AWS / GCP / Azure guides & sidecar samples: ${GITHUB_URL}/blob/main/docs/CLOUD_DEPLOYMENT.md`,
   },
   {
     id: 'legacy',
@@ -478,7 +482,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                 {[
                   'Kubernetes (EKS / GKE / AKS / OpenShift)',
                   'Docker (Public GHCR Images)',
-                  'AWS Lambda (Serverless API)',
+                  'AWS Lambda · GCP Functions/Run · Azure Functions',
                   'AWS / GCP / Azure VMs & Sidecars',
                   'VMware ESXi / vCenter (agentless)',
                   'RHEL / Oracle Linux / SLES (rpm)',

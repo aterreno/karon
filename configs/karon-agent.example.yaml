@@ -48,7 +48,7 @@ app:
 #       business_unit: "Infrastructure & Cloud"
 #       criticality: "tier-1"
 
-# Optional: agentless AWS Lambda serverless discovery (uses AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)
+# Optional: agentless multi-cloud serverless discovery (AWS Lambda, GCP Cloud Functions/Run, Azure Functions)
 # aws_lambda_only: false
 # aws_lambda_targets:
 #   - region: "eu-west-2"
@@ -58,6 +58,23 @@ app:
 #       team: "cloud-platform"
 #       business_unit: "Digital Channels"
 #       criticality: "tier-1"
+#
+# gcp_only: false
+# gcp_serverless_targets:
+#   - project: "my-gcp-project-prod"
+#     region: "europe-west2"
+#     app:
+#       name: "gcp-serverless-fleet"
+#       environment: "prod"
+#       team: "cloud-platform"
+#
+# azure_only: false
+# azure_functions_targets:
+#   - subscription_id: "00001111-2222-3333-4444-555566667777"
+#     app:
+#       name: "azure-functions-fleet"
+#       environment: "prod"
+#       team: "cloud-platform"
 
 # Optional: map specific served folders or commands on a shared VM/host to distinct apps
 app_mappings:

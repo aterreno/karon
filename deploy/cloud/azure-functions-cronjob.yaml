@@ -1,0 +1,51 @@
+# 1. Agentless Azure Functions & App Service Discovery CronJob
+# Run on Azure AKS (with Managed Identity / Reader role on subscription).
+# Automatically fetches ARM Bearer token from Azure IMDS (169.254.169.254) or AZURE_ACCESS_TOKEN!
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: karon-azure-functions-collector
+  namespace: karon-system
+spec:
+  schedule: "*/30 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: karon-agent
+              image: ghcr.io/aterreno/karon-agent:latest
+              args: ["--once"]
+              env:
+                - name: KARON_SERVER_URL
+                  value: "http://karon-server.karon-system.svc.cluster.local:8080"
+                - name: KARON_AZURE_ONLY
+                  value: "true"
+                - name: KARON_AZURE_SUBSCRIPTION_ID
+                  value: "00001111-2222-3333-4444-555566667777"
+                - name: KARON_APP_NAME
+                  value: "azure-serverless-fleet"
+                - name: KARON_ENV
+                  value: "prod"
+                - name: KARON_TEAM
+                  value: "cloud-platform"
+              resources:
+                requests: { cpu: 25m, memory: 32Mi }
+                limits:   { cpu: 100m, memory: 128Mi }
+---
+# 2. Alternative: Azure Container Apps Sidecar Snippet (az containerapp update --yaml ...)
+# properties:
+#   template:
+#     containers:
+#       - name: billing-api
+#         image: myacr.azurecr.io/billing-api:latest
+#         resources: { cpu: 0.5, memory: 1Gi }
+#       - name: karon-agent
+#         image: ghcr.io/aterreno/karon-agent:latest
+#         resources: { cpu: 0.25, memory: 0.5Gi }
+#         env:
+#           - { name: KARON_SERVER_URL, value: "https://karon.internal:8080" }
+#           - { name: KARON_APP_NAME, value: "billing-api" }
+#           - { name: KARON_ENV, value: "prod" }

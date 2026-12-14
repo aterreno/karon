@@ -1,0 +1,58 @@
+# 1. Agentless Google Cloud Functions & Cloud Run Discovery CronJob
+# Run on GKE with Workload Identity (roles/cloudfunctions.viewer + roles/run.viewer).
+# Automatically fetches OAuth2 token from GCE/GKE metadata server!
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: karon-gcp-serverless-collector
+  namespace: karon-system
+spec:
+  schedule: "*/30 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: karon-gcp-readonly # annotate with iam.gke.io/gcp-service-account
+          restartPolicy: OnFailure
+          containers:
+            - name: karon-agent
+              image: ghcr.io/aterreno/karon-agent:latest
+              args: ["--once"]
+              env:
+                - name: KARON_SERVER_URL
+                  value: "http://karon-server.karon-system.svc.cluster.local:8080"
+                - name: KARON_GCP_ONLY
+                  value: "true"
+                - name: KARON_GCP_PROJECT
+                  value: "my-gcp-project-prod"
+                - name: KARON_GCP_REGIONS
+                  value: "europe-west2,us-central1"
+                - name: KARON_APP_NAME
+                  value: "gcp-serverless-fleet"
+                - name: KARON_ENV
+                  value: "prod"
+                - name: KARON_TEAM
+                  value: "cloud-platform"
+              resources:
+                requests: { cpu: 25m, memory: 32Mi }
+                limits:   { cpu: 100m, memory: 128Mi }
+---
+# 2. Alternative: Cloud Run Multi-Container Sidecar Snippet (gcloud run services replace ...)
+# apiVersion: serving.knative.dev/v1
+# kind: Service
+# metadata:
+#   name: catalog-api
+# spec:
+#   template:
+#     spec:
+#       containers:
+#         - name: app
+#           image: europe-west2-docker.pkg.dev/my-gcp-project-prod/apps/catalog-api:latest
+#           ports: [{ containerPort: 8080 }]
+#         - name: karon-agent
+#           image: ghcr.io/aterreno/karon-agent:latest
+#           env:
+#             - { name: KARON_SERVER_URL, value: "https://karon.internal:8080" }
+#             - { name: KARON_APP_NAME, value: "catalog-api" }
+#             - { name: KARON_ENV, value: "prod" }

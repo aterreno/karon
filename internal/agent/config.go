@@ -23,8 +23,12 @@ type Config struct {
 	ZOSMFOnly      bool            `yaml:"zosmf_only,omitempty"`
 	VCenterTargets   []VCenterTarget   `yaml:"vcenter_targets,omitempty"`
 	VCenterOnly      bool              `yaml:"vcenter_only,omitempty"`
-	AWSLambdaTargets []AWSLambdaTarget `yaml:"aws_lambda_targets,omitempty"`
-	AWSLambdaOnly    bool              `yaml:"aws_lambda_only,omitempty"`
+	AWSLambdaTargets      []AWSLambdaTarget      `yaml:"aws_lambda_targets,omitempty"`
+	AWSLambdaOnly         bool                   `yaml:"aws_lambda_only,omitempty"`
+	GCPServerlessTargets  []GCPServerlessTarget  `yaml:"gcp_serverless_targets,omitempty"`
+	GCPOnly               bool                   `yaml:"gcp_only,omitempty"`
+	AzureFunctionsTargets []AzureFunctionsTarget `yaml:"azure_functions_targets,omitempty"`
+	AzureOnly             bool                   `yaml:"azure_only,omitempty"`
 }
 
 // ZOSMFTarget configures agentless remote discovery of an IBM z/OS LPAR via z/OSMF or Zowe REST APIs.
@@ -181,6 +185,37 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if strings.EqualFold(os.Getenv("KARON_AWS_LAMBDA_ONLY"), "true") || os.Getenv("KARON_AWS_LAMBDA_ONLY") == "1" {
 		cfg.AWSLambdaOnly = true
+	}
+	if proj := strings.TrimSpace(os.Getenv("KARON_GCP_PROJECT")); proj != "" {
+		regions := strings.TrimSpace(os.Getenv("KARON_GCP_REGIONS"))
+		if regions == "" {
+			regions = "-"
+		}
+		for _, reg := range strings.Split(regions, ",") {
+			reg = strings.TrimSpace(reg)
+			if reg == "" {
+				continue
+			}
+			cfg.GCPServerlessTargets = append(cfg.GCPServerlessTargets, GCPServerlessTarget{
+				Project:     proj,
+				Region:      reg,
+				AccessToken: os.Getenv("GCP_ACCESS_TOKEN"),
+				App:         cfg.App,
+			})
+		}
+	}
+	if strings.EqualFold(os.Getenv("KARON_GCP_ONLY"), "true") || os.Getenv("KARON_GCP_ONLY") == "1" {
+		cfg.GCPOnly = true
+	}
+	if sub := strings.TrimSpace(os.Getenv("KARON_AZURE_SUBSCRIPTION_ID")); sub != "" {
+		cfg.AzureFunctionsTargets = append(cfg.AzureFunctionsTargets, AzureFunctionsTarget{
+			SubscriptionID: sub,
+			AccessToken:    os.Getenv("AZURE_ACCESS_TOKEN"),
+			App:            cfg.App,
+		})
+	}
+	if strings.EqualFold(os.Getenv("KARON_AZURE_ONLY"), "true") || os.Getenv("KARON_AZURE_ONLY") == "1" {
+		cfg.AzureOnly = true
 	}
 
 	if cfg.Interval <= 0 {

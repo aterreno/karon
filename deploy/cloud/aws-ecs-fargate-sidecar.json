@@ -1,0 +1,30 @@
+{
+  "family": "orders-api-with-karon",
+  "networkMode": "awsvpc",
+  "pidMode": "task",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "containerDefinitions": [
+    {
+      "name": "orders-api",
+      "image": "123456789012.dkr.ecr.eu-west-2.amazonaws.com/orders-api:latest",
+      "essential": true,
+      "portMappings": [{ "containerPort": 8080, "protocol": "tcp" }]
+    },
+    {
+      "name": "karon-agent",
+      "image": "ghcr.io/aterreno/karon-agent:latest",
+      "essential": false,
+      "cpu": 64,
+      "memoryReservation": 64,
+      "environment": [
+        { "name": "KARON_SERVER_URL", "value": "https://karon.internal:8080" },
+        { "name": "KARON_APP_NAME", "value": "orders-api" },
+        { "name": "KARON_ENV", "value": "prod" },
+        { "name": "KARON_TEAM", "value": "commerce-eng" },
+        { "name": "KARON_INTERVAL", "value": "300s" }
+      ]
+    }
+  ]
+}

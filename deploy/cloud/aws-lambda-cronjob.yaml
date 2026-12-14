@@ -1,0 +1,35 @@
+# Agentless AWS Lambda discovery CronJob (run on Amazon EKS with IRSA role granting lambda:ListFunctions)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: karon-aws-lambda-collector
+  namespace: karon-system
+spec:
+  schedule: "*/30 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: karon-aws-readonly # annotate with eks.amazonaws.com/role-arn
+          restartPolicy: OnFailure
+          containers:
+            - name: karon-agent
+              image: ghcr.io/aterreno/karon-agent:latest
+              args: ["--once"]
+              env:
+                - name: KARON_SERVER_URL
+                  value: "http://karon-server.karon-system.svc.cluster.local:8080"
+                - name: KARON_AWS_LAMBDA_ONLY
+                  value: "true"
+                - name: KARON_AWS_LAMBDA_REGIONS
+                  value: "eu-west-2,us-east-1"
+                - name: KARON_APP_NAME
+                  value: "aws-serverless-fleet"
+                - name: KARON_ENV
+                  value: "prod"
+                - name: KARON_TEAM
+                  value: "cloud-platform"
+              resources:
+                requests: { cpu: 25m, memory: 32Mi }
+                limits:   { cpu: 100m, memory: 128Mi }

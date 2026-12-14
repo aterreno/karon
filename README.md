@@ -181,14 +181,16 @@ docker pull ghcr.io/aterreno/karon-agent:latest
 ### Deployment Guides (Kubernetes & All Major Clouds)
 
 - **Kubernetes Guide (EKS · GKE · AKS · OpenShift · kind)**: [docs/KUBERNETES.md](./docs/KUBERNETES.md) — covers `deploy/k8s/server.yaml`, `deploy/k8s/daemonset.yaml`, `hostPID` vs sidecar mode (GKE Autopilot / Fargate), and OpenShift SCCs.
-- **Multi-Cloud, Serverless & Hybrid Guide**: [docs/CLOUD_DEPLOYMENT.md](./docs/CLOUD_DEPLOYMENT.md) — covers **AWS** (EKS, ECS, EC2, **AWS Lambda**), **GCP** (GKE, Cloud Run, GCE), **Azure** (AKS, Container Apps, VMs), **VMware vCenter/ESXi**, **IBM AIX**, and **IBM Z**.
+- **Multi-Cloud, Serverless & Hybrid Guide**: [docs/CLOUD_DEPLOYMENT.md](./docs/CLOUD_DEPLOYMENT.md) — covers **AWS** (EKS, ECS, EC2, **AWS Lambda**), **GCP** (GKE, **Cloud Functions & Cloud Run**, GCE), **Azure** (AKS, Container Apps, **Azure Functions**, VMs), **VMware vCenter/ESXi**, **IBM AIX**, and **IBM Z**, with ready-to-use samples in [`deploy/cloud/`](./deploy/cloud/).
 
 ### Self-Hosted Infrastructure & Enterprise OS Matrix
 
 | Target OS / Platform | Deployment Mode | Command / Artifact |
 | :--- | :--- | :--- |
 | **Kubernetes (EKS · GKE · AKS · OpenShift)** | Read-only `hostPID` DaemonSet or Sidecar | `deploy/k8s/server.yaml` + `deploy/k8s/daemonset.yaml` (`ghcr.io/aterreno/karon-agent:latest`) |
-| **AWS Lambda** *(Serverless)* | **Agentless** SigV4 `ListFunctions` collector | `karon-agent --aws-lambda-only --aws-region=eu-west-2` |
+| **AWS Lambda** *(Serverless)* | **Agentless** SigV4 `ListFunctions` collector | `karon-agent --aws-lambda-only --aws-region=eu-west-2` (`deploy/cloud/aws-lambda-cronjob.yaml`) |
+| **GCP Cloud Functions & Cloud Run** *(Serverless)* | **Agentless** REST collector (Workload Identity) | `karon-agent --gcp-only --gcp-project=... --gcp-region=europe-west2` (`deploy/cloud/gcp-serverless-cronjob.yaml`) |
+| **Azure Functions & App Service** *(Serverless)* | **Agentless** ARM collector (Managed Identity) | `karon-agent --azure-only --azure-subscription=...` (`deploy/cloud/azure-functions-cronjob.yaml`) |
 | **RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+, Debian, Alpine** | Static zero-CGO binary (`systemd` / `cron` / Ansible) | `scripts/install-agent.sh` or `karon-agent-linux-{amd64,arm64,s390x,ppc64le}` |
 | **VMware ESXi (6.0–8.0) & vCenter (6.5–8.0)** | **Agentless** read-only vSphere REST API | `karon-agent --vcenter-only --vcenter-url=https://vcenter...` |
 | **IBM AIX 7.2 / 7.3 (`ppc64`)** | Native Go binary (`oslevel` + `lslpp -Lc`) | `karon-agent-aix-ppc64` (`make build-aix`) |
