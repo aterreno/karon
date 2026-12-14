@@ -43,13 +43,15 @@ func CollectHostInfo() model.HostInfo {
 		info.MemoryMB = vm.Total / (1024 * 1024)
 	}
 
-	// Refine OS details on Linux via /etc/os-release, macOS via sw_vers, or IBM AIX via oslevel
+	// Refine OS details on Linux via /etc/os-release, macOS via sw_vers, IBM AIX via oslevel, or Windows Server version
 	if runtime.GOOS == "linux" {
 		parseLinuxOSRelease(&info)
 	} else if runtime.GOOS == "darwin" {
 		parseMacOSInfo(&info)
 	} else if runtime.GOOS == "aix" {
 		parseAIXInfo(&info)
+	} else if runtime.GOOS == "windows" {
+		parseWindowsHostInfo(&info)
 	}
 
 	// Detect runtime environment (Kubernetes, Docker, VMware, Cloud, Bare Metal, macOS)

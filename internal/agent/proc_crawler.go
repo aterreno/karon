@@ -174,9 +174,9 @@ func (c *ProcessCrawler) isExcluded(exe, cwd, cmdline string) bool {
 }
 
 func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []string, cmdline, cwd string) *model.ProcessInfo {
-	baseName := strings.ToLower(name)
-	exeBase := strings.ToLower(filepath.Base(exe))
-	if exeBase == "." || exeBase == "/" {
+	baseName := strings.TrimSuffix(strings.ToLower(name), ".exe")
+	exeBase := strings.TrimSuffix(strings.ToLower(filepath.Base(exe)), ".exe")
+	if exeBase == "." || exeBase == "/" || exeBase == `\` {
 		exeBase = baseName
 	}
 
@@ -211,9 +211,12 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		c.inspectPython(pi, args)
 		return pi
 
-	// 4. .NET
+	// 4. .NET & Windows IIS Worker Process (w3wp.exe)
 	case exeBase == "dotnet" || baseName == "dotnet":
 		c.inspectDotnet(pi, args)
+		return pi
+	case exeBase == "w3wp" || baseName == "w3wp":
+		c.inspectIISWorker(pi, args, "")
 		return pi
 
 	// 5. Ruby
@@ -569,6 +572,17 @@ func (c *ProcessCrawler) inspectDotnet(pi *model.ProcessInfo, args []string) {
 			pi.Entrypoint = filepath.Base(p)
 			pi.ServedDir = filepath.Dir(p)
 			break
+		}
+	}
+	if pi.ServedDir == "" {
+		pi.ServedDir = pi.Cwd
+	}
+	if pi.ServedDir != "" {
+		if dirVer, _ := detectDotnetRuntimeFromDir(pi.ServedDir); dirVer != "" {
+			pi.RuntimeVersion = dirVer
+			if pi.Framework == "" {
+				pi.Framework = "ASP.NET Core / .NET"
+			}
 		}
 	}
 }

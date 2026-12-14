@@ -234,6 +234,31 @@ beforeEach(() => {
           headers: { 'Content-Type': 'application/json' },
         });
       if (url.includes('/api/v1/overview')) return ok(overviewPayload);
+      if (url.includes('/remediation')) {
+        return ok({
+          app_id: 'partner-portal-spa::prod',
+          app_name: 'partner-portal-spa',
+          environment: 'prod',
+          risk_score: 75,
+          risk_rating: 'CRITICAL',
+          generated_by: 'karon-playbook-engine',
+          generated_at: '2026-12-14T12:00:00Z',
+          executive_summary: 'partner-portal-spa requires prioritized remediation for jQuery XSS and EOL Nginx.',
+          steps: [
+            {
+              priority: 'P0',
+              category: 'critical-cve',
+              title: 'Upgrade jquery (3.4.1 → 3.5.0)',
+              impact: 'Eliminates CVE-2020-11022',
+              target: 'npm · /var/www/partner-portal/dist',
+              action: 'Update jquery from 3.4.1 to 3.5.0 and rebuild SPA bundle.',
+              command: 'npm install jquery@3.5.0 && npm audit',
+              cve_ids: ['CVE-2020-11022'],
+            },
+          ],
+          markdown_report: '# Remediation Brief\nnpm install jquery@3.5.0',
+        });
+      }
       if (url.includes('/api/v1/apps/azure-billing-functions')) {
         return ok({
           app: appsList[1],
@@ -365,6 +390,13 @@ describe('End-to-End Karon UI Flows', () => {
     await waitFor(() => {
       expect(screen.getByText('jquery')).toBeInTheDocument();
       expect(screen.getByText('3.4.1')).toBeInTheDocument();
+    });
+
+    // Click Modernization Brief and verify grounded remediation plan renders
+    fireEvent.click(screen.getByText('Modernization Brief'));
+    await waitFor(() => {
+      expect(screen.getByText('Risk Score: 75/100')).toBeInTheDocument();
+      expect(screen.getByText('npm install jquery@3.5.0 && npm audit')).toBeInTheDocument();
     });
   });
 

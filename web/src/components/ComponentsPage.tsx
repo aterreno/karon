@@ -29,6 +29,7 @@ export function ComponentsPage({ onSelectApp }: Props) {
     '',
     'Maven',
     'npm',
+    'NuGet',
     'PyPI',
     'Go',
     'Red Hat',

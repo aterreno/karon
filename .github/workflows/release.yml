@@ -29,6 +29,7 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build -ldflags="${LDFLAGS}" -o dist/karon-agent-linux-s390x ./cmd/karon-agent
           CGO_ENABLED=0 GOOS=linux GOARCH=ppc64le go build -ldflags="${LDFLAGS}" -o dist/karon-agent-linux-ppc64le ./cmd/karon-agent
           CGO_ENABLED=0 GOOS=aix GOARCH=ppc64 go build -ldflags="${LDFLAGS}" -o dist/karon-agent-aix-ppc64 ./cmd/karon-agent
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/karon-agent-windows-amd64.exe ./cmd/karon-agent
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/karon-agent-darwin-arm64 ./cmd/karon-agent
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/karon-server-linux-amd64 ./cmd/karon-server
           (cd dist && sha256sum karon-* > checksums.txt)

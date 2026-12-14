@@ -50,7 +50,7 @@ func main() {
 	var (
 		showVersion       = flag.Bool("version", false, "Print karon-server version and exit")
 		addr              = flag.String("addr", defaultAddr, "HTTP listen address (defaults to :$PORT or :8080)")
-		dbPath            = flag.String("db", defaultDB, "Path to SQLite database file")
+		dbPath            = flag.String("db", defaultDB, "SQLite file path or PostgreSQL DSN (postgres://user:pass@host:5432/karon)")
 		apiKey            = flag.String("api-key", os.Getenv("KARON_API_KEY"), "Optional Bearer token required for agent ingestion")
 		readAPIKey        = flag.String("read-api-key", os.Getenv("KARON_READ_API_KEY"), "Optional Bearer token required for read APIs, /metrics, and manual CVE sync")
 		corsOrigin        = flag.String("cors-origin", os.Getenv("KARON_CORS_ORIGIN"), "Optional Access-Control-Allow-Origin value (empty disables cross-origin CORS)")
@@ -111,11 +111,34 @@ func main() {
 		log.Printf("[karon-server] CRITICAL/KEV webhook alerting enabled")
 	}
 
+	llmAPIKey := os.Getenv("KARON_LLM_API_KEY")
+	llmProvider := os.Getenv("KARON_LLM_PROVIDER")
+	if llmAPIKey == "" {
+		if k := os.Getenv("GEMINI_API_KEY"); k != "" {
+			llmAPIKey = k
+			if llmProvider == "" {
+				llmProvider = "gemini"
+			}
+		} else if k := os.Getenv("OPENAI_API_KEY"); k != "" {
+			llmAPIKey = k
+			if llmProvider == "" {
+				llmProvider = "openai"
+			}
+		}
+	}
+	advisor := server.NewRemediationAdvisor(server.LLMConfig{
+		Provider: llmProvider,
+		APIKey:   llmAPIKey,
+		Endpoint: os.Getenv("KARON_LLM_ENDPOINT"),
+		Model:    os.Getenv("KARON_LLM_MODEL"),
+	})
+
 	srv := server.NewServerWithOptions(store, enricher, server.ServerOptions{
 		APIKey:     *apiKey,
 		ReadAPIKey: *readAPIKey,
 		CORSOrigin: *corsOrigin,
 		WebDir:     *webDir,
+		Advisor:    advisor,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -185,8 +208,8 @@ func main() {
 		displayURL = "http://localhost" + *addr
 	}
 	go func() {
-		log.Printf("[karon-server] v%s listening on %s (db=%s, web=%q, grype=%v, read_auth=%v, pod_ttl=%s, host_ttl=%s, snap_retention=%s)",
-			version.Normalized(), displayURL, *dbPath, *webDir, enricher.Status().GrypeAvailable, *readAPIKey != "",
+		log.Printf("[karon-server] v%s listening on %s (backend=%s, web=%q, grype=%v, ai_llm=%v, read_auth=%v, pod_ttl=%s, host_ttl=%s, snap_retention=%s)",
+			version.Normalized(), displayURL, store.Dialect(), *webDir, enricher.Status().GrypeAvailable, advisor.Enabled(), *readAPIKey != "",
 			podTTL.String(), hostTTL.String(), snapshotRetention.String())
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("karon-server: listen error: %v", err)

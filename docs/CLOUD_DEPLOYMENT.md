@@ -131,6 +131,8 @@ docker run --rm \
 
 | Env Var / Flag | Default | Purpose |
 | :--- | :--- | :--- |
+| `KARON_DB` / `--db` | `karon.db` | SQLite file path OR PostgreSQL DSN (`postgres://user:pass@host:5432/karon?sslmode=require`) for HA fleets (`deploy/docker-compose.postgres.yml`) |
+| `KARON_LLM_API_KEY` / `KARON_LLM_ENDPOINT` | *(offline engine)* | Optional Gemini / OpenAI API key or local air-gapped Ollama endpoint for AI migration narratives (zero cmdlines/IPs sent) |
 | `KARON_API_KEY` / `--api-key` | *(none)* | Required Bearer token for agent `POST /api/v1/snapshots` (constant-time compared) |
 | `KARON_READ_API_KEY` / `--read-api-key` | *(none)* | Optional Bearer token guarding read APIs, `/metrics`, and manual CVE sync (`/healthz` stays open) |
 | `KARON_CORS_ORIGIN` / `--cors-origin` | *(disabled)* | Explicit `Access-Control-Allow-Origin` header (empty = strict same-origin) |

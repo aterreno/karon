@@ -1,0 +1,45 @@
+# Production-ready Karon Server backed by PostgreSQL 16 (supports HA / multi-replica deployments)
+# Run with: docker compose -f deploy/docker-compose.postgres.yml up --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: karon
+      POSTGRES_PASSWORD: karon_dev_change_me
+      POSTGRES_DB: karon
+    volumes:
+      - karon-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U karon -d karon"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  karon-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      KARON_DB: "postgres://karon:karon_dev_change_me@postgres:5432/karon?sslmode=disable"
+      KARON_SEED_DEMO: "${KARON_SEED_DEMO:-true}"
+      KARON_ENABLE_GRYPE: "${KARON_ENABLE_GRYPE:-true}"
+      KARON_API_KEY: "${KARON_API_KEY:-}"
+      KARON_READ_API_KEY: "${KARON_READ_API_KEY:-}"
+      KARON_WEBHOOK_URL: "${KARON_WEBHOOK_URL:-}"
+      KARON_LLM_API_KEY: "${KARON_LLM_API_KEY:-}"
+      KARON_LLM_PROVIDER: "${KARON_LLM_PROVIDER:-}"
+      KARON_LLM_MODEL: "${KARON_LLM_MODEL:-}"
+      KARON_POD_TTL: "2h"
+      KARON_HOST_TTL: "72h"
+      KARON_SNAPSHOT_RETENTION: "168h"
+
+volumes:
+  karon-pg-data:

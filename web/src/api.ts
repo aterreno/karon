@@ -33,6 +33,9 @@ export const api = {
   getAppDetail: (id: string) =>
     getJSON<AppDetailResponse>(`/api/v1/apps/${encodeURIComponent(id)}`),
 
+  getAppRemediation: (id: string) =>
+    getJSON<import('./types').RemediationBrief>(`/api/v1/apps/${encodeURIComponent(id)}/remediation`),
+
   getAppSBOMUrl: (id: string) =>
     `/api/v1/apps/${encodeURIComponent(id)}/sbom`,
 

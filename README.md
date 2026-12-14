@@ -76,11 +76,19 @@ flowchart LR
   - Automatically invokes **Anchore Syft** on discovered served folders/JARs when installed (bundled in `deploy/Dockerfile.agent`).
   - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`, AIX `lslpp`).
   - **Static Frontend & SPA Library Scanner**: Automatically parses Nginx `root` and Apache `DocumentRoot` directives and scans served web directories for versioned `.js`/`.css` assets, minified license banners (`jQuery`, `React`, `AngularJS`, `Vue`, `Bootstrap`, `Lodash`, `Moment`, `DOMPurify`, `Chart.js`, `Handlebars`, `DataTables`), and HTML CDN `<script>`/`<link>` tags (`jsdelivr`, `unpkg`, `cdnjs`, `code.jquery.com`) — emitting standard `pkg:npm/...` PURLs matched live against OSV.dev & Grype.
+- **Windows Server, IIS & .NET / NuGet Discovery** (`internal/agent/windows.go`, `scripts/install-agent.ps1`):
+  - Native zero-CGO Windows static binary (`karon-agent-windows-amd64.exe` / `make build-windows`).
+  - Parses IIS `applicationHost.config` to map running `w3wp.exe` AppPools to exact physical `served_dir` folders and listening bindings, extracts `.NET Framework 4.x` (`web.config`) and `.NET Core / 5–9` (`*.runtimeconfig.json`) versions, and builds native `pkg:nuget/...` CycloneDX SBOMs from `*.deps.json`, `packages.config`, and `*.csproj`.
+- **Dual SQLite + PostgreSQL Persistence** (`internal/server/db.go`, `deploy/docker-compose.postgres.yml`):
+  - Zero-config embedded SQLite for single-node/demo setups OR pure-Go **PostgreSQL (`pgx/v5`)** via `--db=postgres://...` / `KARON_DB=postgres://...` for HA multi-replica enterprise fleets.
+- **AI Modernization & Remediation Assistant** (`internal/server/remediation.go`):
+  - Generates grounded P0/P1/P2 upgrade playbooks (`GET /api/v1/apps/{id}/remediation`) with risk scores, exact ecosystem upgrade commands (`npm`, `Maven`, `PyPI`, `Go`, `NuGet`, `dnf`/`apt`/`apk`), and downloadable Markdown briefs — works 100% offline/air-gapped via Karon's deterministic playbook engine, and optionally enhances narratives via Gemini, OpenAI, or local air-gapped Ollama (`KARON_LLM_API_KEY` / `KARON_LLM_ENDPOINT`).
 - **Vulnerability Enrichment, CISA KEV & Alerting** (`internal/server/cve.go`, `internal/server/kev.go`, `internal/server/webhook.go`):
-  - Joins collected PURLs with **OSV.dev** (concurrent uncapped batch API with 24h SQLite alias caching) and **Anchore Grype** (bundled in `deploy/Dockerfile.server`).
+  - Joins collected PURLs with **OSV.dev** (concurrent uncapped batch API with 24h alias caching) and **Anchore Grype** (bundled in `deploy/Dockerfile.server`).
   - Automatically flags actively exploited vulnerabilities from the **CISA Known Exploited Vulnerabilities (KEV)** catalog, sorting KEV findings to the top of the UI and `/api/v1/vulnerabilities?severity=KEV`.
   - Dispatches deduplicated **Slack / MS Teams / JSON webhook alerts** (`--webhook-url` / `KARON_WEBHOOK_URL`) whenever new `CRITICAL` or `CISA KEV` vulnerabilities appear across the estate.
   - Exposes native **Prometheus metrics** at `GET /metrics` (`karon_apps_total`, `karon_hosts_total`, `karon_eol_processes_total`, `karon_kev_vulnerabilities_total`, `karon_vulnerabilities_total{severity="..."}`, `karon_snapshots_ingested_total`).
+- **Roadmap & Backlog**: See [docs/ROADMAP.md](./docs/ROADMAP.md) for upcoming Google SSO (OIDC + demo mode), Drift Timeline, Onboarding Wizard, EPSS triage, and Compliance Packs.
 
 ---
 

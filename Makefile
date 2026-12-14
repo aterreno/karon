@@ -1,7 +1,7 @@
 VERSION ?= $(shell (git describe --tags --exact-match 2>/dev/null || cat VERSION) | sed 's/^v//')
 LDFLAGS := -s -w -X github.com/toni/karon/internal/version.Version=$(VERSION)
 
-.PHONY: build build-go build-linux build-aix build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
+.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -19,6 +19,10 @@ build-linux:
 # IBM AIX 7.2+ Power binary (ppc64)
 build-aix:
 	CGO_ENABLED=0 GOOS=aix GOARCH=ppc64 go build -ldflags="$(LDFLAGS)" -o bin/karon-agent-aix-ppc64 ./cmd/karon-agent
+
+# Windows Server / IIS static binary (amd64)
+build-windows:
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o bin/karon-agent-windows-amd64.exe ./cmd/karon-agent
 
 build-web:
 	VITE_KARON_VERSION=$(VERSION) npm --prefix web run build

@@ -101,11 +101,25 @@ var eolCatalog = map[string]eolProduct{
 	"dotnet": {
 		latest: "9.0",
 		cycles: []eolCycle{
+			{cycle: "3.1", eolDate: "2022-12-13"},
+			{cycle: "5", eolDate: "2022-05-10"},
 			{cycle: "6", eolDate: "2024-11-12"},
 			{cycle: "7", eolDate: "2024-05-14"},
 			{cycle: "8", eolDate: "2026-11-10"},
 			{cycle: "9", eolDate: "2026-11-10"},
 			{cycle: "10", eolDate: "2028-11-14"},
+		},
+	},
+	"dotnet-framework": {
+		latest: "4.8.1 (or .NET 8/9)",
+		cycles: []eolCycle{
+			{cycle: "4.5", eolDate: "2016-01-12"},
+			{cycle: "4.6", eolDate: "2022-04-26"},
+			{cycle: "4.6.1", eolDate: "2022-04-26"},
+			{cycle: "4.6.2", eolDate: "2027-01-12"},
+			{cycle: "4.7", eolDate: "2027-01-12"},
+			{cycle: "4.7.2", eolDate: "2029-01-09"},
+			{cycle: "4.8", eolDate: "2031-10-14"},
 		},
 	},
 	"nginx": {
@@ -252,6 +266,17 @@ var eolCatalog = map[string]eolProduct{
 			{cycle: "13", eolDate: "2030-06-30"},
 		},
 	},
+	"windows-server": {
+		latest: "2025",
+		cycles: []eolCycle{
+			{cycle: "2012", eolDate: "2023-10-10"},
+			{cycle: "2012-r2", eolDate: "2023-10-10"},
+			{cycle: "2016", eolDate: "2027-01-12"},
+			{cycle: "2019", eolDate: "2029-01-09"},
+			{cycle: "2022", eolDate: "2031-10-14"},
+			{cycle: "2025", eolDate: "2034-10-10"},
+		},
+	},
 	"alpine": {
 		latest: "3.21",
 		cycles: []eolCycle{
@@ -265,7 +290,7 @@ var eolCatalog = map[string]eolProduct{
 	},
 }
 
-var reMajorMinor = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?`)
+var reMajorMinor = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?`)
 
 // EvaluateRuntimeEOL checks whether a discovered runtime+version is EOL, approaching EOL, or supported.
 func EvaluateRuntimeEOL(runtimeName, version string, now time.Time) EOLInfo {
@@ -306,6 +331,8 @@ func EvaluateOSEOL(distro, version string, now time.Time) EOLInfo {
 		key = "esxi"
 	case strings.Contains(key, "vcenter"):
 		key = "vcenter"
+	case strings.Contains(key, "windows-server") || strings.Contains(key, "windows server"):
+		key = "windows-server"
 	}
 	return evaluateProductEOL(key, version, now)
 }
@@ -325,21 +352,22 @@ func evaluateProductEOL(productKey, version string, now time.Time) EOLInfo {
 	if len(m) >= 3 && m[2] != "" {
 		majorMinor = major + "." + m[2]
 	}
-
-	// Match exact major.minor first (e.g. 1.8, 3.8, 20.04), then major-only (e.g. 18, 17, 7)
-	var matched *eolCycle
-	for i := range prod.cycles {
-		if prod.cycles[i].cycle == majorMinor {
-			matched = &prod.cycles[i]
-			break
-		}
+	majorMinorPatch := majorMinor
+	if len(m) >= 4 && m[3] != "" {
+		majorMinorPatch = majorMinor + "." + m[3]
 	}
-	if matched == nil {
+
+	// Match exact major.minor.patch first (e.g. 4.6.2, 4.7.2), then major.minor (e.g. 1.8, 3.8), then major (e.g. 18, 7)
+	var matched *eolCycle
+	for _, candidate := range []string{majorMinorPatch, majorMinor, major} {
 		for i := range prod.cycles {
-			if prod.cycles[i].cycle == major {
+			if prod.cycles[i].cycle == candidate {
 				matched = &prod.cycles[i]
 				break
 			}
+		}
+		if matched != nil {
+			break
 		}
 	}
 	if matched == nil {

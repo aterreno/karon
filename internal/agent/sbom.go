@@ -377,6 +377,9 @@ func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXCompone
 		comps = append(comps, extractGoMod(gomodPath, logicalDir)...)
 	}
 
+	// .NET / Windows IIS: *.deps.json, packages.config, *.csproj (NuGet)
+	comps = append(comps, extractNuGetDeps(accessDir, logicalDir)...)
+
 	return comps
 }
 

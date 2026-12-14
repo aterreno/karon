@@ -421,8 +421,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
               {
                 step: '03',
                 icon: Boxes,
-                title: 'Join CVEs & Browse Landscape',
-                desc: 'karon-server persists snapshots in zero-CGO SQLite, enriches PURLs via OSV.dev & Grype, and serves the interactive org landscape & SBOM export API.',
+                title: 'Join CVEs & AI Remediation',
+                desc: 'karon-server persists snapshots in SQLite or PostgreSQL, joins PURLs with OSV.dev, Grype & CISA KEV, and synthesizes P0/P1/P2 modernization & upgrade briefs.',
                 action: 'Browse Applications',
                 tab: 'apps',
               },
@@ -469,7 +469,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   'React / Angular / Vue / jQuery (SPA & CDN)',
                   'Python / FastAPI / Django',
                   'Go (buildinfo)',
-                  '.NET',
+                  '.NET / .NET Framework (IIS w3wp.exe + NuGet)',
                   'Ruby',
                   'PHP',
                   'Nginx / Apache / Envoy',
@@ -499,6 +499,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   'IBM AIX 7.1 / 7.2 / 7.3 (ppc64)',
                   'IBM Z / LinuxONE (s390x)',
                   'IBM z/OS (z/OSMF / Zowe)',
+                  'Windows Server 2012–2025 & IIS (amd64)',
                   'Kernel 2.6 Legacy SSH Probe',
                   'macOS (local dev)',
                 ].map((tag) => (

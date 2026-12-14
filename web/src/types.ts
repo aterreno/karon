@@ -188,3 +188,29 @@ export interface SyncStatus {
   last_sync_at?: string;
   last_match_count: number;
 }
+
+export interface RemediationStep {
+  priority: string;
+  category: string;
+  title: string;
+  impact: string;
+  target: string;
+  action: string;
+  command?: string;
+  cve_ids?: string[];
+  is_kev?: boolean;
+}
+
+export interface RemediationBrief {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  risk_score: number;
+  risk_rating: string;
+  generated_by: string;
+  generated_at: string;
+  executive_summary: string;
+  ai_narrative?: string;
+  steps: RemediationStep[];
+  markdown_report: string;
+}

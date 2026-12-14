@@ -30,19 +30,21 @@ const (
 	defaultSyncCooldown         = 15 * time.Second
 )
 
-// ServerOptions configures HTTP security, CORS, static UI serving, and operational rate limits.
+// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, and operational rate limits.
 type ServerOptions struct {
-	APIKey       string        // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
-	ReadAPIKey   string        // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
-	CORSOrigin   string        // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
-	WebDir       string        // Optional directory containing built frontend SPA assets
-	SyncCooldown time.Duration // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
+	APIKey       string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
+	ReadAPIKey   string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
+	CORSOrigin   string              // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
+	WebDir       string              // Optional directory containing built frontend SPA assets
+	SyncCooldown time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
+	Advisor      *RemediationAdvisor // Optional remediation & AI modernization advisor
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
 type Server struct {
 	store             *Store
 	enricher          *CVEEnricher
+	advisor           *RemediationAdvisor
 	apiKey            string
 	readAPIKey        string
 	corsOrigin        string
@@ -69,6 +71,10 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 	if cooldown == 0 {
 		cooldown = defaultSyncCooldown
 	}
+	advisor := opts.Advisor
+	if advisor == nil {
+		advisor = NewRemediationAdvisor(LLMConfig{})
+	}
 	absWeb := ""
 	if opts.WebDir != "" {
 		if resolved, err := filepath.Abs(opts.WebDir); err == nil {
@@ -78,6 +84,7 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 	s := &Server{
 		store:        store,
 		enricher:     enricher,
+		advisor:      advisor,
 		apiKey:       opts.APIKey,
 		readAPIKey:   opts.ReadAPIKey,
 		corsOrigin:   strings.TrimSpace(opts.CORSOrigin),
@@ -130,6 +137,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps", s.withReadAuth(s.handleListApps))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.withReadAuth(s.handleGetApp))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.withReadAuth(s.handleGetAppSBOM))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}/remediation", s.withReadAuth(s.handleGetAppRemediation))
 	s.mux.HandleFunc("GET /api/v1/runtimes", s.withReadAuth(s.handleListRuntimes))
 	s.mux.HandleFunc("GET /api/v1/legacy", s.withReadAuth(s.handleListLegacyRadar))
 	s.mux.HandleFunc("GET /api/v1/export/inventory.csv", s.withReadAuth(s.handleExportInventoryCSV))
@@ -167,10 +175,12 @@ func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"version": version.Normalized(),
-		"time":    time.Now().UTC().Format(time.RFC3339),
-		"cve":     s.enricher.Status(),
+		"status":             "ok",
+		"version":            version.Normalized(),
+		"db_backend":         s.store.Dialect(),
+		"ai_remediation_llm": s.advisor.Enabled(),
+		"time":               time.Now().UTC().Format(time.RFC3339),
+		"cve":                s.enricher.Status(),
 	})
 }
 
@@ -330,6 +340,25 @@ func (s *Server) handleGetAppSBOM(w http.ResponseWriter, r *http.Request) {
 	safeName := strings.NewReplacer("::", "-", "/", "_", "\\", "_", "\"", "").Replace(appID)
 	w.Header().Set("Content-Disposition", `attachment; filename="sbom-`+safeName+`.cdx.json"`)
 	writeJSON(w, http.StatusOK, bom)
+}
+
+func (s *Server) handleGetAppRemediation(w http.ResponseWriter, r *http.Request) {
+	rawID := r.PathValue("id")
+	appID, err := url.PathUnescape(rawID)
+	if err != nil {
+		appID = rawID
+	}
+	detail, err := s.store.GetAppDetail(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	brief := s.advisor.Generate(r.Context(), detail)
+	writeJSON(w, http.StatusOK, brief)
 }
 
 func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
