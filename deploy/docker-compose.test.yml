@@ -9,11 +9,13 @@ services:
       dockerfile: deploy/Dockerfile.server
     ports:
       - "8080:8080"
+    environment:
+      KARON_ENABLE_GRYPE: "true"
+      KARON_SEED_DEMO: "true"
     command:
       - "--addr=:8080"
       - "--db=/tmp/karon-lab.db"
       - "--web-dir=/app/web"
-      - "--seed-demo"
 
   demo-node-api:
     image: node:20-alpine

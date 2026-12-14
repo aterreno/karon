@@ -12,3 +12,6 @@ services:
         value: "true"
       - key: KARON_DB
         value: "/data/karon.db"
+      # Keep false on 512MB free plan (uses OSV.dev API); set "true" on >=1GB RAM plans to enable Anchore Grype
+      - key: KARON_ENABLE_GRYPE
+        value: "false"

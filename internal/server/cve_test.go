@@ -146,3 +146,55 @@ func TestNormalizeSeverity(t *testing.T) {
 		}
 	}
 }
+
+func TestParseGrypeJSONAndToggle(t *testing.T) {
+	sample := `{
+		"matches": [
+			{
+				"vulnerability": {
+					"id": "CVE-2023-38545",
+					"severity": "Critical",
+					"description": "SOCKS5 heap buffer overflow in curl",
+					"urls": ["https://nvd.nist.gov/vuln/detail/CVE-2023-38545"],
+					"fix": { "versions": ["8.4.0-r0"] },
+					"cvss": [{ "metrics": { "baseScore": 9.8 } }]
+				},
+				"artifact": {
+					"name": "curl",
+					"version": "8.3.0-r0",
+					"purl": "pkg:apk/alpine/curl@8.3.0-r0",
+					"type": "apk"
+				}
+			}
+		]
+	}`
+
+	recs, err := parseGrypeJSON([]byte(sample))
+	if err != nil {
+		t.Fatalf("parseGrypeJSON: %v", err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("expected 1 grype record, got %d", len(recs))
+	}
+	r := recs[0]
+	if r.ID != "CVE-2023-38545" || r.Severity != "CRITICAL" || r.CVSSScore != 9.8 || r.FixedVersion != "8.4.0-r0" || r.Source != "grype" {
+		t.Fatalf("unexpected parsed grype record: %+v", r)
+	}
+
+	// Verify SetGrypeEnabled cleanly toggles Status().GrypeAvailable
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	e := NewCVEEnricher(store)
+	e.grypeAvailable = true
+	if !e.Status().GrypeAvailable {
+		t.Fatal("expected GrypeAvailable=true by default when installed")
+	}
+	e.SetGrypeEnabled(false)
+	if e.Status().GrypeAvailable {
+		t.Fatal("expected GrypeAvailable=false after SetGrypeEnabled(false)")
+	}
+}

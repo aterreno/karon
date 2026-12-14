@@ -11,6 +11,8 @@ primary_region = "lhr"
   PORT = "8080"
   KARON_DB = "/data/karon.db"
   KARON_SEED_DEMO = "true"
+  # Set to "true" when allocating >=1024mb RAM to enable Anchore Grype alongside OSV.dev
+  KARON_ENABLE_GRYPE = "false"
 
 [http_service]
   internal_port = 8080

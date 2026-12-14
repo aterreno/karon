@@ -23,6 +23,7 @@ type CVEEnricher struct {
 	httpClient     *http.Client
 	osvBaseURL     string
 	grypeAvailable bool
+	grypeEnabled   bool
 	mu             sync.Mutex
 	syncing        bool
 	lastSyncAt     time.Time
@@ -36,7 +37,15 @@ func NewCVEEnricher(store *Store) *CVEEnricher {
 		httpClient:     &http.Client{Timeout: 25 * time.Second},
 		osvBaseURL:     "https://api.osv.dev",
 		grypeAvailable: grypeErr == nil,
+		grypeEnabled:   true,
 	}
+}
+
+// SetGrypeEnabled toggles whether Anchore Grype is used when installed on the server.
+func (e *CVEEnricher) SetGrypeEnabled(enabled bool) {
+	e.mu.Lock()
+	e.grypeEnabled = enabled
+	e.mu.Unlock()
 }
 
 type SyncStatus struct {
@@ -52,7 +61,7 @@ func (e *CVEEnricher) Status() SyncStatus {
 	defer e.mu.Unlock()
 	st := SyncStatus{
 		Syncing:        e.syncing,
-		GrypeAvailable: e.grypeAvailable,
+		GrypeAvailable: e.grypeAvailable && e.grypeEnabled,
 		OSVEnabled:     true,
 		LastMatchCount: e.lastSyncCount,
 	}
@@ -62,7 +71,7 @@ func (e *CVEEnricher) Status() SyncStatus {
 	return st
 }
 
-// SyncAll queries OSV.dev for every distinct component PURL currently stored in Karon.
+// SyncAll queries Anchore Grype (when installed & enabled) and OSV.dev for every distinct component PURL stored in Karon.
 func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	e.mu.Lock()
 	if e.syncing {
@@ -70,6 +79,7 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	e.syncing = true
+	useGrype := e.grypeAvailable && e.grypeEnabled
 	e.mu.Unlock()
 
 	defer func() {
@@ -87,27 +97,69 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 
-	matched, err := e.syncWithOSV(ctx, comps)
-	if err != nil {
-		log.Printf("[cve-enricher] OSV.dev sync warning: %v", err)
+	totalMatched := 0
+	var warnings []string
+
+	// 1. Anchore Grype (excels at RHEL/Ubuntu/Debian/Alpine distro advisories + NVD/GHSA offline matching)
+	if useGrype {
+		bom := buildConsolidatedBOM(comps)
+		gCount, gErr := e.EnrichSBOMWithGrype(ctx, bom)
+		totalMatched += gCount
+		if gErr != nil {
+			log.Printf("[cve-enricher] Grype sync warning: %v", gErr)
+			warnings = append(warnings, "grype: "+gErr.Error())
+		}
+	}
+
+	// 2. OSV.dev Batch API (real-time language ecosystem advisories)
+	osvMatched, osvErr := e.syncWithOSV(ctx, comps)
+	totalMatched += osvMatched
+	if osvErr != nil {
+		log.Printf("[cve-enricher] OSV.dev sync warning: %v", osvErr)
+		warnings = append(warnings, osvErr.Error())
 	}
 
 	e.mu.Lock()
-	e.lastSyncCount = matched
+	e.lastSyncCount = totalMatched
 	e.mu.Unlock()
-	return matched, err
+
+	if len(warnings) > 0 && totalMatched == 0 {
+		return totalMatched, fmt.Errorf("%s", strings.Join(warnings, "; "))
+	}
+	return totalMatched, nil
 }
 
-// EnrichSBOMWithGrype runs Anchore Grype against a CycloneDX SBOM if grype is installed on the server.
+func buildConsolidatedBOM(comps []DistinctQueryComponent) model.CycloneDXBOM {
+	bom := model.CycloneDXBOM{
+		BOMFormat:   "CycloneDX",
+		SpecVersion: "1.5",
+		Version:     1,
+	}
+	for _, c := range comps {
+		bom.Components = append(bom.Components, model.CycloneDXComponent{
+			BOMRef:  c.PURL,
+			Type:    "library",
+			Name:    c.Name,
+			Version: c.Version,
+			PURL:    c.PURL,
+		})
+	}
+	return bom
+}
+
+// EnrichSBOMWithGrype runs Anchore Grype against a CycloneDX SBOM if grype is installed and enabled on the server.
 func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.CycloneDXBOM) (int, error) {
-	if !e.grypeAvailable || len(bom.Components) == 0 {
+	e.mu.Lock()
+	enabled := e.grypeAvailable && e.grypeEnabled
+	e.mu.Unlock()
+	if !enabled || len(bom.Components) == 0 {
 		return 0, nil
 	}
 	raw, err := json.Marshal(bom)
 	if err != nil {
 		return 0, err
 	}
-	cmdCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, "grype", "sbom:stdin", "-o", "json", "-q")
@@ -117,6 +169,21 @@ func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.Cyclone
 		return 0, err
 	}
 
+	records, err := parseGrypeJSON(out)
+	if err != nil {
+		return 0, err
+	}
+
+	count := 0
+	for _, rec := range records {
+		if err := e.store.UpsertVulnerability(ctx, rec); err == nil {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func parseGrypeJSON(out []byte) ([]model.VulnerabilityRecord, error) {
 	var parsed struct {
 		Matches []struct {
 			Vulnerability struct {
@@ -142,10 +209,10 @@ func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.Cyclone
 		} `json:"matches"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	count := 0
+	var records []model.VulnerabilityRecord
 	for _, m := range parsed.Matches {
 		if m.Artifact.PURL == "" || m.Vulnerability.ID == "" {
 			continue
@@ -160,7 +227,7 @@ func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.Cyclone
 		if len(m.Vulnerability.Fix.Versions) > 0 {
 			fixed = m.Vulnerability.Fix.Versions[0]
 		}
-		rec := model.VulnerabilityRecord{
+		records = append(records, model.VulnerabilityRecord{
 			ID:               m.Vulnerability.ID,
 			Severity:         normalizeSeverity(m.Vulnerability.Severity, score),
 			CVSSScore:        score,
@@ -173,12 +240,9 @@ func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.Cyclone
 			PURL:             m.Artifact.PURL,
 			Source:           "grype",
 			References:       m.Vulnerability.URLs,
-		}
-		if err := e.store.UpsertVulnerability(ctx, rec); err == nil {
-			count++
-		}
+		})
 	}
-	return count, nil
+	return records, nil
 }
 
 // --- OSV.dev Batch API Client ---

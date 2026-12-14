@@ -7,11 +7,13 @@ services:
       - "8080:8080"
     volumes:
       - karon-data:/data
+    environment:
+      KARON_ENABLE_GRYPE: "true"
+      KARON_SEED_DEMO: "true"
     command:
       - "--addr=:8080"
       - "--db=/data/karon.db"
       - "--web-dir=/app/web"
-      - "--seed-demo"
     restart: unless-stopped
 
   karon-agent:

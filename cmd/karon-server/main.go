@@ -23,6 +23,10 @@ func main() {
 		defaultDB = v
 	}
 	defaultSeed := os.Getenv("KARON_SEED_DEMO") == "true" || os.Getenv("KARON_SEED_DEMO") == "1"
+	defaultGrype := true
+	if v := os.Getenv("KARON_ENABLE_GRYPE"); v == "false" || v == "0" {
+		defaultGrype = false
+	}
 
 	var (
 		addr            = flag.String("addr", defaultAddr, "HTTP listen address (defaults to :$PORT or :8080)")
@@ -30,7 +34,8 @@ func main() {
 		apiKey          = flag.String("api-key", os.Getenv("KARON_API_KEY"), "Optional Bearer token required for agent ingestion")
 		webDir          = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
 		seedDemo        = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
-		cveSyncInterval = flag.Duration("cve-sync-interval", 6*time.Hour, "Periodic OSV.dev CVE refresh interval (0 to disable)")
+		enableGrype     = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
+		cveSyncInterval = flag.Duration("cve-sync-interval", 6*time.Hour, "Periodic OSV.dev/Grype CVE refresh interval (0 to disable)")
 	)
 	flag.Parse()
 
@@ -51,6 +56,7 @@ func main() {
 	}
 
 	enricher := server.NewCVEEnricher(store)
+	enricher.SetGrypeEnabled(*enableGrype)
 	srv := server.NewServer(store, enricher, *apiKey, *webDir)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

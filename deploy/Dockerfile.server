@@ -25,6 +25,7 @@ COPY --from=go-builder /out/karon-server /usr/local/bin/karon-server
 COPY --from=web-builder /web/dist /app/web
 
 ENV KARON_DB=/data/karon.db
+ENV GRYPE_DB_CACHE_DIR=/data/grype-db
 EXPOSE 8080
 VOLUME ["/data"]
 
