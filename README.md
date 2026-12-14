@@ -67,8 +67,9 @@ flowchart LR
   - Crawls running processes (`gopsutil`) + listening TCP ports.
   - Extracts exact versions for **Java / Kotlin (JVM)** (inspecting running `.jar` archives for `kotlin-stdlib`, Spring Boot, Quarkus, Micronaut, Ktor, and Tomcat `catalina.base`), **Node.js / Bun / Deno** (walking up to `package.json` & detecting Next.js, Express, NestJS, Vite), **Python** (`pyproject.toml`/`requirements.txt`/FastAPI/Django/Flask), **Go** (reading `debug/buildinfo` directly from compiled binaries), **.NET**, **Ruby**, **PHP**, **Nginx**, **Postgres**, **Redis**, **Envoy**, and **HAProxy**.
   - Resolves the exact **served directory** (`served_dir`) for each running process and maps shared hosts/folders to named applications via `app_mappings`.
-- **OS & Platform Intelligence** (`internal/agent/osinfo.go`):
-  - Captures OS distro/version, kernel, CPU/RAM, architecture, IPs, and hosting platform (`kubernetes`, `docker`, `vmware`, `aws`, `gcp`, `azure`, `bare-metal`, `macos`).
+- **OS & Platform Intelligence** (`internal/agent/osinfo.go`, `internal/agent/zosmf.go`):
+  - Captures OS distro/version, kernel, CPU/RAM, architecture (`amd64`, `arm64`, `s390x`, `ppc64le`), IPs, and hosting platform (`kubernetes`, `docker`, `vmware`, `aws`, `gcp`, `azure`, `bare-metal`, `ibm-z`, `ibm-zvm`, `ibm-zos`, `ibm-power`, `macos`).
+  - Supports **Linux on IBM Z (`s390x`)** natively via static zero-CGO binaries + `/proc/sysinfo` detection, and **classic IBM z/OS** (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty) agentlessly via **IBM z/OSMF / Zowe REST APIs**.
 - **Standard CycloneDX 1.5 SBOMs** (`internal/agent/sbom.go`):
   - Automatically invokes **Anchore Syft** on discovered served folders/JARs when installed (bundled in `deploy/Dockerfile.agent`).
   - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`/`package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`).
@@ -131,6 +132,7 @@ Karon includes unit tests, integration tests, frontend component tests, and a fu
 | **Docker Linux Lab** | `make docker-lab` | Real Alpine Linux containers + Anchore **Syft** (agent) + Anchore **Grype** (server). |
 | **Local Kubernetes Cluster (`kind`)** | `make k8s-lab` | Boots a real local `kind` K8s cluster with our read-only `hostPID: true` DaemonSet (`testenv/k8s-lab.yaml`) discovering Node & Python pods via `/proc/<pid>/root` + Syft. |
 | **Local Linux VM (`lima`)** | `make vm-lab` | Boots a real Ubuntu 24.04 Linux VM (`testenv/lima-vm.yaml`) with a backdated 2021 legacy service + hardened least-privilege `karon-agent` systemd unit (`CPUQuota=10%`, `MemoryMax=128M`). |
+| **Local IBM Z Mainframe Lab** | `make mainframe-lab` | Runs a real `linux/s390x` IBM Z container via Docker QEMU emulation executing `karon-agent-linux-s390x` + a local IBM z/OSMF REST API emulator (`testenv/mainframe-lab/`) streaming live `ibm-z` and `ibm-zos` LPAR snapshots. |
 
 ---
 

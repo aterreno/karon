@@ -33,6 +33,15 @@ export function RuntimeBadge({ label }: { label: string }) {
   else if (lower.startsWith('dotnet')) cls = 'bg-violet-500/15 text-violet-300 border-violet-500/30';
   else if (lower.startsWith('nginx') || lower.startsWith('envoy'))
     cls = 'bg-teal-500/15 text-teal-300 border-teal-500/30';
+  else if (
+    lower.startsWith('cics') ||
+    lower.startsWith('cobol') ||
+    lower.startsWith('db2') ||
+    lower.startsWith('ibm-mq') ||
+    lower.startsWith('ims') ||
+    lower.startsWith('zowe')
+  )
+    cls = 'bg-indigo-500/15 text-indigo-200 border-indigo-400/40';
 
   return (
     <span className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs ${cls}`}>
@@ -65,6 +74,8 @@ export function PlatformBadge({ platform }: { platform: string }) {
       ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
       : lower === 'docker'
       ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+      : lower.startsWith('ibm-')
+      ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/50'
       : lower === 'bare-metal'
       ? 'bg-slate-600/30 text-slate-200 border-slate-500/40'
       : 'bg-zinc-700/40 text-zinc-200 border-zinc-600/40';

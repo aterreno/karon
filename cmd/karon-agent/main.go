@@ -25,14 +25,17 @@ func main() {
 	runtime.GOMAXPROCS(1)
 
 	var (
-		configPath = flag.String("config", "", "Path to YAML agent configuration file")
-		serverURL  = flag.String("server", "", "Override karon-server URL (e.g. http://localhost:8080)")
-		appName    = flag.String("app", "", "Override application name")
-		envName    = flag.String("env", "", "Override environment (prod, staging, dev)")
-		teamName   = flag.String("team", "", "Override owning team")
-		interval   = flag.Duration("interval", 0, "Override scan interval (e.g. 60s, 5m)")
-		once       = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
-		dryRun     = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
+		configPath    = flag.String("config", "", "Path to YAML agent configuration file")
+		serverURL     = flag.String("server", "", "Override karon-server URL (e.g. http://localhost:8080)")
+		appName       = flag.String("app", "", "Override application name")
+		envName       = flag.String("env", "", "Override environment (prod, staging, dev)")
+		teamName      = flag.String("team", "", "Override owning team")
+		interval      = flag.Duration("interval", 0, "Override scan interval (e.g. 60s, 5m)")
+		zosmfURL      = flag.String("zosmf-url", "", "Optional IBM z/OSMF or Zowe REST API URL for agentless mainframe discovery")
+		zosmfOnly     = flag.Bool("zosmf-only", false, "Only poll configured z/OSMF targets (skip local host crawl)")
+		zosmfInsecure = flag.Bool("zosmf-insecure", false, "Skip TLS verification for self-signed internal z/OSMF certificates")
+		once          = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
+		dryRun        = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 	)
 	flag.Parse()
 
@@ -55,6 +58,17 @@ func main() {
 	if *interval > 0 {
 		cfg.Interval = *interval
 	}
+	if *zosmfURL != "" {
+		cfg.ZOSMFTargets = append(cfg.ZOSMFTargets, agent.ZOSMFTarget{
+			Name:               cfg.App.Name,
+			URL:                *zosmfURL,
+			InsecureSkipVerify: *zosmfInsecure,
+			App:                cfg.App,
+		})
+	}
+	if *zosmfOnly {
+		cfg.ZOSMFOnly = true
+	}
 
 	crawler := agent.NewProcessCrawler(cfg)
 	sbomCollector := agent.NewSBOMCollector(cfg)
@@ -63,38 +77,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	scanCount := 0
-	runScan := func() {
-		scanCount++
-		if scanCount%20 == 0 {
-			crawler.ResetCaches()
-		}
-
-		log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
-
-		hostInfo := agent.CollectHostInfo()
-		procs, err := crawler.Crawl()
-		if err != nil {
-			log.Printf("[karon-agent] process crawl error: %v", err)
-		}
-		sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
-
-		snap := &model.Snapshot{
-			SchemaVersion: "1.0",
-			AgentID:       cfg.AgentID,
-			AgentVersion:  agentVersion,
-			CollectedAt:   time.Now().UTC(),
-			App:           cfg.App,
-			Host:          hostInfo,
-			Processes:     procs,
-			SBOM:          sbom,
-			Scanner:       scannerInfo,
-		}
-
-		log.Printf("[karon-agent] discovered os=%s %s platform=%s processes=%d sbom_components=%d syft=%v (%dms)",
-			hostInfo.OSName, hostInfo.OSVersion, hostInfo.Platform,
-			len(procs), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
-
+	submitOrPrint := func(snap *model.Snapshot) {
 		if *dryRun {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
@@ -103,11 +86,60 @@ func main() {
 			}
 			return
 		}
-
 		if err := client.Submit(ctx, snap); err != nil {
-			log.Printf("[karon-agent] submit failed: %v", err)
+			log.Printf("[karon-agent] submit failed (%s): %v", snap.AgentID, err)
 		} else {
-			log.Printf("[karon-agent] submitted snapshot to %s successfully", cfg.ServerURL)
+			log.Printf("[karon-agent] submitted snapshot (%s) to %s successfully", snap.AgentID, cfg.ServerURL)
+		}
+	}
+
+	scanCount := 0
+	runScan := func() {
+		scanCount++
+		if scanCount%20 == 0 {
+			crawler.ResetCaches()
+		}
+
+		if !cfg.ZOSMFOnly {
+			log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
+
+			hostInfo := agent.CollectHostInfo()
+			procs, err := crawler.Crawl()
+			if err != nil {
+				log.Printf("[karon-agent] process crawl error: %v", err)
+			}
+			sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
+
+			snap := &model.Snapshot{
+				SchemaVersion: "1.0",
+				AgentID:       cfg.AgentID,
+				AgentVersion:  agentVersion,
+				CollectedAt:   time.Now().UTC(),
+				App:           cfg.App,
+				Host:          hostInfo,
+				Processes:     procs,
+				SBOM:          sbom,
+				Scanner:       scannerInfo,
+			}
+
+			log.Printf("[karon-agent] discovered os=%s %s arch=%s platform=%s processes=%d sbom_components=%d syft=%v (%dms)",
+				hostInfo.OSName, hostInfo.OSVersion, hostInfo.Arch, hostInfo.Platform,
+				len(procs), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
+
+			submitOrPrint(snap)
+		}
+
+		for _, target := range cfg.ZOSMFTargets {
+			log.Printf("[karon-agent] polling IBM z/OSMF target=%s url=%s ...", target.Name, target.URL)
+			snap, err := agent.CollectZOSMF(ctx, target, agentVersion)
+			if err != nil {
+				log.Printf("[karon-agent] z/OSMF poll error (%s): %v", target.URL, err)
+				continue
+			}
+			log.Printf("[karon-agent] discovered z/OS lpar=%s os=%s %s jobs=%d sbom_components=%d (%dms)",
+				snap.Host.Hostname, snap.Host.OSName, snap.Host.OSVersion,
+				len(snap.Processes), len(snap.SBOM.Components), snap.Scanner.DurationMS)
+			submitOrPrint(snap)
 		}
 
 		// Return transient scan buffers to the OS to keep idle RSS low

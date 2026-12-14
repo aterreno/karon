@@ -12,11 +12,26 @@ app:
   environment: "prod"       # prod, staging, uat, dev
   team: "platform-eng"
   owner: "alice@company.com"
-  business_unit: "Core Banking"
+  business_unit: "Core Operations"
   criticality: "tier-1"     # tier-1, tier-2, tier-3
   tags:
     region: "eu-west-2"
     compliance: "pci-dss"
+
+# Optional: agentless IBM z/OS mainframe discovery via z/OSMF or Open Mainframe Zowe REST APIs
+# zosmf_only: false
+# zosmf_targets:
+#   - name: "lpar-prod-z15"
+#     url: "https://zosmf.corp.internal:10443"
+#     username: "KARONRO"
+#     password: "read-only-password"
+#     insecure_skip_verify: true
+#     app:
+#       name: "core-ledger-cics"
+#       environment: "prod"
+#       team: "mainframe-platform"
+#       business_unit: "Core Operations"
+#       criticality: "tier-1"
 
 # Optional: map specific served folders or commands on a shared VM/host to distinct apps
 app_mappings:

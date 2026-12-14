@@ -12,13 +12,26 @@ import (
 
 // Config configures the karon-agent daemon.
 type Config struct {
-	AgentID     string        `yaml:"agent_id"`
-	ServerURL   string        `yaml:"server_url"`
-	APIKey      string        `yaml:"api_key"`
-	Interval    time.Duration `yaml:"interval"`
-	App         model.AppMeta `yaml:"app"`
-	Scan        ScanConfig    `yaml:"scan"`
-	AppMappings []AppMapping  `yaml:"app_mappings"`
+	AgentID      string        `yaml:"agent_id"`
+	ServerURL    string        `yaml:"server_url"`
+	APIKey       string        `yaml:"api_key"`
+	Interval     time.Duration `yaml:"interval"`
+	App          model.AppMeta `yaml:"app"`
+	Scan         ScanConfig    `yaml:"scan"`
+	AppMappings  []AppMapping  `yaml:"app_mappings"`
+	ZOSMFTargets []ZOSMFTarget `yaml:"zosmf_targets,omitempty"`
+	ZOSMFOnly    bool          `yaml:"zosmf_only,omitempty"`
+}
+
+// ZOSMFTarget configures agentless remote discovery of an IBM z/OS LPAR via z/OSMF or Zowe REST APIs.
+type ZOSMFTarget struct {
+	Name               string        `yaml:"name"`
+	URL                string        `yaml:"url"`                  // e.g. https://zosmf.corp.internal:10443
+	Username           string        `yaml:"username,omitempty"`
+	Password           string        `yaml:"password,omitempty"`
+	Token              string        `yaml:"token,omitempty"`      // Optional Bearer / Zowe APIML JWT
+	InsecureSkipVerify bool          `yaml:"insecure_skip_verify"` // Allow internal self-signed z/OSMF certs
+	App                model.AppMeta `yaml:"app"`
 }
 
 // ScanConfig tunes how processes, folders, and SBOMs are collected.
@@ -112,6 +125,25 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if v := os.Getenv("KARON_CRITICALITY"); v != "" {
 		cfg.App.Criticality = v
+	}
+	if v := strings.TrimSpace(os.Getenv("KARON_ZOSMF_URL")); v != "" {
+		zosApp := cfg.App
+		if zName := strings.TrimSpace(os.Getenv("KARON_ZOSMF_APP_NAME")); zName != "" {
+			zosApp.Name = zName
+		}
+		target := ZOSMFTarget{
+			Name:               zosApp.Name,
+			URL:                v,
+			Username:           os.Getenv("KARON_ZOSMF_USER"),
+			Password:           os.Getenv("KARON_ZOSMF_PASSWORD"),
+			Token:              os.Getenv("KARON_ZOSMF_TOKEN"),
+			InsecureSkipVerify: strings.EqualFold(os.Getenv("KARON_ZOSMF_INSECURE"), "true") || os.Getenv("KARON_ZOSMF_INSECURE") == "1",
+			App:                zosApp,
+		}
+		cfg.ZOSMFTargets = append(cfg.ZOSMFTargets, target)
+	}
+	if strings.EqualFold(os.Getenv("KARON_ZOSMF_ONLY"), "true") || os.Getenv("KARON_ZOSMF_ONLY") == "1" {
+		cfg.ZOSMFOnly = true
 	}
 
 	if cfg.Interval <= 0 {

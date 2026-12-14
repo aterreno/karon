@@ -117,7 +117,61 @@ var eolCatalog = map[string]eolProduct{
 			{cycle: "1.28", eolDate: "2027-04-30"},
 		},
 	},
+	// Mainframe & Enterprise Middleware (IBM Z / z/OS)
+	"cics": {
+		latest: "6.2",
+		cycles: []eolCycle{
+			{cycle: "5.4", eolDate: "2022-12-31"},
+			{cycle: "5.5", eolDate: "2024-12-31"},
+			{cycle: "5.6", eolDate: "2025-12-31"},
+			{cycle: "6.1", eolDate: "2027-06-30"},
+			{cycle: "6.2", eolDate: "2029-06-30"},
+		},
+	},
+	"cobol": {
+		latest: "6.4",
+		cycles: []eolCycle{
+			{cycle: "4.2", eolDate: "2022-04-30"},
+			{cycle: "6.1", eolDate: "2022-09-30"},
+			{cycle: "6.2", eolDate: "2024-09-30"},
+			{cycle: "6.3", eolDate: "2026-09-30"},
+			{cycle: "6.4", eolDate: "2028-09-30"},
+		},
+	},
+	"db2": {
+		latest: "13",
+		cycles: []eolCycle{
+			{cycle: "11", eolDate: "2021-03-31"},
+			{cycle: "12", eolDate: "2026-09-30"},
+			{cycle: "13", eolDate: "2029-09-30"},
+		},
+	},
+	"ibm-mq": {
+		latest: "9.4 LTS",
+		cycles: []eolCycle{
+			{cycle: "9.1", eolDate: "2023-09-30"},
+			{cycle: "9.2", eolDate: "2025-09-30"},
+			{cycle: "9.3", eolDate: "2027-09-30"},
+			{cycle: "9.4", eolDate: "2029-09-30"},
+		},
+	},
 	// Operating Systems
+	"zos": {
+		latest: "3.1",
+		cycles: []eolCycle{
+			{cycle: "2.3", eolDate: "2022-09-30"},
+			{cycle: "2.4", eolDate: "2024-09-30"},
+			{cycle: "2.5", eolDate: "2026-09-30"},
+			{cycle: "3.1", eolDate: "2028-09-30"},
+		},
+	},
+	"sles": {
+		latest: "15",
+		cycles: []eolCycle{
+			{cycle: "12", eolDate: "2024-10-31"},
+			{cycle: "15", eolDate: "2028-07-31"},
+		},
+	},
 	"ubuntu": {
 		latest: "24.04 LTS",
 		cycles: []eolCycle{
@@ -163,9 +217,12 @@ var reMajorMinor = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?`)
 // EvaluateRuntimeEOL checks whether a discovered runtime+version is EOL, approaching EOL, or supported.
 func EvaluateRuntimeEOL(runtimeName, version string, now time.Time) EOLInfo {
 	key := strings.ToLower(strings.TrimSpace(runtimeName))
-	if key == "kotlin" {
+	switch key {
+	case "kotlin":
 		// Kotlin runs on the JVM; runtime_version holds the JVM version
 		key = "java"
+	case "ibm mq", "mq":
+		key = "ibm-mq"
 	}
 	return evaluateProductEOL(key, version, now)
 }
@@ -182,6 +239,10 @@ func EvaluateOSEOL(distro, version string, now time.Time) EOLInfo {
 		key = "debian"
 	case strings.Contains(key, "alpine"):
 		key = "alpine"
+	case strings.Contains(key, "z/os") || key == "zos" || strings.Contains(key, "ibm z/os"):
+		key = "zos"
+	case strings.Contains(key, "sles") || strings.Contains(key, "suse"):
+		key = "sles"
 	}
 	return evaluateProductEOL(key, version, now)
 }

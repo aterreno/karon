@@ -86,6 +86,22 @@ chmod +x /usr/local/bin/karon-agent
 kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
 # Runs read-only hostPID discovery across every cluster node`,
   },
+  {
+    id: 'mainframe',
+    label: 'IBM Z / Mainframe',
+    cmd: `# 1. Linux on IBM Z / LinuxONE / z/VM (s390x static zero-glibc binary):
+curl -fsSL -o /usr/local/bin/karon-agent \\
+  ${GITHUB_URL}/releases/latest/download/karon-agent-linux-s390x
+chmod +x /usr/local/bin/karon-agent
+/usr/local/bin/karon-agent --once --server=https://karon.internal:8080 --app=core-zlinux --env=prod
+
+# 2. Classic IBM z/OS (CICS, COBOL, Db2, MQ, USS Liberty) — agentless via z/OSMF / Zowe REST API:
+karon-agent --zosmf-only --zosmf-url=https://zosmf.corp.internal:10443 \\
+  --server=https://karon.internal:8080 --app=core-ledger-cics --env=prod
+
+# 3. Try it locally on macOS (Docker QEMU s390x + z/OSMF emulator):
+make mainframe-lab`,
+  },
 ];
 
 export function LandingPage({ overview, onLaunchDemo }: Props) {
@@ -176,11 +192,12 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
               </h1>
 
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-400">
-                Every growing organization has forgotten VMs, legacy monoliths, end-of-life runtimes, and unowned
-                services that static repo scanners never see. <strong className="text-slate-200">Karon</strong> runs as
-                a lightweight read-only daemon across Kubernetes, Docker, VMware, and bare metal — mapping live
-                processes, exact runtime versions, <strong className="text-amber-300">served folders</strong>,
-                deployment age, EOL status, and CycloneDX 1.5 SBOMs, joined automatically with{' '}
+                Every growing organization has forgotten VMs, legacy monoliths, mainframes, end-of-life runtimes, and
+                unowned services that static repo scanners never see. <strong className="text-slate-200">Karon</strong>{' '}
+                runs as a lightweight read-only daemon across Kubernetes, Docker, VMware, bare metal, and{' '}
+                <strong className="text-indigo-300">IBM Z (s390x &amp; z/OSMF)</strong> — mapping live processes, exact
+                runtime versions, <strong className="text-amber-300">served folders</strong>, deployment age, EOL
+                status, and CycloneDX 1.5 SBOMs, joined automatically with{' '}
                 <strong className="text-slate-200">OSV.dev</strong> &amp;{' '}
                 <strong className="text-slate-200">Anchore Grype</strong>.
               </p>
@@ -395,6 +412,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   'Ruby',
                   'PHP',
                   'Nginx / Envoy',
+                  'CICS / COBOL / Db2 / MQ',
+                  'WebSphere Liberty (z/OS)',
                 ].map((tag) => (
                   <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
                     {tag}
@@ -413,10 +432,13 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   'VMware ESXi / vSphere',
                   'AWS / GCP / Azure VMs',
                   'Bare Metal Linux',
+                  'IBM Z / LinuxONE (s390x)',
+                  'IBM z/OS (z/OSMF / Zowe)',
+                  'IBM Power (ppc64le)',
                   'macOS (local dev)',
                   'Debian / Ubuntu (dpkg)',
                   'Alpine (apk)',
-                  'RHEL / Rocky (rpm)',
+                  'RHEL / SLES (rpm)',
                 ].map((tag) => (
                   <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
                     {tag}
@@ -471,8 +493,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
             <div className="mt-14 rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/40 p-8 text-center">
               <h3 className="text-xl font-bold text-white">Explore the Live Karon Console</h3>
               <p className="mt-2 text-sm text-slate-300">
-                Inspect sample Kubernetes, VMware, Docker, and bare-metal workloads, search libraries across the org,
-                export CycloneDX SBOMs, and sync live OSV.dev CVEs.
+                Inspect sample Kubernetes, VMware, Docker, bare-metal, and IBM Z mainframe workloads, search libraries
+                across the org, export CycloneDX SBOMs, and sync live OSV.dev CVEs.
               </p>
               <button
                 onClick={() => onLaunchDemo('overview')}

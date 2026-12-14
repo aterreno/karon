@@ -39,6 +39,8 @@ ARCH_RAW="$(uname -m)"
 case "$ARCH_RAW" in
   x86_64|amd64) ARCH="amd64" ;;
   aarch64|arm64) ARCH="arm64" ;;
+  s390x) ARCH="s390x" ;;
+  ppc64le) ARCH="ppc64le" ;;
   *)
     echo "ERROR: Unsupported architecture: $ARCH_RAW" >&2
     exit 1

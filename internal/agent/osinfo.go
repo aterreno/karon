@@ -136,6 +136,15 @@ func parseMacOSInfo(info *model.HostInfo) {
 }
 
 func detectPlatform(info *model.HostInfo) {
+	// Optional explicit operator override (useful for custom hypervisors or mainframe LPAR labels)
+	if forced := strings.TrimSpace(os.Getenv("KARON_PLATFORM")); forced != "" {
+		info.Platform = strings.ToLower(forced)
+		if info.Platform == "docker" || info.Platform == "kubernetes" {
+			info.ContainerID = detectContainerID()
+		}
+		return
+	}
+
 	// 1. Kubernetes detection
 	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
 		info.Platform = "kubernetes"
@@ -171,7 +180,23 @@ func detectPlatform(info *model.HostInfo) {
 		return
 	}
 
-	// 3. VMware / Cloud / Hypervisor via DMI sysfs on Linux
+	// 3. IBM Z / LinuxONE / z/VM detection via /proc/sysinfo (s390x does not expose /sys/class/dmi)
+	if runtime.GOARCH == "s390x" {
+		if b, err := os.ReadFile("/proc/sysinfo"); err == nil {
+			if plat := parseS390xSysinfo(string(b)); plat != "" {
+				info.Platform = plat
+				return
+			}
+		}
+		info.Platform = "ibm-z"
+		return
+	}
+	if runtime.GOARCH == "ppc64le" || runtime.GOARCH == "ppc64" {
+		info.Platform = "ibm-power"
+		return
+	}
+
+	// 4. VMware / Cloud / Hypervisor via DMI sysfs on Linux
 	dmiFiles := []string{
 		"/sys/class/dmi/id/sys_vendor",
 		"/sys/class/dmi/id/product_name",
@@ -199,6 +224,21 @@ func detectPlatform(info *model.HostInfo) {
 	default:
 		info.Platform = "bare-metal"
 	}
+}
+
+// parseS390xSysinfo inspects Linux on IBM Z /proc/sysinfo to distinguish z/VM guests from bare LPAR / LinuxONE.
+func parseS390xSysinfo(content string) string {
+	lower := strings.ToLower(content)
+	if strings.Contains(lower, "z/vm") {
+		return "ibm-zvm"
+	}
+	if strings.Contains(lower, "kvm") {
+		return "ibm-z"
+	}
+	if strings.Contains(lower, "lpar name") || strings.Contains(lower, "manufacturer:         ibm") || strings.Contains(lower, "manufacturer: ibm") {
+		return "ibm-z"
+	}
+	return ""
 }
 
 func detectContainerID() string {

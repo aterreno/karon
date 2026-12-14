@@ -1,0 +1,39 @@
+# Real IBM Z (s390x) Linux container running under Docker QEMU binfmt emulation on macOS / x86_64 / arm64
+FROM --platform=linux/s390x alpine:3.21
+
+RUN apk add --no-cache python3 ca-certificates
+
+# Install a realistic Linux-on-IBM-Z workload with backdated deployment timestamp & real PyPI manifest
+RUN mkdir -p /opt/zlinux-inventory-svc
+RUN cat <<'EOF' > /opt/zlinux-inventory-svc/server.py
+import http.server
+import socketserver
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok from IBM Z s390x\n")
+    def log_message(self, *args):
+        pass
+
+socketserver.TCPServer(("0.0.0.0", 19090), Handler).serve_forever()
+EOF
+
+RUN cat <<'EOF' > /opt/zlinux-inventory-svc/requirements.txt
+flask==2.2.5
+jinja2==3.1.2
+cryptography==41.0.4
+EOF
+
+# Backdate deployment artifact to 2022 so Legacy & EOL Radar highlights artifact age
+RUN touch -d "2022-05-14 09:00:00" /opt/zlinux-inventory-svc /opt/zlinux-inventory-svc/server.py /opt/zlinux-inventory-svc/requirements.txt
+
+# Copy our real compiled IBM Z s390x static Go binary
+COPY bin/karon-agent-linux-s390x /usr/local/bin/karon-agent
+RUN chmod +x /usr/local/bin/karon-agent
+
+COPY testenv/mainframe-lab/entrypoint-s390x.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]
