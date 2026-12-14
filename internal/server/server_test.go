@@ -318,3 +318,49 @@ func TestMultiAppHostAttributionAndStaleReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestAllSeededAppsHaveNonNullArrays(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	if err := SeedDemoData(ctx, store); err != nil {
+		t.Fatalf("seed demo data: %v", err)
+	}
+
+	srv := NewServer(store, NewCVEEnricher(store), "", "")
+
+	// Fetch every seeded app and verify /api/v1/apps/{id} never returns null arrays
+	listRec := httptest.NewRecorder()
+	srv.ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/api/v1/apps", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/apps returned %d", listRec.Code)
+	}
+	var apps []AppSummary
+	if err := json.Unmarshal(listRec.Body.Bytes(), &apps); err != nil {
+		t.Fatalf("decode apps: %v", err)
+	}
+	if len(apps) < 10 {
+		t.Fatalf("expected >=10 seeded apps, got %d", len(apps))
+	}
+
+	for _, a := range apps {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/apps/"+a.ID, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/apps/%s returned %d", a.ID, rec.Code)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("decode app detail %s: %v", a.ID, err)
+		}
+		for _, field := range []string{"hosts", "processes", "components", "vulnerabilities"} {
+			if _, ok := raw[field].([]any); !ok {
+				t.Errorf("app %s: field %q is %T (%v), want JSON array []", a.ID, field, raw[field], raw[field])
+			}
+		}
+	}
+}

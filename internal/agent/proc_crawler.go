@@ -229,6 +229,15 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 	// 7. Common Web Servers / Reverse Proxies / Databases
 	case exeBase == "nginx" || baseName == "nginx":
 		c.inspectSimpleService(pi, "nginx", "-v", args)
+		if root := detectWebServerRoot("nginx", args); root != "" {
+			pi.ServedDir = root
+		}
+		return pi
+	case exeBase == "httpd" || exeBase == "apache2" || baseName == "httpd" || baseName == "apache2":
+		c.inspectSimpleService(pi, "apache", "-v", args)
+		if root := detectWebServerRoot("apache", args); root != "" {
+			pi.ServedDir = root
+		}
 		return pi
 	case exeBase == "postgres" || exeBase == "postgresql" || baseName == "postgres":
 		c.inspectSimpleService(pi, "postgres", "--version", args)

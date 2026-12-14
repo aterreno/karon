@@ -212,6 +212,15 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 			for _, c := range dirComps {
 				addComp(c)
 			}
+			// Always inspect static frontend bundles, JS/CSS version banners, and HTML CDN <script> tags
+			for _, c := range extractFrontendBundleDeps(accessDir) {
+				for i := range c.Properties {
+					if c.Properties[i].Name == "karon:source_dir" {
+						c.Properties[i].Value = dir
+					}
+				}
+				addComp(c)
+			}
 		}
 	}
 
@@ -342,9 +351,13 @@ func extractGoBinaryDeps(exePath, sourceDir string) []model.CycloneDXComponent {
 func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 	var comps []model.CycloneDXComponent
 
-	// Node.js: prefer package-lock.json, fall back to package.json
+	// Node.js / Frontend: prefer lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml), fall back to package.json
 	if lockPath := filepath.Join(accessDir, "package-lock.json"); fileExists(lockPath) {
 		comps = append(comps, extractPackageLock(lockPath, logicalDir)...)
+	} else if yarnPath := filepath.Join(accessDir, "yarn.lock"); fileExists(yarnPath) {
+		comps = append(comps, parseYarnLock(yarnPath, logicalDir)...)
+	} else if pnpmPath := filepath.Join(accessDir, "pnpm-lock.yaml"); fileExists(pnpmPath) {
+		comps = append(comps, parsePnpmLock(pnpmPath, logicalDir)...)
 	} else if pkgPath := filepath.Join(accessDir, "package.json"); fileExists(pkgPath) {
 		comps = append(comps, extractPackageJSON(pkgPath, logicalDir)...)
 	}

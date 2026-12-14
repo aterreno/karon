@@ -33,6 +33,7 @@ import { LandscapeMapPage } from './components/LandscapeMapPage';
 import { VulnerabilitiesPage } from './components/VulnerabilitiesPage';
 import { ComponentsPage } from './components/ComponentsPage';
 import { HostsPage } from './components/HostsPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 type Tab = 'overview' | 'map' | 'legacy' | 'apps' | 'runtimes' | 'vulnerabilities' | 'components' | 'hosts';
 
@@ -276,43 +277,50 @@ export default function App() {
         </div>
 
         <main className="flex-1 p-6">
-          {error && (
-            <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200">
-              Could not reach karon-server API: {error}
-            </div>
-          )}
+          <ErrorBoundary
+            onReset={() => {
+              setSelectedAppId(null);
+              setTab('overview');
+            }}
+          >
+            {error && (
+              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200">
+                Could not reach karon-server API: {error}
+              </div>
+            )}
 
-          {tab === 'overview' && overview && (
-            <OverviewPage
-              data={overview}
-              onSelectApp={openApp}
-              onNavigate={(t) => {
-                setTab(t as Tab);
-                setSelectedAppId(null);
-              }}
-            />
-          )}
+            {tab === 'overview' && overview && (
+              <OverviewPage
+                data={overview}
+                onSelectApp={openApp}
+                onNavigate={(t) => {
+                  setTab(t as Tab);
+                  setSelectedAppId(null);
+                }}
+              />
+            )}
 
-          {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
+            {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
 
-          {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
+            {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
 
-          {tab === 'apps' &&
-            (selectedAppId ? (
-              <AppDetailPage appId={selectedAppId} onBack={() => setSelectedAppId(null)} />
-            ) : (
-              <AppsPage apps={apps} onSelectApp={openApp} />
-            ))}
+            {tab === 'apps' &&
+              (selectedAppId ? (
+                <AppDetailPage appId={selectedAppId} onBack={() => setSelectedAppId(null)} />
+              ) : (
+                <AppsPage apps={apps} onSelectApp={openApp} />
+              ))}
 
-          {tab === 'runtimes' && <RuntimesPage rows={runtimes} onSelectApp={openApp} />}
+            {tab === 'runtimes' && <RuntimesPage rows={runtimes} onSelectApp={openApp} />}
 
-          {tab === 'vulnerabilities' && (
-            <VulnerabilitiesPage vulns={vulns} onSelectApp={openApp} />
-          )}
+            {tab === 'vulnerabilities' && (
+              <VulnerabilitiesPage vulns={vulns} onSelectApp={openApp} />
+            )}
 
-          {tab === 'components' && <ComponentsPage onSelectApp={openApp} />}
+            {tab === 'components' && <ComponentsPage onSelectApp={openApp} />}
 
-          {tab === 'hosts' && <HostsPage hosts={hosts} />}
+            {tab === 'hosts' && <HostsPage hosts={hosts} />}
+          </ErrorBoundary>
         </main>
       </div>
     </div>

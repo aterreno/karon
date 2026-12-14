@@ -1,0 +1,363 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import App from '../App';
+
+const appsList = [
+  {
+    id: 'order-fulfilment-api::prod',
+    name: 'order-fulfilment-api',
+    environment: 'prod',
+    team: 'fulfilment-eng',
+    owner: 'elena@example.org',
+    business_unit: 'Commerce Platform',
+    criticality: 'tier-1',
+    tags: {},
+    last_seen_at: '2026-12-14T12:00:00Z',
+    host_count: 1,
+    process_count: 1,
+    component_count: 2,
+    runtimes: ['kotlin 21.0.5'],
+    platforms: ['kubernetes'],
+    vuln_counts: { CRITICAL: 1, HIGH: 0, MEDIUM: 0, LOW: 0 },
+    has_eol: false,
+    has_shadow: false,
+    oldest_artifact_days: 14,
+  },
+  {
+    id: 'azure-billing-functions::prod',
+    name: 'azure-billing-functions',
+    environment: 'prod',
+    team: 'finance-platform',
+    owner: 'hannah@example.org',
+    business_unit: 'Operations & Logistics',
+    criticality: 'tier-2',
+    tags: {},
+    last_seen_at: '2026-12-14T12:00:00Z',
+    host_count: 1,
+    process_count: 1,
+    component_count: 1,
+    runtimes: ['dotnet 6.0'],
+    platforms: ['azure-functions'],
+    vuln_counts: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 },
+    has_eol: true,
+    has_shadow: false,
+    oldest_artifact_days: 1110,
+  },
+  {
+    id: 'partner-portal-spa::prod',
+    name: 'partner-portal-spa',
+    environment: 'prod',
+    team: 'digital-experience',
+    owner: 'priya@example.org',
+    business_unit: 'Digital Channels',
+    criticality: 'tier-1',
+    tags: {},
+    last_seen_at: '2026-12-14T12:00:00Z',
+    host_count: 1,
+    process_count: 1,
+    component_count: 3,
+    runtimes: ['nginx 1.24.0'],
+    platforms: ['vmware'],
+    vuln_counts: { CRITICAL: 0, HIGH: 1, MEDIUM: 0, LOW: 0 },
+    has_eol: true,
+    has_shadow: false,
+    oldest_artifact_days: 1200,
+  },
+];
+
+const overviewPayload = {
+  server_version: '0.3.0',
+  total_apps: 3,
+  total_hosts: 3,
+  total_processes: 3,
+  total_components: 6,
+  total_vuln_instances: 2,
+  unique_cves: 2,
+  eol_processes: 2,
+  eol_hosts: 1,
+  shadow_processes: 0,
+  legacy_processes: 2,
+  severity_counts: { CRITICAL: 1, HIGH: 1, MEDIUM: 0, LOW: 0, UNKNOWN: 0 },
+  runtime_breakdown: [
+    { label: 'kotlin 21.0.5', count: 1 },
+    { label: 'dotnet 6.0', count: 1 },
+    { label: 'nginx 1.24.0', count: 1 },
+  ],
+  os_breakdown: [
+    { label: 'Alpine Linux 3.21.2', count: 1 },
+    { label: 'Azure Functions / App Service UK South', count: 1 },
+  ],
+  platform_breakdown: [
+    { label: 'kubernetes', count: 1 },
+    { label: 'azure-functions', count: 1 },
+    { label: 'vmware', count: 1 },
+  ],
+  env_breakdown: [{ label: 'prod', count: 3 }],
+  top_vulnerable_apps: appsList,
+};
+
+const hostsPayload = [
+  {
+    id: 'k8s-pod-1',
+    hostname: 'order-fulfilment-pod',
+    os: 'linux',
+    os_name: 'Alpine Linux',
+    os_version: '3.21.2',
+    os_distro: 'alpine',
+    kernel_version: '6.6.32',
+    arch: 'amd64',
+    platform: 'kubernetes',
+    ip_addresses: ['10.0.0.1'],
+    cpus: 4,
+    memory_mb: 8192,
+    app_count: 1,
+    process_count: 1,
+    vuln_count: 1,
+    runtimes: ['kotlin 21.0.5'],
+    last_seen_at: '2026-12-14T12:00:00Z',
+  },
+  {
+    id: 'azure-sub-1',
+    hostname: 'azure-functions-00001111',
+    os: 'linux',
+    os_name: 'Azure Functions / App Service',
+    os_version: 'UK South',
+    os_distro: 'azure',
+    kernel_version: 'serverless',
+    arch: 'serverless',
+    platform: 'azure-functions',
+    ip_addresses: [],
+    cpus: 0,
+    memory_mb: 0,
+    app_count: 1,
+    process_count: 1,
+    vuln_count: 0,
+    runtimes: ['dotnet 6.0'],
+    last_seen_at: '2026-12-14T12:00:00Z',
+  },
+];
+
+const componentsPayload = [
+  {
+    id: 1,
+    app_id: 'partner-portal-spa::prod',
+    app_name: 'partner-portal-spa',
+    environment: 'prod',
+    host_id: 'vmw-spa-01',
+    hostname: 'vmw-portal-01',
+    type: 'library',
+    name: 'jquery',
+    version: '3.4.1',
+    purl: 'pkg:npm/jquery@3.4.1',
+    ecosystem: 'npm',
+    source_dir: '/var/www/partner-portal/dist',
+    scanner: 'native-frontend',
+    vuln_count: 1,
+    max_severity: 'MEDIUM',
+  },
+];
+
+const vulnsPayload = [
+  {
+    id: 'CVE-2020-11022',
+    aliases: ['GHSA-gxr4-xjj5-5px2'],
+    severity: 'MEDIUM',
+    cvss_score: 6.1,
+    summary: 'jQuery XSS vulnerability in htmlPrefilter',
+    details: 'jQuery prior to 3.5.0 allows XSS.',
+    references: ['https://nvd.nist.gov/vuln/detail/CVE-2020-11022'],
+    published_at: '2020-04-29T00:00:00Z',
+    source: 'osv.dev',
+    affected_apps: 1,
+    affected_hosts: 1,
+    blast_radius: [
+      {
+        app_id: 'partner-portal-spa::prod',
+        app_name: 'partner-portal-spa',
+        environment: 'prod',
+        team: 'digital-experience',
+        host_id: 'vmw-spa-01',
+        hostname: 'vmw-portal-01',
+        platform: 'vmware',
+        package_name: 'jquery',
+        installed_version: '3.4.1',
+        fixed_version: '3.5.0',
+        ecosystem: 'npm',
+        source_dir: '/var/www/partner-portal/dist',
+        purl: 'pkg:npm/jquery@3.4.1',
+      },
+    ],
+  },
+];
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const ok = (data: unknown) =>
+        new Response(JSON.stringify(data), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url.includes('/api/v1/overview')) return ok(overviewPayload);
+      if (url.includes('/api/v1/apps/azure-billing-functions')) {
+        return ok({
+          app: appsList[1],
+          hosts: [hostsPayload[1]],
+          processes: [
+            {
+              id: 2,
+              app_id: 'azure-billing-functions::prod',
+              app_name: 'azure-billing-functions',
+              environment: 'prod',
+              host_id: 'azure-sub-1',
+              hostname: 'azure-functions-00001111',
+              platform: 'azure-functions',
+              os_name: 'Azure Functions / App Service',
+              pid: 5001,
+              user: 'azure-app',
+              name: 'func-invoice-sync',
+              exe: 'DOTNET-ISOLATED|6.0',
+              cmdline: 'azure:func-invoice-sync',
+              cwd: '/subscriptions/00001111/sites/func-invoice-sync',
+              served_dir: '/subscriptions/00001111/sites/func-invoice-sync',
+              entrypoint: 'func-invoice-sync.azurewebsites.net',
+              runtime: 'dotnet',
+              runtime_version: '6.0',
+              runtime_detail: 'Azure Functions (DOTNET-ISOLATED|6.0)',
+              framework: 'Azure Functions',
+              listening_ports: [],
+              memory_rss_mb: 0,
+              last_seen_at: '2026-12-14T12:00:00Z',
+            },
+          ],
+          components: [],
+          vulnerabilities: [],
+        });
+      }
+      if (url.includes('/api/v1/apps/partner-portal-spa')) {
+        return ok({
+          app: appsList[2],
+          hosts: [hostsPayload[0]],
+          processes: [],
+          components: componentsPayload,
+          vulnerabilities: vulnsPayload,
+        });
+      }
+      if (url.includes('/api/v1/apps/')) {
+        return ok({
+          app: appsList[0],
+          hosts: [hostsPayload[0]],
+          processes: [],
+          components: componentsPayload,
+          vulnerabilities: vulnsPayload,
+        });
+      }
+      if (url.includes('/api/v1/apps')) return ok(appsList);
+      if (url.includes('/api/v1/runtimes')) return ok([]);
+      if (url.includes('/api/v1/legacy')) return ok([]);
+      if (url.includes('/api/v1/hosts')) return ok(hostsPayload);
+      if (url.includes('/api/v1/components')) return ok(componentsPayload);
+      if (url.includes('/api/v1/vulnerabilities/sync')) return ok({ matched: 2 });
+      if (url.includes('/api/v1/vulnerabilities/status'))
+        return ok({ syncing: false, grype_available: false, osv_enabled: true, last_match_count: 2 });
+      if (url.includes('/api/v1/vulnerabilities')) return ok(vulnsPayload);
+      return ok({});
+    })
+  );
+});
+
+describe('End-to-End Karon UI Flows', () => {
+  it('switches across all Landing Page Quick Start tabs and shows live server version', async () => {
+    window.history.pushState({}, '', '/');
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/v0\.3\.0 · Apache-2\.0/)).toBeInTheDocument();
+    });
+
+    for (const label of [
+      'Docker (Public GHCR)',
+      'Kubernetes (EKS/GKE/AKS)',
+      'AWS / GCP / Azure Serverless',
+      'Bare Metal / VMware (Legacy)',
+      'IBM Z / Mainframe & COBOL',
+      'vCenter / AIX / Kernel 2.6',
+    ]) {
+      fireEvent.click(screen.getByText(label));
+    }
+    expect(screen.getByText(/karon-legacy-probe\.sh/)).toBeInTheDocument();
+  });
+
+  it('drills into Applications -> azure-billing-functions -> all 4 sub-tabs -> Back -> partner-portal-spa', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // Navigate to Applications tab
+    fireEvent.click(screen.getAllByText('Applications')[0]);
+    await waitFor(() => screen.getByText('azure-billing-functions'));
+
+    // Click azure-billing-functions (0 CVEs)
+    fireEvent.click(screen.getByText('azure-billing-functions'));
+    await waitFor(() => {
+      expect(screen.getByText('Application Deep Dive')).toBeInTheDocument();
+      expect(screen.getByText('Live Processes & Folders (1)')).toBeInTheDocument();
+      expect(screen.getByText('Vulnerabilities (0)')).toBeInTheDocument();
+    });
+
+    // Click through all 4 sub-tabs
+    fireEvent.click(screen.getByText('Vulnerabilities (0)'));
+    await waitFor(() => {
+      expect(screen.getByText(/No known CVEs matched/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('SBOM Components (0)'));
+    fireEvent.click(screen.getByText('Hosts & OS (1)'));
+    await waitFor(() => {
+      expect(screen.getByText('azure-functions-00001111')).toBeInTheDocument();
+    });
+
+    // Navigate back and open partner-portal-spa (with frontend jQuery CVE)
+    fireEvent.click(screen.getByText('Back to Applications'));
+    await waitFor(() => screen.getByText('partner-portal-spa'));
+
+    fireEvent.click(screen.getByText('partner-portal-spa'));
+    await waitFor(() => {
+      expect(screen.getByText('Vulnerabilities (1)')).toBeInTheDocument();
+      expect(screen.getByText('SBOM Components (1)')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('SBOM Components (1)'));
+    await waitFor(() => {
+      expect(screen.getByText('jquery')).toBeInTheDocument();
+      expect(screen.getByText('3.4.1')).toBeInTheDocument();
+    });
+  });
+
+  it('navigates Libraries (SBOM), Hosts & OS, and triggers CVE sync cleanly', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // Libraries tab shows frontend jquery component
+    fireEvent.click(screen.getAllByText('Libraries (SBOM)')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('jquery')).toBeInTheDocument();
+      expect(screen.getByText('/var/www/partner-portal/dist')).toBeInTheDocument();
+    });
+
+    // Hosts & OS tab
+    fireEvent.click(screen.getAllByText('Hosts & OS')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('order-fulfilment-pod')).toBeInTheDocument();
+      expect(screen.getByText('azure-functions-00001111')).toBeInTheDocument();
+    });
+
+    // Sync CVEs button
+    fireEvent.click(screen.getByText('Sync CVEs'));
+    await waitFor(() => {
+      expect(screen.getByText(/Synced OSV\.dev CVEs \(2 matches\)/)).toBeInTheDocument();
+    });
+  });
+});

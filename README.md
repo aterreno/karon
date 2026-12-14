@@ -72,9 +72,10 @@ flowchart LR
   - **Linux on IBM Z (`s390x`) & IBM AIX (`ppc64`)**: Native static binaries with `/proc/sysinfo`, `oslevel -s`, `lslpp -Lc`, and ELF/maps COBOL discovery.
   - **Agentless Enterprise Collectors**: Polls **IBM z/OS** (CICS, COBOL, Db2, IBM MQ, WebSphere Liberty via z/OSMF / Zowe) and **VMware vCenter / ESXi 6.0–8.0** (vSphere REST API) with zero software installed on hypervisors or LPARs.
   - **Ultra-Legacy POSIX Probe** (`scripts/karon-legacy-probe.sh`): Zero-dependency `/bin/sh` probe for Linux kernel 2.6.x (SLES 10, openSUSE 11.1, RHEL 5/6) and AIX 7.1 over SSH or cron.
-- **Standard CycloneDX 1.5 SBOMs** (`internal/agent/sbom.go`):
+- **Standard CycloneDX 1.5 SBOMs & Frontend Libraries** (`internal/agent/sbom.go`, `internal/agent/frontend.go`):
   - Automatically invokes **Anchore Syft** on discovered served folders/JARs when installed (bundled in `deploy/Dockerfile.agent`).
-  - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`/`package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`).
+  - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`, AIX `lslpp`).
+  - **Static Frontend & SPA Library Scanner**: Automatically parses Nginx `root` and Apache `DocumentRoot` directives and scans served web directories for versioned `.js`/`.css` assets, minified license banners (`jQuery`, `React`, `AngularJS`, `Vue`, `Bootstrap`, `Lodash`, `Moment`, `DOMPurify`, `Chart.js`, `Handlebars`, `DataTables`), and HTML CDN `<script>`/`<link>` tags (`jsdelivr`, `unpkg`, `cdnjs`, `code.jquery.com`) — emitting standard `pkg:npm/...` PURLs matched live against OSV.dev & Grype.
 - **Vulnerability Enrichment & Org Blast Radius** (`internal/server/cve.go`):
   - Joins collected PURLs with **OSV.dev** (Batch API) and **Anchore Grype** (bundled in `deploy/Dockerfile.server`).
   - Visualizes blast radius in the Web UI: affected apps, environments, teams, hosts, served folders, and fixed package versions.
