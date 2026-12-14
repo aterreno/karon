@@ -31,6 +31,9 @@
      /         KARON — RUNTIME & CVE ATLAS            \
 ```
 
+[![CI](https://github.com/aterreno/karon/actions/workflows/ci.yml/badge.svg)](https://github.com/aterreno/karon/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-indigo.svg)](./LICENSE)
+
 **Karon** is a lightweight, open-source-powered discovery daemon (`karon-agent`), central inventory & CVE server (`karon-server`), and web dashboard that maps **what is actually running in production** across Kubernetes, Docker, VMware, cloud VMs, bare metal, and macOS — and joins that live tech landscape with open vulnerability data (**OSV.dev** & **Anchore Grype**).
 
 ---
@@ -156,3 +159,11 @@ This repository is pre-configured for **Antigravity Agentic SDLC**:
   - `add-runtime-detector` — Recipe for adding new runtime/framework detectors & SBOM extractors
 - **Lifecycle Hook (`.agents/hooks.json`)**:
   - `karon-safety-gate` (`PreToolUse` on `run_command`) guards against accidental destructive shell/git operations.
+
+---
+
+## License
+
+Copyright 2026 Antonio Terreno.
+
+Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for details.

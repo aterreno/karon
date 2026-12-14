@@ -474,7 +474,7 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
           <div className="flex items-center gap-2">
             <Radar className="h-4 w-4 text-indigo-400" />
             <span className="font-semibold text-slate-300">Karon</span>
-            <span>· Open-Source Runtime &amp; CVE Atlas</span>
+            <span>· Apache-2.0 · © 2026 Antonio Terreno</span>
           </div>
           <div className="flex items-center gap-5">
             <button onClick={() => onLaunchDemo('overview')} className="hover:text-slate-300">
