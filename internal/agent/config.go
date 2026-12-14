@@ -21,8 +21,10 @@ type Config struct {
 	AppMappings    []AppMapping    `yaml:"app_mappings"`
 	ZOSMFTargets   []ZOSMFTarget   `yaml:"zosmf_targets,omitempty"`
 	ZOSMFOnly      bool            `yaml:"zosmf_only,omitempty"`
-	VCenterTargets []VCenterTarget `yaml:"vcenter_targets,omitempty"`
-	VCenterOnly    bool            `yaml:"vcenter_only,omitempty"`
+	VCenterTargets   []VCenterTarget   `yaml:"vcenter_targets,omitempty"`
+	VCenterOnly      bool              `yaml:"vcenter_only,omitempty"`
+	AWSLambdaTargets []AWSLambdaTarget `yaml:"aws_lambda_targets,omitempty"`
+	AWSLambdaOnly    bool              `yaml:"aws_lambda_only,omitempty"`
 }
 
 // ZOSMFTarget configures agentless remote discovery of an IBM z/OS LPAR via z/OSMF or Zowe REST APIs.
@@ -163,6 +165,22 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if strings.EqualFold(os.Getenv("KARON_VCENTER_ONLY"), "true") || os.Getenv("KARON_VCENTER_ONLY") == "1" {
 		cfg.VCenterOnly = true
+	}
+	if v := strings.TrimSpace(os.Getenv("KARON_AWS_LAMBDA_REGIONS")); v != "" {
+		for _, reg := range strings.Split(v, ",") {
+			reg = strings.TrimSpace(reg)
+			if reg == "" {
+				continue
+			}
+			cfg.AWSLambdaTargets = append(cfg.AWSLambdaTargets, AWSLambdaTarget{
+				Region:      reg,
+				EndpointURL: os.Getenv("KARON_AWS_LAMBDA_ENDPOINT"),
+				App:         cfg.App,
+			})
+		}
+	}
+	if strings.EqualFold(os.Getenv("KARON_AWS_LAMBDA_ONLY"), "true") || os.Getenv("KARON_AWS_LAMBDA_ONLY") == "1" {
+		cfg.AWSLambdaOnly = true
 	}
 
 	if cfg.Interval <= 0 {

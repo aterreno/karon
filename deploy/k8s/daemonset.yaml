@@ -1,4 +1,18 @@
 apiVersion: v1
+kind: Namespace
+metadata:
+  name: karon-system
+  labels:
+    # hostPID requires privileged Pod Security Admission on Kubernetes 1.25+
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: karon-agent
+  namespace: karon-system
+---
+apiVersion: v1
 kind: ConfigMap
 metadata:
   name: karon-agent-config
@@ -33,10 +47,15 @@ spec:
       labels:
         app: karon-agent
     spec:
+      serviceAccountName: karon-agent
       hostPID: true
+      tolerations:
+        # Run on control-plane, spot, and dedicated workload nodes as well
+        - operator: Exists
       containers:
         - name: karon-agent
-          image: karon-agent:latest
+          image: ghcr.io/aterreno/karon-agent:latest
+          imagePullPolicy: Always
           args:
             - "--config=/etc/karon/agent.yaml"
           env:
@@ -52,22 +71,33 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # Optional: uncomment after creating Secret karon-agent-auth
+            # - name: KARON_API_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: karon-agent-auth
+            #       key: api-key
           securityContext:
             readOnlyRootFilesystem: true
             capabilities:
+              drop:
+                - ALL
               add:
                 - SYS_PTRACE
+                - DAC_READ_SEARCH
           resources:
             requests:
-              cpu: 50m
-              memory: 64Mi
+              cpu: 25m
+              memory: 32Mi
             limits:
-              cpu: 250m
-              memory: 256Mi
+              cpu: 200m
+              memory: 192Mi
           volumeMounts:
             - name: config
               mountPath: /etc/karon
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
             - name: host-etc
               mountPath: /etc/os-release
               readOnly: true
@@ -75,6 +105,9 @@ spec:
         - name: config
           configMap:
             name: karon-agent-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
         - name: host-etc
           hostPath:
             path: /etc/os-release

@@ -48,6 +48,17 @@ app:
 #       business_unit: "Infrastructure & Cloud"
 #       criticality: "tier-1"
 
+# Optional: agentless AWS Lambda serverless discovery (uses AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)
+# aws_lambda_only: false
+# aws_lambda_targets:
+#   - region: "eu-west-2"
+#     app:
+#       name: "aws-serverless-eu-west-2"
+#       environment: "prod"
+#       team: "cloud-platform"
+#       business_unit: "Digital Channels"
+#       criticality: "tier-1"
+
 # Optional: map specific served folders or commands on a shared VM/host to distinct apps
 app_mappings:
   - path_prefix: "/opt/payments-api"

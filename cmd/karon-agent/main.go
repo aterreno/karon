@@ -39,6 +39,8 @@ func main() {
 		vcenterPassword = flag.String("vcenter-password", "", "Read-only VMware vCenter password")
 		vcenterOnly     = flag.Bool("vcenter-only", false, "Only poll configured vCenter targets (skip local host crawl)")
 		vcenterInsecure = flag.Bool("vcenter-insecure", false, "Skip TLS verification for internal vCenter certificates")
+		awsRegion       = flag.String("aws-region", "", "Optional AWS region to poll AWS Lambda functions agentlessly (e.g. eu-west-2)")
+		awsLambdaOnly   = flag.Bool("aws-lambda-only", false, "Only poll configured AWS Lambda targets (skip local host crawl)")
 		once            = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
 		dryRun          = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 	)
@@ -87,6 +89,15 @@ func main() {
 	if *vcenterOnly {
 		cfg.VCenterOnly = true
 	}
+	if *awsRegion != "" {
+		cfg.AWSLambdaTargets = append(cfg.AWSLambdaTargets, agent.AWSLambdaTarget{
+			Region: *awsRegion,
+			App:    cfg.App,
+		})
+	}
+	if *awsLambdaOnly {
+		cfg.AWSLambdaOnly = true
+	}
 
 	crawler := agent.NewProcessCrawler(cfg)
 	sbomCollector := agent.NewSBOMCollector(cfg)
@@ -118,7 +129,7 @@ func main() {
 			crawler.ResetCaches()
 		}
 
-		if !cfg.ZOSMFOnly && !cfg.VCenterOnly {
+		if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly {
 			log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
 
 			hostInfo := agent.CollectHostInfo()
@@ -171,6 +182,18 @@ func main() {
 			for _, snap := range snaps {
 				submitOrPrint(snap)
 			}
+		}
+
+		for _, target := range cfg.AWSLambdaTargets {
+			log.Printf("[karon-agent] polling AWS Lambda region=%s ...", target.Region)
+			snap, err := agent.CollectAWSLambda(ctx, target, agentVersion)
+			if err != nil {
+				log.Printf("[karon-agent] AWS Lambda poll error (%s): %v", target.Region, err)
+				continue
+			}
+			log.Printf("[karon-agent] discovered %d AWS Lambda functions in %s (%dms)",
+				len(snap.Processes), target.Region, snap.Scanner.DurationMS)
+			submitOrPrint(snap)
 		}
 
 		// Return transient scan buffers to the OS to keep idle RSS low

@@ -165,17 +165,36 @@ fly launch --copy-config --no-deploy
 fly deploy
 ```
 
+### Public Docker Images (Multi-Arch `amd64` + `arm64`)
+
+Pre-built public container images are published automatically to GitHub Container Registry:
+
+```bash
+# Run central karon-server (Web UI + SQLite + Anchore Grype) in 1 command:
+docker run -d --name karon-server -p 8080:8080 -e KARON_SEED_DEMO=true -e KARON_ENABLE_GRYPE=true \
+  ghcr.io/aterreno/karon-server:latest
+
+# Run read-only karon-agent (with Anchore Syft) against a host or cloud control plane:
+docker pull ghcr.io/aterreno/karon-agent:latest
+```
+
+### Deployment Guides (Kubernetes & All Major Clouds)
+
+- **Kubernetes Guide (EKS · GKE · AKS · OpenShift · kind)**: [docs/KUBERNETES.md](./docs/KUBERNETES.md) — covers `deploy/k8s/server.yaml`, `deploy/k8s/daemonset.yaml`, `hostPID` vs sidecar mode (GKE Autopilot / Fargate), and OpenShift SCCs.
+- **Multi-Cloud, Serverless & Hybrid Guide**: [docs/CLOUD_DEPLOYMENT.md](./docs/CLOUD_DEPLOYMENT.md) — covers **AWS** (EKS, ECS, EC2, **AWS Lambda**), **GCP** (GKE, Cloud Run, GCE), **Azure** (AKS, Container Apps, VMs), **VMware vCenter/ESXi**, **IBM AIX**, and **IBM Z**.
+
 ### Self-Hosted Infrastructure & Enterprise OS Matrix
 
 | Target OS / Platform | Deployment Mode | Command / Artifact |
 | :--- | :--- | :--- |
+| **Kubernetes (EKS · GKE · AKS · OpenShift)** | Read-only `hostPID` DaemonSet or Sidecar | `deploy/k8s/server.yaml` + `deploy/k8s/daemonset.yaml` (`ghcr.io/aterreno/karon-agent:latest`) |
+| **AWS Lambda** *(Serverless)* | **Agentless** SigV4 `ListFunctions` collector | `karon-agent --aws-lambda-only --aws-region=eu-west-2` |
 | **RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+, Debian, Alpine** | Static zero-CGO binary (`systemd` / `cron` / Ansible) | `scripts/install-agent.sh` or `karon-agent-linux-{amd64,arm64,s390x,ppc64le}` |
 | **VMware ESXi (6.0–8.0) & vCenter (6.5–8.0)** | **Agentless** read-only vSphere REST API | `karon-agent --vcenter-only --vcenter-url=https://vcenter...` |
 | **IBM AIX 7.2 / 7.3 (`ppc64`)** | Native Go binary (`oslevel` + `lslpp -Lc`) | `karon-agent-aix-ppc64` (`make build-aix`) |
 | **IBM Z / LinuxONE / z/VM (`s390x`)** | Static `s390x` binary (`/proc/sysinfo` + ELF COBOL) | `karon-agent-linux-s390x` |
 | **Classic IBM z/OS (CICS, COBOL, Db2, MQ)** | **Agentless** read-only z/OSMF / Zowe REST API | `karon-agent --zosmf-only --zosmf-url=https://zosmf...:10443` |
 | **Ultra-Legacy Linux (Kernel 2.6: SLES 10, openSUSE 11.1, RHEL 5/6) & AIX 7.1** | **Agentless SSH** or POSIX `/bin/sh` probe | `scripts/karon-legacy-probe.sh` |
-| **Kubernetes / OpenShift** | Read-only `hostPID: true` DaemonSet | `deploy/k8s/daemonset.yaml` |
 
 - **Legacy Bare Metal / VMware VMs (RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+, no git/Go/Docker/Syft required)**:
   - **One-line install** (auto-detects `amd64`/`arm64`/`s390x`/`ppc64le` and `systemd` vs zero-daemon `cron` mode):

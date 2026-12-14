@@ -57,16 +57,45 @@ make dev-lab         # karon-server + live Node, Python & Go services + karon-ag
   },
   {
     id: 'docker',
-    label: 'Docker Compose (Syft + Grype)',
-    cmd: `git clone ${GITHUB_URL}.git
-cd karon
-docker compose -f deploy/docker-compose.test.yml up --build
-# Runs real Alpine containers + Anchore Syft agent + Anchore Grype server`,
+    label: 'Docker (Public GHCR)',
+    cmd: `# Pull & run the public multi-arch karon-server image (Web UI + SQLite + Grype):
+docker run -d --name karon-server -p 8080:8080 \\
+  -e KARON_SEED_DEMO=true -e KARON_ENABLE_GRYPE=true \\
+  ghcr.io/aterreno/karon-server:latest
+
+# Or run the full local Syft + Grype lab from source:
+git clone ${GITHUB_URL}.git && cd karon
+docker compose -f deploy/docker-compose.test.yml up --build`,
+  },
+  {
+    id: 'k8s',
+    label: 'Kubernetes (EKS/GKE/AKS)',
+    cmd: `# 1. Deploy karon-server (5Gi PVC + Grype + Web UI) & read-only hostPID DaemonSet:
+kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/server.yaml
+kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
+
+# 2. Port-forward & open the console (works on EKS, GKE, AKS, OpenShift):
+kubectl -n karon-system port-forward svc/karon-server 8080:8080
+# Full guide (incl. GKE Autopilot / Fargate sidecar mode): docs/KUBERNETES.md`,
+  },
+  {
+    id: 'cloud',
+    label: 'AWS Lambda & Clouds',
+    cmd: `# Agentless AWS Lambda discovery across regions (catches EOL Node 18 / Python 3.8 + deployment age):
+docker run --rm \\
+  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\
+  -e KARON_SERVER_URL="https://karon.internal:8080" \\
+  -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\
+  -e KARON_AWS_LAMBDA_ONLY="true" \\
+  ghcr.io/aterreno/karon-agent:latest --once
+
+# Full AWS (EKS/ECS/EC2/Lambda), GCP (GKE/Cloud Run/GCE) & Azure (AKS/ACA/VMs) guide:
+# ${GITHUB_URL}/blob/main/docs/CLOUD_DEPLOYMENT.md`,
   },
   {
     id: 'legacy',
     label: 'Bare Metal / VMware (Legacy)',
-    cmd: `# One-line install on RHEL 6/7/8/9, CentOS 7, SLES 12/15, Ubuntu 18.04+ (auto-detects amd64/arm64/s390x/ppc64le):
+    cmd: `# One-line install on RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+ (amd64/arm64/s390x/ppc64le):
 curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \\
   sudo KARON_SERVER_URL="https://karon.internal:8080" \\
        KARON_APP_NAME="warehouse-erp" \\
@@ -78,14 +107,6 @@ curl -fsSL -o /usr/local/bin/karon-agent \\
   ${GITHUB_URL}/releases/latest/download/karon-agent-linux-amd64
 chmod +x /usr/local/bin/karon-agent
 /usr/local/bin/karon-agent --once --server=https://karon.internal:8080 --app=warehouse-erp --env=prod`,
-  },
-  {
-    id: 'k8s',
-    label: 'Kubernetes DaemonSet',
-    cmd: `kubectl create namespace karon-system
-kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
-# Runs read-only hostPID discovery across every cluster node
-# Local macOS test cluster (kind): make k8s-lab`,
   },
   {
     id: 'mainframe',
@@ -455,10 +476,11 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
               </div>
               <div className="mt-3 flex flex-wrap gap-2 font-mono text-xs">
                 {[
-                  'Kubernetes DaemonSet',
-                  'Docker Containers',
+                  'Kubernetes (EKS / GKE / AKS / OpenShift)',
+                  'Docker (Public GHCR Images)',
+                  'AWS Lambda (Serverless API)',
+                  'AWS / GCP / Azure VMs & Sidecars',
                   'VMware ESXi / vCenter (agentless)',
-                  'AWS / GCP / Azure VMs',
                   'RHEL / Oracle Linux / SLES (rpm)',
                   'Debian / Ubuntu (dpkg) · Alpine (apk)',
                   'IBM AIX 7.1 / 7.2 / 7.3 (ppc64)',
