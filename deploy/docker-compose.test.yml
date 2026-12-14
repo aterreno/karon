@@ -1,0 +1,68 @@
+# Full containerized local test lab:
+# Spins up real Linux Node.js & Python containers + karon-agent (with Syft) + karon-server (with Grype)
+# Usage: docker compose -f deploy/docker-compose.test.yml up --build
+
+services:
+  karon-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    ports:
+      - "8080:8080"
+    command:
+      - "--addr=:8080"
+      - "--db=/tmp/karon-lab.db"
+      - "--web-dir=/app/web"
+      - "--seed-demo"
+
+  demo-node-api:
+    image: node:20-alpine
+    working_dir: /srv/demo-node-api
+    volumes:
+      - ../testenv/apps/demo-node-api:/srv/demo-node-api:ro
+    command: ["node", "/srv/demo-node-api/server.js"]
+    environment:
+      PORT: "19001"
+
+  demo-python-svc:
+    image: python:3.11-alpine
+    working_dir: /srv/demo-python-svc
+    volumes:
+      - ../testenv/apps/demo-python-svc:/srv/demo-python-svc:ro
+    command: ["python3", "/srv/demo-python-svc/app.py"]
+    environment:
+      PORT: "19002"
+
+  karon-agent-node:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+    depends_on:
+      - karon-server
+      - demo-node-api
+    pid: "service:demo-node-api"
+    volumes:
+      - ../testenv/apps/demo-node-api:/srv/demo-node-api:ro
+    environment:
+      KARON_SERVER_URL: "http://karon-server:8080"
+      KARON_APP_NAME: "demo-node-api"
+      KARON_ENV: "docker-lab"
+      KARON_TEAM: "digital-channels"
+      KARON_INTERVAL: "30s"
+
+  karon-agent-python:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+    depends_on:
+      - karon-server
+      - demo-python-svc
+    pid: "service:demo-python-svc"
+    volumes:
+      - ../testenv/apps/demo-python-svc:/srv/demo-python-svc:ro
+    environment:
+      KARON_SERVER_URL: "http://karon-server:8080"
+      KARON_APP_NAME: "demo-python-svc"
+      KARON_ENV: "docker-lab"
+      KARON_TEAM: "risk-analytics"
+      KARON_INTERVAL: "30s"

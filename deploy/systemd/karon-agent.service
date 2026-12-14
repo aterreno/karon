@@ -1,0 +1,17 @@
+[Unit]
+Description=Karon Runtime & SBOM Discovery Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/karon-agent --config /etc/karon/agent.yaml
+Restart=always
+RestartSec=10
+# Needs read access to /proc/<pid> of application processes
+User=root
+NoNewPrivileges=true
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1144 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/toni/karon/internal/model"
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps SQLite persistence for Karon's tech landscape & CVE inventory.
+type Store struct {
+	db *sql.DB
+}
+
+func OpenStore(dbPath string) (*Store, error) {
+	dsn := dbPath
+	if !strings.Contains(dsn, "?") {
+		dsn += "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", dbPath, err)
+	}
+	db.SetMaxOpenConns(1) // SQLite serializes writes cleanly with single writer conn
+
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS apps (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		environment TEXT NOT NULL,
+		team TEXT NOT NULL DEFAULT '',
+		owner TEXT NOT NULL DEFAULT '',
+		business_unit TEXT NOT NULL DEFAULT '',
+		criticality TEXT NOT NULL DEFAULT 'tier-2',
+		tags_json TEXT NOT NULL DEFAULT '{}',
+		last_seen_at TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS hosts (
+		id TEXT PRIMARY KEY,
+		hostname TEXT NOT NULL,
+		os TEXT NOT NULL DEFAULT '',
+		os_name TEXT NOT NULL DEFAULT '',
+		os_version TEXT NOT NULL DEFAULT '',
+		os_distro TEXT NOT NULL DEFAULT '',
+		kernel_version TEXT NOT NULL DEFAULT '',
+		arch TEXT NOT NULL DEFAULT '',
+		platform TEXT NOT NULL DEFAULT '',
+		container_id TEXT NOT NULL DEFAULT '',
+		k8s_namespace TEXT NOT NULL DEFAULT '',
+		k8s_pod TEXT NOT NULL DEFAULT '',
+		k8s_node TEXT NOT NULL DEFAULT '',
+		ip_addresses_json TEXT NOT NULL DEFAULT '[]',
+		cpus INTEGER NOT NULL DEFAULT 0,
+		memory_mb INTEGER NOT NULL DEFAULT 0,
+		last_seen_at TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS snapshots (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		agent_id TEXT NOT NULL,
+		app_id TEXT NOT NULL,
+		host_id TEXT NOT NULL,
+		collected_at TEXT NOT NULL,
+		syft_available INTEGER NOT NULL DEFAULT 0,
+		syft_version TEXT NOT NULL DEFAULT '',
+		duration_ms INTEGER NOT NULL DEFAULT 0,
+		raw_sbom_json TEXT NOT NULL DEFAULT '{}'
+	);
+
+	CREATE TABLE IF NOT EXISTS processes (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		app_id TEXT NOT NULL,
+		host_id TEXT NOT NULL,
+		pid INTEGER NOT NULL,
+		ppid INTEGER NOT NULL DEFAULT 0,
+		user_name TEXT NOT NULL DEFAULT '',
+		name TEXT NOT NULL,
+		exe TEXT NOT NULL DEFAULT '',
+		cmdline TEXT NOT NULL DEFAULT '',
+		cwd TEXT NOT NULL DEFAULT '',
+		served_dir TEXT NOT NULL DEFAULT '',
+		entrypoint TEXT NOT NULL DEFAULT '',
+		runtime TEXT NOT NULL DEFAULT '',
+		runtime_version TEXT NOT NULL DEFAULT '',
+		runtime_detail TEXT NOT NULL DEFAULT '',
+		framework TEXT NOT NULL DEFAULT '',
+		listening_ports_json TEXT NOT NULL DEFAULT '[]',
+		memory_rss_mb REAL NOT NULL DEFAULT 0,
+		started_at TEXT NOT NULL DEFAULT '',
+		last_seen_at TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(app_id, host_id);
+	CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(runtime, runtime_version);
+
+	CREATE TABLE IF NOT EXISTS components (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		app_id TEXT NOT NULL,
+		host_id TEXT NOT NULL,
+		type TEXT NOT NULL DEFAULT 'library',
+		group_name TEXT NOT NULL DEFAULT '',
+		name TEXT NOT NULL,
+		version TEXT NOT NULL,
+		purl TEXT NOT NULL DEFAULT '',
+		ecosystem TEXT NOT NULL DEFAULT '',
+		source_dir TEXT NOT NULL DEFAULT '',
+		scanner TEXT NOT NULL DEFAULT '',
+		last_seen_at TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_components_app_host ON components(app_id, host_id);
+	CREATE INDEX IF NOT EXISTS idx_components_purl ON components(purl);
+	CREATE INDEX IF NOT EXISTS idx_components_name ON components(name);
+
+	CREATE TABLE IF NOT EXISTS vulnerabilities (
+		id TEXT PRIMARY KEY,
+		aliases_json TEXT NOT NULL DEFAULT '[]',
+		severity TEXT NOT NULL DEFAULT 'UNKNOWN',
+		cvss_score REAL NOT NULL DEFAULT 0,
+		summary TEXT NOT NULL DEFAULT '',
+		details TEXT NOT NULL DEFAULT '',
+		references_json TEXT NOT NULL DEFAULT '[]',
+		published_at TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT 'osv.dev',
+		updated_at TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS component_vulnerabilities (
+		purl TEXT NOT NULL,
+		ecosystem TEXT NOT NULL DEFAULT '',
+		package_name TEXT NOT NULL DEFAULT '',
+		installed_version TEXT NOT NULL DEFAULT '',
+		vuln_id TEXT NOT NULL,
+		fixed_version TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (purl, vuln_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_comp_vulns_vuln ON component_vulnerabilities(vuln_id);
+	`
+	_, err := s.db.Exec(schema)
+	return err
+}
+
+func makeAppID(name, env string) string {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		n = "unnamed"
+	}
+	e := strings.TrimSpace(env)
+	if e == "" {
+		e = "default"
+	}
+	return strings.ToLower(n + "::" + e)
+}
+
+// IngestSnapshot persists a full agent snapshot (app, host, processes, SBOM components).
+func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (string, error) {
+	if snap.CollectedAt.IsZero() {
+		snap.CollectedAt = time.Now().UTC()
+	}
+	nowStr := snap.CollectedAt.UTC().Format(time.RFC3339)
+
+	hostID := snap.Host.MachineID
+	if hostID == "" {
+		hostID = snap.Host.Hostname
+	}
+	if hostID == "" {
+		hostID = snap.AgentID
+	}
+
+	defaultAppID := makeAppID(snap.App.Name, snap.App.Environment)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+
+	// 1. Upsert Host
+	ipsJSON, _ := json.Marshal(snap.Host.IPAddresses)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO hosts (id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
+		                   container_id, k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			hostname=excluded.hostname, os=excluded.os, os_name=excluded.os_name, os_version=excluded.os_version,
+			os_distro=excluded.os_distro, kernel_version=excluded.kernel_version, arch=excluded.arch,
+			platform=excluded.platform, container_id=excluded.container_id, k8s_namespace=excluded.k8s_namespace,
+			k8s_pod=excluded.k8s_pod, k8s_node=excluded.k8s_node, ip_addresses_json=excluded.ip_addresses_json,
+			cpus=excluded.cpus, memory_mb=excluded.memory_mb, last_seen_at=excluded.last_seen_at
+	`, hostID, snap.Host.Hostname, snap.Host.OS, snap.Host.OSName, snap.Host.OSVersion, snap.Host.OSDistro,
+		snap.Host.KernelVersion, snap.Host.Arch, snap.Host.Platform, snap.Host.ContainerID,
+		snap.Host.K8sNamespace, snap.Host.K8sPod, snap.Host.K8sNode, string(ipsJSON),
+		snap.Host.CPUs, snap.Host.MemoryMB, nowStr)
+	if err != nil {
+		return "", fmt.Errorf("upsert host: %w", err)
+	}
+
+	// Collect all logical apps represented in this snapshot (default app + any per-process app overrides)
+	appsToUpsert := map[string]model.AppMeta{
+		defaultAppID: snap.App,
+	}
+	dirToAppID := map[string]string{}
+	for _, p := range snap.Processes {
+		appName := snap.App.Name
+		if p.AppName != "" {
+			appName = p.AppName
+		}
+		aid := makeAppID(appName, snap.App.Environment)
+		if _, exists := appsToUpsert[aid]; !exists {
+			meta := snap.App
+			meta.Name = appName
+			appsToUpsert[aid] = meta
+		}
+		if p.ServedDir != "" {
+			dirToAppID[p.ServedDir] = aid
+		}
+	}
+
+	// 2. Upsert Apps & clear stale processes/components for (app_id, host_id)
+	tagsJSON, _ := json.Marshal(snap.App.Tags)
+	if snap.App.Tags == nil {
+		tagsJSON = []byte("{}")
+	}
+	for aid, meta := range appsToUpsert {
+		crit := meta.Criticality
+		if crit == "" {
+			crit = "tier-2"
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO apps (id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				team=excluded.team, owner=excluded.owner, business_unit=excluded.business_unit,
+				criticality=excluded.criticality, tags_json=excluded.tags_json, last_seen_at=excluded.last_seen_at
+		`, aid, meta.Name, meta.Environment, meta.Team, meta.Owner, meta.BusinessUnit, crit, string(tagsJSON), nowStr)
+		if err != nil {
+			return "", fmt.Errorf("upsert app %s: %w", aid, err)
+		}
+
+		if _, err = tx.ExecContext(ctx, `DELETE FROM processes WHERE app_id = ? AND host_id = ?`, aid, hostID); err != nil {
+			return "", err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM components WHERE app_id = ? AND host_id = ?`, aid, hostID); err != nil {
+			return "", err
+		}
+	}
+
+	// 3. Insert live Processes
+	for _, p := range snap.Processes {
+		appName := snap.App.Name
+		if p.AppName != "" {
+			appName = p.AppName
+		}
+		aid := makeAppID(appName, snap.App.Environment)
+		portsJSON, _ := json.Marshal(p.ListeningPorts)
+		if p.ListeningPorts == nil {
+			portsJSON = []byte("[]")
+		}
+		startedStr := ""
+		if !p.StartedAt.IsZero() {
+			startedStr = p.StartedAt.UTC().Format(time.RFC3339)
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO processes (app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
+			                       entrypoint, runtime, runtime_version, runtime_detail, framework,
+			                       listening_ports_json, memory_rss_mb, started_at, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
+			p.Entrypoint, p.Runtime, p.RuntimeVersion, p.RuntimeDetail, p.Framework,
+			string(portsJSON), p.MemoryRSSMB, startedStr, nowStr)
+		if err != nil {
+			return "", fmt.Errorf("insert process: %w", err)
+		}
+	}
+
+	// 4. Insert SBOM Components
+	for _, c := range snap.SBOM.Components {
+		srcDir := c.GetProperty("karon:source_dir")
+		eco := c.GetProperty("karon:ecosystem")
+		scanner := c.GetProperty("karon:scanner")
+		aid := defaultAppID
+		if mapped, ok := dirToAppID[srcDir]; ok {
+			aid = mapped
+		}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO components (app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, nowStr)
+		if err != nil {
+			return "", fmt.Errorf("insert component: %w", err)
+		}
+	}
+
+	// 5. Record Snapshot history (keep latest raw SBOM)
+	sbomJSON, _ := json.Marshal(snap.SBOM)
+	syftInt := 0
+	if snap.Scanner.SyftAvailable {
+		syftInt = 1
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO snapshots (agent_id, app_id, host_id, collected_at, syft_available, syft_version, duration_ms, raw_sbom_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, snap.AgentID, defaultAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, string(sbomJSON))
+	if err != nil {
+		return "", fmt.Errorf("insert snapshot: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return defaultAppID, nil
+}
+
+// --- Query Types & Methods for API / Web UI ---
+
+type CountItem struct {
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+type OverviewResponse struct {
+	TotalApps          int            `json:"total_apps"`
+	TotalHosts         int            `json:"total_hosts"`
+	TotalProcesses     int            `json:"total_processes"`
+	TotalComponents    int            `json:"total_components"`
+	TotalVulnInstances int            `json:"total_vuln_instances"`
+	UniqueCVEs         int            `json:"unique_cves"`
+	SeverityCounts     map[string]int `json:"severity_counts"`
+	RuntimeBreakdown   []CountItem    `json:"runtime_breakdown"`
+	OSBreakdown        []CountItem    `json:"os_breakdown"`
+	PlatformBreakdown  []CountItem    `json:"platform_breakdown"`
+	EnvBreakdown       []CountItem    `json:"env_breakdown"`
+	TopVulnerableApps  []AppSummary   `json:"top_vulnerable_apps"`
+}
+
+type AppSummary struct {
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Environment    string            `json:"environment"`
+	Team           string            `json:"team"`
+	Owner          string            `json:"owner"`
+	BusinessUnit   string            `json:"business_unit"`
+	Criticality    string            `json:"criticality"`
+	Tags           map[string]string `json:"tags"`
+	LastSeenAt     string            `json:"last_seen_at"`
+	HostCount      int               `json:"host_count"`
+	ProcessCount   int               `json:"process_count"`
+	ComponentCount int               `json:"component_count"`
+	Runtimes       []string          `json:"runtimes"`
+	Platforms      []string          `json:"platforms"`
+	VulnCounts     map[string]int    `json:"vuln_counts"`
+}
+
+type ProcessView struct {
+	ID             int64    `json:"id"`
+	AppID          string   `json:"app_id"`
+	AppName        string   `json:"app_name"`
+	Environment    string   `json:"environment"`
+	HostID         string   `json:"host_id"`
+	Hostname       string   `json:"hostname"`
+	Platform       string   `json:"platform"`
+	OSName         string   `json:"os_name"`
+	PID            int32    `json:"pid"`
+	User           string   `json:"user"`
+	Name           string   `json:"name"`
+	Exe            string   `json:"exe"`
+	Cmdline        string   `json:"cmdline"`
+	Cwd            string   `json:"cwd"`
+	ServedDir      string   `json:"served_dir"`
+	Entrypoint     string   `json:"entrypoint"`
+	Runtime        string   `json:"runtime"`
+	RuntimeVersion string   `json:"runtime_version"`
+	RuntimeDetail  string   `json:"runtime_detail"`
+	Framework      string   `json:"framework"`
+	ListeningPorts []uint32 `json:"listening_ports"`
+	MemoryRSSMB    float64  `json:"memory_rss_mb"`
+	LastSeenAt     string   `json:"last_seen_at"`
+}
+
+type ComponentView struct {
+	ID          int64  `json:"id"`
+	AppID       string `json:"app_id"`
+	AppName     string `json:"app_name"`
+	Environment string `json:"environment"`
+	HostID      string `json:"host_id"`
+	Hostname    string `json:"hostname"`
+	Type        string `json:"type"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	PURL        string `json:"purl"`
+	Ecosystem   string `json:"ecosystem"`
+	SourceDir   string `json:"source_dir"`
+	Scanner     string `json:"scanner"`
+	VulnCount   int    `json:"vuln_count"`
+	MaxSeverity string `json:"max_severity"`
+}
+
+type HostSummary struct {
+	ID            string   `json:"id"`
+	Hostname      string   `json:"hostname"`
+	OS            string   `json:"os"`
+	OSName        string   `json:"os_name"`
+	OSVersion     string   `json:"os_version"`
+	OSDistro      string   `json:"os_distro"`
+	KernelVersion string   `json:"kernel_version"`
+	Arch          string   `json:"arch"`
+	Platform      string   `json:"platform"`
+	K8sNamespace  string   `json:"k8s_namespace,omitempty"`
+	K8sPod        string   `json:"k8s_pod,omitempty"`
+	K8sNode       string   `json:"k8s_node,omitempty"`
+	IPAddresses   []string `json:"ip_addresses"`
+	CPUs          int      `json:"cpus"`
+	MemoryMB      uint64   `json:"memory_mb"`
+	LastSeenAt    string   `json:"last_seen_at"`
+	AppCount      int      `json:"app_count"`
+	ProcessCount  int      `json:"process_count"`
+	VulnCount     int      `json:"vuln_count"`
+	Runtimes      []string `json:"runtimes"`
+}
+
+type RuntimeMatrixRow struct {
+	Runtime        string        `json:"runtime"`
+	RuntimeVersion string        `json:"runtime_version"`
+	InstanceCount  int           `json:"instance_count"`
+	AppCount       int           `json:"app_count"`
+	HostCount      int           `json:"host_count"`
+	Apps           []string      `json:"apps"`
+	Processes      []ProcessView `json:"processes"`
+}
+
+type VulnerabilitySummary struct {
+	ID            string             `json:"id"`
+	Aliases       []string           `json:"aliases"`
+	Severity      string             `json:"severity"`
+	CVSSScore     float64            `json:"cvss_score"`
+	Summary       string             `json:"summary"`
+	Details       string             `json:"details"`
+	References    []string           `json:"references"`
+	PublishedAt   string             `json:"published_at"`
+	Source        string             `json:"source"`
+	AffectedApps  int                `json:"affected_apps"`
+	AffectedHosts int                `json:"affected_hosts"`
+	BlastRadius   []VulnImpactTarget `json:"blast_radius"`
+}
+
+type VulnImpactTarget struct {
+	AppID            string `json:"app_id"`
+	AppName          string `json:"app_name"`
+	Environment      string `json:"environment"`
+	Team             string `json:"team"`
+	HostID           string `json:"host_id"`
+	Hostname         string `json:"hostname"`
+	Platform         string `json:"platform"`
+	PackageName      string `json:"package_name"`
+	InstalledVersion string `json:"installed_version"`
+	FixedVersion     string `json:"fixed_version"`
+	Ecosystem        string `json:"ecosystem"`
+	SourceDir        string `json:"source_dir"`
+	PURL             string `json:"purl"`
+}
+
+type AppDetailResponse struct {
+	App             AppSummary             `json:"app"`
+	Hosts           []HostSummary          `json:"hosts"`
+	Processes       []ProcessView          `json:"processes"`
+	Components      []ComponentView        `json:"components"`
+	Vulnerabilities []VulnerabilitySummary `json:"vulnerabilities"`
+}
+
+// GetOverview returns org-wide landscape KPIs and charts.
+func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
+	ov := &OverviewResponse{
+		SeverityCounts: map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0},
+	}
+
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps`).Scan(&ov.TotalApps)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosts`).Scan(&ov.TotalHosts)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM processes`).Scan(&ov.TotalProcesses)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM components`).Scan(&ov.TotalComponents)
+
+	// Severity counts across live deployed components
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT v.severity, COUNT(DISTINCT v.id), COUNT(*)
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+		JOIN vulnerabilities v ON cv.vuln_id = v.id
+		GROUP BY v.severity
+	`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var sev string
+			var uniq, total int
+			if err := rows.Scan(&sev, &uniq, &total); err == nil {
+				ov.SeverityCounts[sev] += total
+				ov.TotalVulnInstances += total
+			}
+		}
+	}
+	_ = s.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT cv.vuln_id)
+		FROM components c
+		JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+	`).Scan(&ov.UniqueCVEs)
+
+	ov.RuntimeBreakdown = s.queryCounts(ctx, `
+		SELECT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END AS lbl, COUNT(*)
+		FROM processes WHERE runtime != ''
+		GROUP BY lbl ORDER BY COUNT(*) DESC LIMIT 12
+	`)
+	ov.OSBreakdown = s.queryCounts(ctx, `
+		SELECT TRIM(os_name || ' ' || os_version) AS lbl, COUNT(*)
+		FROM hosts WHERE os_name != ''
+		GROUP BY lbl ORDER BY COUNT(*) DESC LIMIT 10
+	`)
+	ov.PlatformBreakdown = s.queryCounts(ctx, `
+		SELECT platform, COUNT(*) FROM hosts WHERE platform != ''
+		GROUP BY platform ORDER BY COUNT(*) DESC
+	`)
+	ov.EnvBreakdown = s.queryCounts(ctx, `
+		SELECT environment, COUNT(*) FROM apps
+		GROUP BY environment ORDER BY COUNT(*) DESC
+	`)
+
+	apps, err := s.ListApps(ctx, "", "", "")
+	if err == nil {
+		sort.Slice(apps, func(i, j int) bool {
+			si := apps[i].VulnCounts["CRITICAL"]*100 + apps[i].VulnCounts["HIGH"]*10 + apps[i].VulnCounts["MEDIUM"]
+			sj := apps[j].VulnCounts["CRITICAL"]*100 + apps[j].VulnCounts["HIGH"]*10 + apps[j].VulnCounts["MEDIUM"]
+			if si != sj {
+				return si > sj
+			}
+			return apps[i].Name < apps[j].Name
+		})
+		if len(apps) > 6 {
+			apps = apps[:6]
+		}
+		ov.TopVulnerableApps = apps
+	}
+
+	return ov, nil
+}
+
+func (s *Store) queryCounts(ctx context.Context, q string) []CountItem {
+	rows, err := s.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var items []CountItem
+	for rows.Next() {
+		var it CountItem
+		if err := rows.Scan(&it.Label, &it.Count); err == nil {
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+// ListApps returns all discovered applications with runtime, host, and CVE rollups.
+func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search string) ([]AppSummary, error) {
+	query := `SELECT id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at FROM apps WHERE 1=1`
+	var args []any
+	if envFilter != "" {
+		query += ` AND LOWER(environment) = LOWER(?)`
+		args = append(args, envFilter)
+	}
+	if teamFilter != "" {
+		query += ` AND LOWER(team) = LOWER(?)`
+		args = append(args, teamFilter)
+	}
+	if search != "" {
+		query += ` AND (LOWER(name) LIKE ? OR LOWER(team) LIKE ? OR LOWER(business_unit) LIKE ?)`
+		like := "%" + strings.ToLower(search) + "%"
+		args = append(args, like, like, like)
+	}
+	query += ` ORDER BY name ASC, environment ASC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var apps []AppSummary
+	for rows.Next() {
+		var a AppSummary
+		var tagsRaw string
+		if err := rows.Scan(&a.ID, &a.Name, &a.Environment, &a.Team, &a.Owner, &a.BusinessUnit, &a.Criticality, &tagsRaw, &a.LastSeenAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(tagsRaw), &a.Tags)
+		if a.Tags == nil {
+			a.Tags = map[string]string{}
+		}
+		a.VulnCounts = map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+		apps = append(apps, a)
+	}
+
+	for i := range apps {
+		aid := apps[i].ID
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT host_id) FROM (SELECT host_id FROM processes WHERE app_id=? UNION SELECT host_id FROM components WHERE app_id=?)`, aid, aid).Scan(&apps[i].HostCount)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM processes WHERE app_id=?`, aid).Scan(&apps[i].ProcessCount)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM components WHERE app_id=?`, aid).Scan(&apps[i].ComponentCount)
+
+		// Distinct runtimes
+		rRows, err := s.db.QueryContext(ctx, `
+			SELECT DISTINCT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
+			FROM processes WHERE app_id=? AND runtime != '' ORDER BY 1
+		`, aid)
+		if err == nil {
+			for rRows.Next() {
+				var rt string
+				if rRows.Scan(&rt) == nil {
+					apps[i].Runtimes = append(apps[i].Runtimes, rt)
+				}
+			}
+			rRows.Close()
+		}
+
+		// Distinct platforms
+		pRows, err := s.db.QueryContext(ctx, `
+			SELECT DISTINCT h.platform FROM hosts h
+			WHERE h.id IN (SELECT host_id FROM processes WHERE app_id=? UNION SELECT host_id FROM components WHERE app_id=?)
+			AND h.platform != ''
+		`, aid, aid)
+		if err == nil {
+			for pRows.Next() {
+				var pl string
+				if pRows.Scan(&pl) == nil {
+					apps[i].Platforms = append(apps[i].Platforms, pl)
+				}
+			}
+			pRows.Close()
+		}
+
+		// Vuln counts by severity
+		vRows, err := s.db.QueryContext(ctx, `
+			SELECT v.severity, COUNT(DISTINCT v.id || '|' || c.purl)
+			FROM components c
+			JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+			JOIN vulnerabilities v ON cv.vuln_id = v.id
+			WHERE c.app_id = ?
+			GROUP BY v.severity
+		`, aid)
+		if err == nil {
+			for vRows.Next() {
+				var sev string
+				var cnt int
+				if vRows.Scan(&sev, &cnt) == nil {
+					apps[i].VulnCounts[sev] = cnt
+				}
+			}
+			vRows.Close()
+		}
+	}
+
+	return apps, nil
+}
+
+// GetAppDetail returns complete deep-dive data for one application.
+func (s *Store) GetAppDetail(ctx context.Context, appID string) (*AppDetailResponse, error) {
+	apps, err := s.ListApps(ctx, "", "", "")
+	if err != nil {
+		return nil, err
+	}
+	var target *AppSummary
+	for i := range apps {
+		if apps[i].ID == appID {
+			target = &apps[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, sql.ErrNoRows
+	}
+
+	detail := &AppDetailResponse{App: *target}
+
+	// Processes
+	detail.Processes, _ = s.queryProcesses(ctx, `WHERE p.app_id = ?`, appID)
+
+	// Hosts for this app
+	allHosts, _ := s.ListHosts(ctx, "")
+	hostSet := map[string]bool{}
+	for _, p := range detail.Processes {
+		hostSet[p.HostID] = true
+	}
+	hRows, err := s.db.QueryContext(ctx, `SELECT DISTINCT host_id FROM components WHERE app_id = ?`, appID)
+	if err == nil {
+		for hRows.Next() {
+			var hid string
+			if hRows.Scan(&hid) == nil {
+				hostSet[hid] = true
+			}
+		}
+		hRows.Close()
+	}
+	for _, h := range allHosts {
+		if hostSet[h.ID] {
+			detail.Hosts = append(detail.Hosts, h)
+		}
+	}
+
+	// Components
+	detail.Components, _ = s.ListComponents(ctx, "", "", appID)
+
+	// Vulnerabilities affecting this app
+	detail.Vulnerabilities, _ = s.ListVulnerabilities(ctx, "", "", appID)
+
+	return detail, nil
+}
+
+// GetAppSBOM builds a CycloneDX 1.5 JSON SBOM for an application from stored components.
+func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXBOM, error) {
+	var name, env string
+	if err := s.db.QueryRowContext(ctx, `SELECT name, environment FROM apps WHERE id=?`, appID).Scan(&name, &env); err != nil {
+		return nil, err
+	}
+	comps, err := s.ListComponents(ctx, "", "", appID)
+	if err != nil {
+		return nil, err
+	}
+	bom := &model.CycloneDXBOM{
+		BOMFormat:   "CycloneDX",
+		SpecVersion: "1.5",
+		Version:     1,
+		Metadata: model.CycloneDXMetadata{
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+			Tools:     []model.CycloneDXTool{{Vendor: "Karon", Name: "karon-server", Version: "0.1.0"}},
+			Component: &model.CycloneDXComponent{
+				Type:    "application",
+				Name:    name,
+				Version: env,
+			},
+		},
+	}
+	for _, c := range comps {
+		bom.Components = append(bom.Components, model.CycloneDXComponent{
+			BOMRef:  c.PURL,
+			Type:    c.Type,
+			Name:    c.Name,
+			Version: c.Version,
+			PURL:    c.PURL,
+			Properties: []model.CycloneDXProperty{
+				{Name: "karon:ecosystem", Value: c.Ecosystem},
+				{Name: "karon:source_dir", Value: c.SourceDir},
+				{Name: "karon:hostname", Value: c.Hostname},
+			},
+		})
+	}
+	return bom, nil
+}
+
+func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...any) ([]ProcessView, error) {
+	q := `
+		SELECT p.id, p.app_id, a.name, a.environment, p.host_id, h.hostname, h.platform,
+		       TRIM(h.os_name || ' ' || h.os_version), p.pid, p.user_name, p.name, p.exe,
+		       p.cmdline, p.cwd, p.served_dir, p.entrypoint, p.runtime, p.runtime_version,
+		       p.runtime_detail, p.framework, p.listening_ports_json, p.memory_rss_mb, p.last_seen_at
+		FROM processes p
+		JOIN apps a ON p.app_id = a.id
+		JOIN hosts h ON p.host_id = h.id
+		` + whereClause + `
+		ORDER BY p.runtime ASC, p.runtime_version DESC, a.name ASC
+	`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []ProcessView
+	for rows.Next() {
+		var pv ProcessView
+		var portsRaw string
+		if err := rows.Scan(
+			&pv.ID, &pv.AppID, &pv.AppName, &pv.Environment, &pv.HostID, &pv.Hostname, &pv.Platform,
+			&pv.OSName, &pv.PID, &pv.User, &pv.Name, &pv.Exe, &pv.Cmdline, &pv.Cwd, &pv.ServedDir,
+			&pv.Entrypoint, &pv.Runtime, &pv.RuntimeVersion, &pv.RuntimeDetail, &pv.Framework,
+			&portsRaw, &pv.MemoryRSSMB, &pv.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(portsRaw), &pv.ListeningPorts)
+		list = append(list, pv)
+	}
+	return list, nil
+}
+
+// ListRuntimeMatrix groups every running runtime + exact version across the entire org.
+func (s *Store) ListRuntimeMatrix(ctx context.Context, runtimeFilter string) ([]RuntimeMatrixRow, error) {
+	where := `WHERE p.runtime != ''`
+	var args []any
+	if runtimeFilter != "" {
+		where += ` AND LOWER(p.runtime) = LOWER(?)`
+		args = append(args, runtimeFilter)
+	}
+	procs, err := s.queryProcesses(ctx, where, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	type acc struct {
+		row   RuntimeMatrixRow
+		apps  map[string]bool
+		hosts map[string]bool
+	}
+	groups := map[string]*acc{}
+	var keys []string
+
+	for _, p := range procs {
+		key := p.Runtime + "@" + p.RuntimeVersion
+		g, ok := groups[key]
+		if !ok {
+			g = &acc{
+				row: RuntimeMatrixRow{
+					Runtime:        p.Runtime,
+					RuntimeVersion: p.RuntimeVersion,
+				},
+				apps:  map[string]bool{},
+				hosts: map[string]bool{},
+			}
+			groups[key] = g
+			keys = append(keys, key)
+		}
+		g.row.InstanceCount++
+		g.row.Processes = append(g.row.Processes, p)
+		appLabel := p.AppName + " (" + p.Environment + ")"
+		if !g.apps[appLabel] {
+			g.apps[appLabel] = true
+			g.row.Apps = append(g.row.Apps, appLabel)
+		}
+		g.hosts[p.HostID] = true
+	}
+
+	var out []RuntimeMatrixRow
+	for _, k := range keys {
+		g := groups[k]
+		g.row.AppCount = len(g.apps)
+		g.row.HostCount = len(g.hosts)
+		sort.Strings(g.row.Apps)
+		out = append(out, g.row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Runtime != out[j].Runtime {
+			return out[i].Runtime < out[j].Runtime
+		}
+		return out[i].RuntimeVersion > out[j].RuntimeVersion
+	})
+	return out, nil
+}
+
+// ListHosts returns all infrastructure nodes (K8s pods, Docker containers, VMware VMs, bare metal, macOS).
+func (s *Store) ListHosts(ctx context.Context, platformFilter string) ([]HostSummary, error) {
+	q := `SELECT id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
+	             k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at
+	      FROM hosts WHERE 1=1`
+	var args []any
+	if platformFilter != "" {
+		q += ` AND LOWER(platform) = LOWER(?)`
+		args = append(args, platformFilter)
+	}
+	q += ` ORDER BY platform ASC, hostname ASC`
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var hosts []HostSummary
+	for rows.Next() {
+		var h HostSummary
+		var ipsRaw string
+		if err := rows.Scan(&h.ID, &h.Hostname, &h.OS, &h.OSName, &h.OSVersion, &h.OSDistro,
+			&h.KernelVersion, &h.Arch, &h.Platform, &h.K8sNamespace, &h.K8sPod, &h.K8sNode,
+			&ipsRaw, &h.CPUs, &h.MemoryMB, &h.LastSeenAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(ipsRaw), &h.IPAddresses)
+		hosts = append(hosts, h)
+	}
+
+	for i := range hosts {
+		hid := hosts[i].ID
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT app_id) FROM processes WHERE host_id=?`, hid).Scan(&hosts[i].AppCount)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM processes WHERE host_id=?`, hid).Scan(&hosts[i].ProcessCount)
+		_ = s.db.QueryRowContext(ctx, `
+			SELECT COUNT(DISTINCT cv.vuln_id || '|' || c.purl)
+			FROM components c
+			JOIN component_vulnerabilities cv ON c.purl = cv.purl AND c.purl != ''
+			WHERE c.host_id = ?
+		`, hid).Scan(&hosts[i].VulnCount)
+
+		rRows, err := s.db.QueryContext(ctx, `
+			SELECT DISTINCT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END
+			FROM processes WHERE host_id=? AND runtime != '' ORDER BY 1
+		`, hid)
+		if err == nil {
+			for rRows.Next() {
+				var rt string
+				if rRows.Scan(&rt) == nil {
+					hosts[i].Runtimes = append(hosts[i].Runtimes, rt)
+				}
+			}
+			rRows.Close()
+		}
+	}
+	return hosts, nil
+}
+
+// ListComponents searches libraries, OS packages, and runtimes across the entire org.
+func (s *Store) ListComponents(ctx context.Context, search, ecosystem, appID string) ([]ComponentView, error) {
+	q := `
+		SELECT c.id, c.app_id, a.name, a.environment, c.host_id, h.hostname,
+		       c.type, c.name, c.version, c.purl, c.ecosystem, c.source_dir, c.scanner,
+		       (SELECT COUNT(*) FROM component_vulnerabilities cv WHERE cv.purl = c.purl AND c.purl != '') AS vuln_count,
+		       COALESCE((SELECT v.severity FROM component_vulnerabilities cv
+		                 JOIN vulnerabilities v ON cv.vuln_id = v.id
+		                 WHERE cv.purl = c.purl AND c.purl != ''
+		                 ORDER BY CASE v.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END
+		                 LIMIT 1), '') AS max_sev
+		FROM components c
+		JOIN apps a ON c.app_id = a.id
+		JOIN hosts h ON c.host_id = h.id
+		WHERE 1=1
+	`
+	var args []any
+	if search != "" {
+		q += ` AND (LOWER(c.name) LIKE ? OR LOWER(c.purl) LIKE ? OR LOWER(c.source_dir) LIKE ?)`
+		like := "%" + strings.ToLower(search) + "%"
+		args = append(args, like, like, like)
+	}
+	if ecosystem != "" {
+		q += ` AND LOWER(c.ecosystem) = LOWER(?)`
+		args = append(args, ecosystem)
+	}
+	if appID != "" {
+		q += ` AND c.app_id = ?`
+		args = append(args, appID)
+	}
+	q += ` ORDER BY vuln_count DESC, c.name ASC LIMIT 500`
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var comps []ComponentView
+	for rows.Next() {
+		var cv ComponentView
+		if err := rows.Scan(&cv.ID, &cv.AppID, &cv.AppName, &cv.Environment, &cv.HostID, &cv.Hostname,
+			&cv.Type, &cv.Name, &cv.Version, &cv.PURL, &cv.Ecosystem, &cv.SourceDir, &cv.Scanner,
+			&cv.VulnCount, &cv.MaxSeverity); err != nil {
+			return nil, err
+		}
+		comps = append(comps, cv)
+	}
+	return comps, nil
+}
+
+// ListVulnerabilities joins open CVE data with live deployed components to compute full org blast radius.
+func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search, appID string) ([]VulnerabilitySummary, error) {
+	q := `
+		SELECT v.id, v.aliases_json, v.severity, v.cvss_score, v.summary, v.details,
+		       v.references_json, v.published_at, v.source,
+		       c.app_id, a.name, a.environment, a.team, c.host_id, h.hostname, h.platform,
+		       c.name, c.version, cv.fixed_version, c.ecosystem, c.source_dir, c.purl
+		FROM vulnerabilities v
+		JOIN component_vulnerabilities cv ON v.id = cv.vuln_id
+		JOIN components c ON c.purl = cv.purl AND c.purl != ''
+		JOIN apps a ON c.app_id = a.id
+		JOIN hosts h ON c.host_id = h.id
+		WHERE 1=1
+	`
+	var args []any
+	if severityFilter != "" {
+		q += ` AND UPPER(v.severity) = UPPER(?)`
+		args = append(args, severityFilter)
+	}
+	if appID != "" {
+		q += ` AND c.app_id = ?`
+		args = append(args, appID)
+	}
+	if search != "" {
+		q += ` AND (LOWER(v.id) LIKE ? OR LOWER(v.aliases_json) LIKE ? OR LOWER(v.summary) LIKE ? OR LOWER(c.name) LIKE ? OR LOWER(a.name) LIKE ?)`
+		like := "%" + strings.ToLower(search) + "%"
+		args = append(args, like, like, like, like, like)
+	}
+	q += ` ORDER BY CASE v.severity WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 4 ELSE 5 END, v.cvss_score DESC, v.id ASC`
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type acc struct {
+		v        VulnerabilitySummary
+		apps     map[string]bool
+		hosts    map[string]bool
+		seenTgt  map[string]bool
+	}
+	byID := map[string]*acc{}
+	var order []string
+
+	for rows.Next() {
+		var (
+			id, aliasesRaw, sev, summary, details, refsRaw, pubAt, src string
+			score                                                      float64
+			t                                                          VulnImpactTarget
+		)
+		if err := rows.Scan(&id, &aliasesRaw, &sev, &score, &summary, &details, &refsRaw, &pubAt, &src,
+			&t.AppID, &t.AppName, &t.Environment, &t.Team, &t.HostID, &t.Hostname, &t.Platform,
+			&t.PackageName, &t.InstalledVersion, &t.FixedVersion, &t.Ecosystem, &t.SourceDir, &t.PURL); err != nil {
+			return nil, err
+		}
+		g, ok := byID[id]
+		if !ok {
+			var aliases, refs []string
+			_ = json.Unmarshal([]byte(aliasesRaw), &aliases)
+			_ = json.Unmarshal([]byte(refsRaw), &refs)
+			g = &acc{
+				v: VulnerabilitySummary{
+					ID:          id,
+					Aliases:     aliases,
+					Severity:    sev,
+					CVSSScore:   score,
+					Summary:     summary,
+					Details:     details,
+					References:  refs,
+					PublishedAt: pubAt,
+					Source:      src,
+				},
+				apps:    map[string]bool{},
+				hosts:   map[string]bool{},
+				seenTgt: map[string]bool{},
+			}
+			byID[id] = g
+			order = append(order, id)
+		}
+		g.apps[t.AppID] = true
+		g.hosts[t.HostID] = true
+		tk := t.AppID + "|" + t.HostID + "|" + t.PURL + "|" + t.SourceDir
+		if !g.seenTgt[tk] {
+			g.seenTgt[tk] = true
+			g.v.BlastRadius = append(g.v.BlastRadius, t)
+		}
+	}
+
+	var out []VulnerabilitySummary
+	for _, id := range order {
+		g := byID[id]
+		g.v.AffectedApps = len(g.apps)
+		g.v.AffectedHosts = len(g.hosts)
+		out = append(out, g.v)
+	}
+	return out, nil
+}
+
+// DistinctQueryComponent represents a unique package coordinate to check against CVE databases.
+type DistinctQueryComponent struct {
+	PURL      string
+	Ecosystem string
+	Name      string
+	Version   string
+}
+
+// ListUniqueQueryableComponents returns distinct components with PURLs for CVE enrichment.
+func (s *Store) ListUniqueQueryableComponents(ctx context.Context) ([]DistinctQueryComponent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT purl, ecosystem, name, version
+		FROM components
+		WHERE purl != '' AND type IN ('library', 'framework', 'operating-system')
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []DistinctQueryComponent
+	for rows.Next() {
+		var c DistinctQueryComponent
+		if err := rows.Scan(&c.PURL, &c.Ecosystem, &c.Name, &c.Version); err == nil {
+			list = append(list, c)
+		}
+	}
+	return list, nil
+}
+
+// UpsertVulnerability stores a vulnerability and links it to a component PURL.
+func (s *Store) UpsertVulnerability(ctx context.Context, v model.VulnerabilityRecord) error {
+	aliasesJSON, _ := json.Marshal(v.Aliases)
+	refsJSON, _ := json.Marshal(v.References)
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO vulnerabilities (id, aliases_json, severity, cvss_score, summary, details, references_json, published_at, source, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			aliases_json=excluded.aliases_json, severity=excluded.severity, cvss_score=excluded.cvss_score,
+			summary=excluded.summary, details=excluded.details, references_json=excluded.references_json,
+			published_at=excluded.published_at, source=excluded.source, updated_at=excluded.updated_at
+	`, v.ID, string(aliasesJSON), v.Severity, v.CVSSScore, v.Summary, v.Details, string(refsJSON), v.PublishedAt, v.Source, nowStr)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO component_vulnerabilities (purl, ecosystem, package_name, installed_version, vuln_id, fixed_version)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(purl, vuln_id) DO UPDATE SET fixed_version=excluded.fixed_version
+	`, v.PURL, v.Ecosystem, v.PackageName, v.InstalledVersion, v.ID, v.FixedVersion)
+	if err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}

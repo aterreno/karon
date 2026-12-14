@@ -1,0 +1,148 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/toni/karon/internal/model"
+)
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCVEEnricherOSVBatchAndBlastRadius(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+
+	// Ingest two different apps sharing the vulnerable lodash@4.17.20 library
+	for _, appName := range []string{"web-portal", "mobile-bff"} {
+		snap := &model.Snapshot{
+			SchemaVersion: "1.0",
+			AgentID:       "agent-" + appName,
+			CollectedAt:   time.Now().UTC(),
+			App:           model.AppMeta{Name: appName, Environment: "prod", Team: "digital"},
+			Host:          model.HostInfo{Hostname: appName + "-01", MachineID: "m-" + appName, OS: "linux", OSName: "Ubuntu", OSVersion: "22.04", Platform: "kubernetes"},
+			Processes: []model.ProcessInfo{
+				{PID: 10, Name: "node", Runtime: "nodejs", RuntimeVersion: "20.11.0", ServedDir: "/srv/" + appName},
+			},
+			SBOM: model.CycloneDXBOM{
+				BOMFormat:   "CycloneDX",
+				SpecVersion: "1.5",
+				Version:     1,
+				Components: []model.CycloneDXComponent{
+					{
+						Type:    "library",
+						Name:    "lodash",
+						Version: "4.17.20",
+						PURL:    "pkg:npm/lodash@4.17.20",
+						Properties: []model.CycloneDXProperty{
+							{Name: "karon:ecosystem", Value: "npm"},
+							{Name: "karon:source_dir", Value: "/srv/" + appName},
+						},
+					},
+				},
+			},
+		}
+		if _, err := store.IngestSnapshot(ctx, snap); err != nil {
+			t.Fatalf("ingest %s: %v", appName, err)
+		}
+	}
+
+	enricher := NewCVEEnricher(store)
+	enricher.osvBaseURL = "https://mock.osv.local"
+	enricher.httpClient = &http.Client{
+		Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+			switch {
+			case r.URL.Path == "/v1/querybatch":
+				resp := osvBatchResp{
+					Results: []struct {
+						Vulns []struct {
+							ID string `json:"id"`
+						} `json:"vulns"`
+					}{
+						{Vulns: []struct {
+							ID string `json:"id"`
+						}{{ID: "GHSA-35jh-r3h4-6jhm"}}},
+					},
+				}
+				b, _ := json.Marshal(resp)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(b)), Header: make(http.Header)}, nil
+
+			case strings.HasPrefix(r.URL.Path, "/v1/vulns/GHSA-35jh-r3h4-6jhm"):
+				payload := `{
+					"id": "GHSA-35jh-r3h4-6jhm",
+					"aliases": ["CVE-2021-23337"],
+					"summary": "Command Injection in lodash",
+					"details": "Lodash versions prior to 4.17.21 are vulnerable to Command Injection via template.",
+					"published": "2021-02-15T13:15:00Z",
+					"database_specific": { "severity": "HIGH" },
+					"references": [{ "url": "https://nvd.nist.gov/vuln/detail/CVE-2021-23337" }],
+					"affected": [{ "ranges": [{ "events": [{ "introduced": "0" }, { "fixed": "4.17.21" }] }] }]
+				}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(payload)), Header: make(http.Header)}, nil
+			default:
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
+			}
+		}),
+	}
+
+	matched, err := enricher.SyncAll(ctx)
+	if err != nil {
+		t.Fatalf("SyncAll failed: %v", err)
+	}
+	if matched != 1 {
+		t.Fatalf("expected 1 matched PURL-vuln link, got %d", matched)
+	}
+
+	vulns, err := store.ListVulnerabilities(ctx, "HIGH", "lodash", "")
+	if err != nil {
+		t.Fatalf("ListVulnerabilities: %v", err)
+	}
+	if len(vulns) != 1 {
+		t.Fatalf("expected 1 vulnerability, got %d", len(vulns))
+	}
+	v := vulns[0]
+	// Should promote CVE alias as primary ID!
+	if v.ID != "CVE-2021-23337" {
+		t.Fatalf("expected promoted CVE-2021-23337, got %q", v.ID)
+	}
+	if v.AffectedApps != 2 || v.AffectedHosts != 2 || len(v.BlastRadius) != 2 {
+		t.Fatalf("expected blast radius across 2 apps/hosts, got apps=%d hosts=%d targets=%d",
+			v.AffectedApps, v.AffectedHosts, len(v.BlastRadius))
+	}
+	if v.BlastRadius[0].FixedVersion != "4.17.21" {
+		t.Fatalf("expected fixed version 4.17.21, got %q", v.BlastRadius[0].FixedVersion)
+	}
+}
+
+func TestNormalizeSeverity(t *testing.T) {
+	cases := []struct {
+		raw   string
+		score float64
+		want  string
+	}{
+		{"CRITICAL", 0, "CRITICAL"},
+		{"MODERATE", 0, "MEDIUM"},
+		{"", 9.8, "CRITICAL"},
+		{"", 7.5, "HIGH"},
+		{"", 5.0, "MEDIUM"},
+		{"", 2.1, "LOW"},
+	}
+	for _, tc := range cases {
+		if got := normalizeSeverity(tc.raw, tc.score); got != tc.want {
+			t.Errorf("normalizeSeverity(%q, %.1f) = %q, want %q", tc.raw, tc.score, got, tc.want)
+		}
+	}
+}

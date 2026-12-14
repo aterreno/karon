@@ -1,0 +1,240 @@
+package agent
+
+import (
+	"bufio"
+	"net"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/host"
+	"github.com/shirou/gopsutil/v4/mem"
+	"github.com/toni/karon/internal/model"
+)
+
+// CollectHostInfo inspects the host OS, kernel, hardware, network, and hosting platform.
+func CollectHostInfo() model.HostInfo {
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = "unknown"
+	}
+
+	info := model.HostInfo{
+		Hostname: hostname,
+		OS:       runtime.GOOS,
+		Arch:     runtime.GOARCH,
+		CPUs:     runtime.NumCPU(),
+	}
+
+	if hi, err := host.Info(); err == nil {
+		info.MachineID = hi.HostID
+		info.KernelVersion = hi.KernelVersion
+		info.OSName = hi.Platform
+		info.OSVersion = hi.PlatformVersion
+		info.OSDistro = strings.ToLower(hi.Platform)
+	}
+
+	if count, err := cpu.Counts(true); err == nil && count > 0 {
+		info.CPUs = count
+	}
+	if vm, err := mem.VirtualMemory(); err == nil {
+		info.MemoryMB = vm.Total / (1024 * 1024)
+	}
+
+	// Refine OS details on Linux via /etc/os-release or macOS via sw_vers
+	if runtime.GOOS == "linux" {
+		parseLinuxOSRelease(&info)
+	} else if runtime.GOOS == "darwin" {
+		parseMacOSInfo(&info)
+	}
+
+	// Detect runtime environment (Kubernetes, Docker, VMware, Cloud, Bare Metal, macOS)
+	detectPlatform(&info)
+
+	// Collect non-loopback IPv4 addresses
+	info.IPAddresses = collectIPAddresses()
+
+	if info.MachineID == "" {
+		info.MachineID = info.Hostname
+	}
+
+	return info
+}
+
+func parseLinuxOSRelease(info *model.HostInfo) {
+	paths := []string{"/etc/os-release", "/usr/lib/os-release"}
+	for _, p := range paths {
+		if parseLinuxOSReleaseFile(p, info) {
+			return
+		}
+	}
+}
+
+func parseLinuxOSReleaseFile(p string, info *model.HostInfo) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	kv := map[string]string{}
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) == 2 {
+			kv[parts[0]] = strings.Trim(parts[1], `"'`)
+		}
+	}
+	if v := kv["PRETTY_NAME"]; v != "" {
+		info.OSName = v
+	} else if v := kv["NAME"]; v != "" {
+		info.OSName = v
+	}
+	if v := kv["VERSION_ID"]; v != "" {
+		info.OSVersion = v
+	}
+	if v := kv["ID"]; v != "" {
+		info.OSDistro = strings.ToLower(v)
+	}
+	return true
+}
+
+func parseMacOSInfo(info *model.HostInfo) {
+	info.OSDistro = "macos"
+	if out, err := exec.Command("sw_vers", "-productName").Output(); err == nil {
+		info.OSName = strings.TrimSpace(string(out))
+	}
+	if info.OSName == "" {
+		info.OSName = "macOS"
+	}
+	if out, err := exec.Command("sw_vers", "-productVersion").Output(); err == nil {
+		info.OSVersion = strings.TrimSpace(string(out))
+	}
+	if info.KernelVersion == "" {
+		if out, err := exec.Command("uname", "-r").Output(); err == nil {
+			info.KernelVersion = strings.TrimSpace(string(out))
+		}
+	}
+}
+
+func detectPlatform(info *model.HostInfo) {
+	// 1. Kubernetes detection
+	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		info.Platform = "kubernetes"
+		info.K8sPod = os.Getenv("POD_NAME")
+		if info.K8sPod == "" {
+			info.K8sPod = info.Hostname
+		}
+		info.K8sNamespace = os.Getenv("POD_NAMESPACE")
+		if info.K8sNamespace == "" {
+			if ns, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
+				info.K8sNamespace = strings.TrimSpace(string(ns))
+			}
+		}
+		info.K8sNode = os.Getenv("NODE_NAME")
+		info.ContainerID = detectContainerID()
+		return
+	}
+
+	// 2. Docker / container detection
+	if _, err := os.Stat("/.dockerenv"); err == nil {
+		info.Platform = "docker"
+		info.ContainerID = detectContainerID()
+		return
+	}
+	if cid := detectContainerID(); cid != "" {
+		info.Platform = "docker"
+		info.ContainerID = cid
+		return
+	}
+
+	if runtime.GOOS == "darwin" {
+		info.Platform = "macos"
+		return
+	}
+
+	// 3. VMware / Cloud / Hypervisor via DMI sysfs on Linux
+	dmiFiles := []string{
+		"/sys/class/dmi/id/sys_vendor",
+		"/sys/class/dmi/id/product_name",
+		"/sys/class/dmi/id/board_vendor",
+	}
+	var combined strings.Builder
+	for _, f := range dmiFiles {
+		if b, err := os.ReadFile(f); err == nil {
+			combined.WriteString(strings.ToLower(string(b)))
+			combined.WriteString(" ")
+		}
+	}
+	dmi := combined.String()
+	switch {
+	case strings.Contains(dmi, "vmware"):
+		info.Platform = "vmware"
+	case strings.Contains(dmi, "amazon") || strings.Contains(dmi, "ec2"):
+		info.Platform = "aws"
+	case strings.Contains(dmi, "google"):
+		info.Platform = "gcp"
+	case strings.Contains(dmi, "microsoft") || strings.Contains(dmi, "hyper-v"):
+		info.Platform = "azure"
+	case strings.Contains(dmi, "kvm") || strings.Contains(dmi, "qemu") || strings.Contains(dmi, "xen") || strings.Contains(dmi, "virtualbox"):
+		info.Platform = "vm"
+	default:
+		info.Platform = "bare-metal"
+	}
+}
+
+func detectContainerID() string {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, "docker") || strings.Contains(line, "containerd") || strings.Contains(line, "kubepods") || strings.Contains(line, "crio") {
+			parts := strings.Split(line, "/")
+			last := strings.TrimSpace(parts[len(parts)-1])
+			last = strings.TrimPrefix(last, "docker-")
+			last = strings.TrimPrefix(last, "cri-containerd-")
+			last = strings.TrimSuffix(last, ".scope")
+			if len(last) >= 12 {
+				if len(last) > 12 {
+					return last[:12]
+				}
+				return last
+			}
+		}
+	}
+	return ""
+}
+
+func collectIPAddresses() []string {
+	var ips []string
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ips
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok || ipNet.IP.IsLoopback() {
+				continue
+			}
+			if ip4 := ipNet.IP.To4(); ip4 != nil {
+				ips = append(ips, ip4.String())
+			}
+		}
+	}
+	return ips
+}

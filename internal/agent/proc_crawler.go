@@ -1,0 +1,697 @@
+package agent
+
+import (
+	"archive/zip"
+	"context"
+	"debug/buildinfo"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	gnet "github.com/shirou/gopsutil/v4/net"
+	"github.com/shirou/gopsutil/v4/process"
+	"github.com/toni/karon/internal/model"
+)
+
+var (
+	reSemver        = regexp.MustCompile(`(\d+\.\d+(?:\.\d+)?(?:[-+_][A-Za-z0-9.]+)?)`)
+	reJavaVer       = regexp.MustCompile(`version "([^"]+)"`)
+	reKotlinJar     = regexp.MustCompile(`kotlin-stdlib(?:-jdk\d+)?-([0-9]+\.[0-9]+(?:\.[0-9]+)?)\.jar`)
+	reSpringBootJar = regexp.MustCompile(`spring-boot-([0-9]+\.[0-9]+(?:\.[0-9]+)?)\.jar`)
+)
+
+// ProcessCrawler inspects running processes to discover runtimes, versions, and served directories.
+type ProcessCrawler struct {
+	cfg          *Config
+	versionCache map[string]versionResult
+	goInfoCache  map[string]*buildinfo.BuildInfo
+}
+
+type versionResult struct {
+	version string
+	detail  string
+}
+
+func NewProcessCrawler(cfg *Config) *ProcessCrawler {
+	return &ProcessCrawler{
+		cfg:          cfg,
+		versionCache: make(map[string]versionResult),
+		goInfoCache:  make(map[string]*buildinfo.BuildInfo),
+	}
+}
+
+// Crawl discovers all running application runtimes and services on the host.
+func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
+	procs, err := process.Processes()
+	if err != nil {
+		return nil, err
+	}
+
+	portMap := collectListeningPorts()
+	selfPID := int32(os.Getpid())
+
+	var results []model.ProcessInfo
+	for _, p := range procs {
+		if p.Pid == selfPID {
+			continue
+		}
+
+		name, err := p.Name()
+		if err != nil || name == "" {
+			continue
+		}
+
+		exe, _ := p.Exe()
+		args, _ := p.CmdlineSlice()
+		cmdline := strings.Join(args, " ")
+		if cmdline == "" {
+			cmdline, _ = p.Cmdline()
+		}
+		cwd, _ := p.Cwd()
+
+		if c.isExcluded(exe, cwd, cmdline) {
+			continue
+		}
+
+		info := c.classifyProcess(p.Pid, name, exe, args, cmdline, cwd)
+		if info == nil {
+			continue
+		}
+
+		if ppid, err := p.Ppid(); err == nil {
+			info.PPID = ppid
+		}
+		if user, err := p.Username(); err == nil {
+			info.User = user
+		}
+		if memInfo, err := p.MemoryInfo(); err == nil && memInfo != nil {
+			info.MemoryRSSMB = float64(memInfo.RSS) / (1024 * 1024)
+		}
+		if ct, err := p.CreateTime(); err == nil && ct > 0 {
+			info.StartedAt = time.UnixMilli(ct).UTC()
+		}
+		if ports, ok := portMap[p.Pid]; ok {
+			info.ListeningPorts = ports
+		}
+
+		if info.ServedDir == "" && cwd != "" {
+			info.ServedDir = cwd
+		}
+		info.AppName = c.cfg.ResolveAppName(info.ServedDir, info.Cmdline)
+
+		results = append(results, *info)
+	}
+
+	return results, nil
+}
+
+func (c *ProcessCrawler) isExcluded(exe, cwd, cmdline string) bool {
+	for _, ex := range c.cfg.Scan.ExcludePaths {
+		if ex == "" {
+			continue
+		}
+		if strings.HasPrefix(exe, ex) || strings.HasPrefix(cwd, ex) || strings.Contains(cmdline, ex) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []string, cmdline, cwd string) *model.ProcessInfo {
+	baseName := strings.ToLower(name)
+	exeBase := strings.ToLower(filepath.Base(exe))
+	if exeBase == "." || exeBase == "/" {
+		exeBase = baseName
+	}
+
+	pi := &model.ProcessInfo{
+		PID:     pid,
+		Name:    name,
+		Exe:     exe,
+		Cmdline: truncate(cmdline, 1024),
+		Cwd:     cwd,
+	}
+
+	switch {
+	// 1. Java / Kotlin / Scala (JVM)
+	case exeBase == "java" || baseName == "java" || strings.HasSuffix(strings.ToLower(exe), "/bin/java"):
+		c.inspectJVM(pi, args)
+		return pi
+
+	// 2. Node.js / Bun / Deno
+	case exeBase == "node" || exeBase == "nodejs" || baseName == "node":
+		c.inspectNode(pi, "nodejs", args)
+		return pi
+	case exeBase == "bun" || baseName == "bun":
+		c.inspectNode(pi, "bun", args)
+		return pi
+	case exeBase == "deno" || baseName == "deno":
+		c.inspectNode(pi, "deno", args)
+		return pi
+
+	// 3. Python
+	case strings.HasPrefix(exeBase, "python") || strings.HasPrefix(baseName, "python") ||
+		exeBase == "uvicorn" || exeBase == "gunicorn" || exeBase == "celery":
+		c.inspectPython(pi, args)
+		return pi
+
+	// 4. .NET
+	case exeBase == "dotnet" || baseName == "dotnet":
+		c.inspectDotnet(pi, args)
+		return pi
+
+	// 5. Ruby
+	case strings.HasPrefix(exeBase, "ruby") || baseName == "ruby" || exeBase == "puma":
+		c.inspectRuby(pi, args)
+		return pi
+
+	// 6. PHP
+	case strings.HasPrefix(exeBase, "php") || strings.HasPrefix(baseName, "php"):
+		c.inspectPHP(pi, args)
+		return pi
+
+	// 7. Common Web Servers / Reverse Proxies / Databases
+	case exeBase == "nginx" || baseName == "nginx":
+		c.inspectSimpleService(pi, "nginx", "-v", args)
+		return pi
+	case exeBase == "postgres" || exeBase == "postgresql" || baseName == "postgres":
+		c.inspectSimpleService(pi, "postgres", "--version", args)
+		return pi
+	case exeBase == "redis-server" || baseName == "redis-server":
+		c.inspectSimpleService(pi, "redis", "--version", args)
+		return pi
+	case exeBase == "mysqld" || exeBase == "mariadbd":
+		c.inspectSimpleService(pi, "mysql", "--version", args)
+		return pi
+	case exeBase == "mongod":
+		c.inspectSimpleService(pi, "mongodb", "--version", args)
+		return pi
+	case exeBase == "envoy":
+		c.inspectSimpleService(pi, "envoy", "--version", args)
+		return pi
+	case exeBase == "haproxy":
+		c.inspectSimpleService(pi, "haproxy", "-v", args)
+		return pi
+	}
+
+	// 8. Check if it's a compiled Go binary via debug/buildinfo!
+	if exe != "" && !isSystemNoiseBinary(exe) {
+		if bi := c.readGoBuildInfo(exe); bi != nil {
+			c.inspectGoBinary(pi, bi)
+			return pi
+		}
+	}
+
+	if c.cfg.Scan.IncludeAllProcs {
+		pi.Runtime = "native"
+		pi.ServedDir = cwd
+		return pi
+	}
+
+	return nil
+}
+
+func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
+	pi.Runtime = "java"
+	vr := c.execVersion(pi.Exe, "-version")
+	pi.RuntimeVersion = vr.version
+	pi.RuntimeDetail = vr.detail
+
+	var jarPath string
+	var classpath string
+	var catalinaBase string
+	var mainClass string
+
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-jar" && i+1 < len(args):
+			jarPath = resolvePath(pi.Cwd, args[i+1])
+			pi.Entrypoint = filepath.Base(jarPath)
+			pi.ServedDir = filepath.Dir(jarPath)
+			i++
+		case (arg == "-cp" || arg == "-classpath") && i+1 < len(args):
+			classpath = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "-Dcatalina.base="):
+			catalinaBase = strings.TrimPrefix(arg, "-Dcatalina.base=")
+		case strings.HasPrefix(arg, "-Dspring."):
+			if pi.Framework == "" {
+				pi.Framework = "Spring Boot"
+			}
+		case !strings.HasPrefix(arg, "-") && jarPath == "" && mainClass == "":
+			mainClass = arg
+		}
+	}
+
+	if mainClass != "" && pi.Entrypoint == "" {
+		pi.Entrypoint = mainClass
+	}
+	if catalinaBase != "" {
+		pi.Framework = "Apache Tomcat"
+		webapps := filepath.Join(catalinaBase, "webapps")
+		if dirExists(webapps) {
+			pi.ServedDir = webapps
+		} else {
+			pi.ServedDir = catalinaBase
+		}
+	}
+
+	// Inspect JAR contents for Kotlin / Spring Boot / Micronaut / Quarkus
+	if jarPath != "" && fileExists(jarPath) {
+		kotlinVer, framework := inspectJarMetadata(jarPath)
+		if kotlinVer != "" {
+			pi.Runtime = "kotlin"
+			pi.RuntimeDetail = "Kotlin " + kotlinVer + " on JVM " + pi.RuntimeVersion
+		}
+		if framework != "" {
+			pi.Framework = framework
+		}
+	}
+
+	// Also check classpath for Kotlin stdlib
+	if pi.Runtime == "java" && strings.Contains(strings.ToLower(classpath), "kotlin") {
+		pi.Runtime = "kotlin"
+		if m := reKotlinJar.FindStringSubmatch(classpath); len(m) == 2 {
+			pi.RuntimeDetail = "Kotlin " + m[1] + " on JVM " + pi.RuntimeVersion
+		}
+	}
+
+	if pi.ServedDir == "" {
+		// Try finding project root from classpath or cwd
+		if classpath != "" {
+			for _, entry := range strings.Split(classpath, string(os.PathListSeparator)) {
+				abs := resolvePath(pi.Cwd, entry)
+				if dirExists(abs) {
+					pi.ServedDir = abs
+					break
+				} else if fileExists(abs) {
+					pi.ServedDir = filepath.Dir(abs)
+					break
+				}
+			}
+		}
+		if pi.ServedDir == "" {
+			pi.ServedDir = pi.Cwd
+		}
+	}
+}
+
+func inspectJarMetadata(jarPath string) (kotlinVer string, framework string) {
+	r, err := zip.OpenReader(jarPath)
+	if err != nil {
+		return "", ""
+	}
+	defer r.Close()
+
+	for _, f := range r.File {
+		name := f.Name
+		if kotlinVer == "" || kotlinVer == "detected" {
+			if m := reKotlinJar.FindStringSubmatch(name); len(m) == 2 {
+				kotlinVer = m[1]
+			} else if kotlinVer == "" && strings.Contains(name, "kotlin/KotlinVersion.class") {
+				kotlinVer = "detected"
+			}
+		}
+		if framework == "" || framework == "Spring Boot" {
+			if m := reSpringBootJar.FindStringSubmatch(name); len(m) == 2 {
+				framework = "Spring Boot " + m[1]
+			} else if framework == "" && strings.HasPrefix(name, "BOOT-INF/") {
+				framework = "Spring Boot"
+			} else if framework == "" && strings.Contains(name, "quarkus") {
+				framework = "Quarkus"
+			} else if framework == "" && strings.Contains(name, "micronaut") {
+				framework = "Micronaut"
+			} else if framework == "" && strings.Contains(name, "ktor") {
+				framework = "Ktor"
+			}
+		}
+		if kotlinVer != "" && kotlinVer != "detected" && framework != "" && framework != "Spring Boot" {
+			break
+		}
+	}
+	return kotlinVer, framework
+}
+
+func (c *ProcessCrawler) inspectNode(pi *model.ProcessInfo, runtimeName string, args []string) {
+	pi.Runtime = runtimeName
+	vr := c.execVersion(pi.Exe, "--version")
+	pi.RuntimeVersion = strings.TrimPrefix(vr.version, "v")
+	pi.RuntimeDetail = vr.detail
+
+	// Find script entrypoint argument
+	var scriptPath string
+	skipNext := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if arg == "-e" || arg == "--eval" || arg == "-r" || arg == "--require" || arg == "--import" || arg == "--loader" {
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		scriptPath = resolvePath(pi.Cwd, arg)
+		pi.Entrypoint = arg
+		break
+	}
+
+	// Walk up from script path (or cwd) to find nearest package.json -> true served app folder!
+	searchStart := pi.Cwd
+	if scriptPath != "" {
+		if dirExists(scriptPath) {
+			searchStart = scriptPath
+		} else {
+			searchStart = filepath.Dir(scriptPath)
+		}
+	}
+
+	if pkgDir := findUpwards(searchStart, "package.json", 6); pkgDir != "" {
+		pi.ServedDir = pkgDir
+		pi.Framework = detectNodeFramework(filepath.Join(pkgDir, "package.json"))
+	} else {
+		pi.ServedDir = searchStart
+	}
+}
+
+func detectNodeFramework(pkgJSONPath string) string {
+	data, err := os.ReadFile(pkgJSONPath)
+	if err != nil {
+		return ""
+	}
+	var pkg struct {
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+	}
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return ""
+	}
+	has := func(name string) bool {
+		if _, ok := pkg.Dependencies[name]; ok {
+			return true
+		}
+		_, ok := pkg.DevDependencies[name]
+		return ok
+	}
+	switch {
+	case has("next"):
+		return "Next.js"
+	case has("@nestjs/core"):
+		return "NestJS"
+	case has("nuxt"):
+		return "Nuxt"
+	case has("express"):
+		return "Express"
+	case has("fastify"):
+		return "Fastify"
+	case has("hono"):
+		return "Hono"
+	case has("koa"):
+		return "Koa"
+	case has("vite"):
+		return "Vite"
+	case has("react"):
+		return "React"
+	default:
+		return ""
+	}
+}
+
+func (c *ProcessCrawler) inspectPython(pi *model.ProcessInfo, args []string) {
+	pi.Runtime = "python"
+	vr := c.execVersion(pi.Exe, "--version")
+	pi.RuntimeVersion = vr.version
+	pi.RuntimeDetail = vr.detail
+
+	var scriptPath string
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-m" && i+1 < len(args) {
+			pi.Entrypoint = "-m " + args[i+1]
+			mod := strings.ToLower(args[i+1])
+			switch {
+			case strings.Contains(mod, "uvicorn"):
+				pi.Framework = "Uvicorn/FastAPI"
+			case strings.Contains(mod, "gunicorn"):
+				pi.Framework = "Gunicorn"
+			case strings.Contains(mod, "flask"):
+				pi.Framework = "Flask"
+			case strings.Contains(mod, "celery"):
+				pi.Framework = "Celery"
+			case strings.Contains(mod, "http.server"):
+				pi.Framework = "http.server"
+			}
+			break
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		pi.Entrypoint = arg
+		if strings.HasSuffix(arg, ".py") || strings.Contains(arg, "/") {
+			scriptPath = resolvePath(pi.Cwd, arg)
+		}
+		break
+	}
+
+	if strings.Contains(pi.Cmdline, "manage.py") {
+		pi.Framework = "Django"
+	} else if strings.Contains(pi.Cmdline, "uvicorn") && pi.Framework == "" {
+		pi.Framework = "Uvicorn"
+	} else if strings.Contains(pi.Cmdline, "gunicorn") && pi.Framework == "" {
+		pi.Framework = "Gunicorn"
+	}
+
+	startDir := pi.Cwd
+	if scriptPath != "" {
+		startDir = filepath.Dir(scriptPath)
+	}
+	for _, marker := range []string{"pyproject.toml", "requirements.txt", "Pipfile", "manage.py"} {
+		if d := findUpwards(startDir, marker, 5); d != "" {
+			pi.ServedDir = d
+			break
+		}
+	}
+	if pi.ServedDir == "" {
+		pi.ServedDir = startDir
+	}
+}
+
+func (c *ProcessCrawler) inspectDotnet(pi *model.ProcessInfo, args []string) {
+	pi.Runtime = "dotnet"
+	vr := c.execVersion(pi.Exe, "--version")
+	pi.RuntimeVersion = vr.version
+	pi.RuntimeDetail = vr.detail
+
+	for i := 1; i < len(args); i++ {
+		if strings.HasSuffix(strings.ToLower(args[i]), ".dll") {
+			p := resolvePath(pi.Cwd, args[i])
+			pi.Entrypoint = filepath.Base(p)
+			pi.ServedDir = filepath.Dir(p)
+			break
+		}
+	}
+}
+
+func (c *ProcessCrawler) inspectRuby(pi *model.ProcessInfo, args []string) {
+	pi.Runtime = "ruby"
+	vr := c.execVersion(pi.Exe, "-v")
+	pi.RuntimeVersion = vr.version
+	pi.RuntimeDetail = vr.detail
+	if strings.Contains(pi.Cmdline, "rails") {
+		pi.Framework = "Ruby on Rails"
+	} else if strings.Contains(pi.Cmdline, "puma") {
+		pi.Framework = "Puma"
+	}
+	if d := findUpwards(pi.Cwd, "Gemfile", 5); d != "" {
+		pi.ServedDir = d
+	}
+}
+
+func (c *ProcessCrawler) inspectPHP(pi *model.ProcessInfo, args []string) {
+	pi.Runtime = "php"
+	vr := c.execVersion(pi.Exe, "-v")
+	pi.RuntimeVersion = vr.version
+	pi.RuntimeDetail = vr.detail
+	if d := findUpwards(pi.Cwd, "composer.json", 5); d != "" {
+		pi.ServedDir = d
+	}
+}
+
+func (c *ProcessCrawler) inspectSimpleService(pi *model.ProcessInfo, rt, flag string, args []string) {
+	pi.Runtime = rt
+	vr := c.execVersion(pi.Exe, flag)
+	pi.RuntimeVersion = vr.version
+	pi.RuntimeDetail = vr.detail
+	pi.ServedDir = pi.Cwd
+	if pi.ServedDir == "" && pi.Exe != "" {
+		pi.ServedDir = filepath.Dir(pi.Exe)
+	}
+}
+
+func (c *ProcessCrawler) inspectGoBinary(pi *model.ProcessInfo, bi *buildinfo.BuildInfo) {
+	pi.Runtime = "go"
+	rawVer := strings.TrimPrefix(bi.GoVersion, "go")
+	if fields := strings.Fields(rawVer); len(fields) > 0 {
+		pi.RuntimeVersion = fields[0]
+	} else {
+		pi.RuntimeVersion = rawVer
+	}
+	pi.RuntimeDetail = bi.GoVersion
+	if bi.Main.Path != "" {
+		pi.Entrypoint = bi.Main.Path
+	} else {
+		pi.Entrypoint = filepath.Base(pi.Exe)
+	}
+	if pi.Cwd != "" && pi.Cwd != "/" {
+		pi.ServedDir = pi.Cwd
+	} else {
+		pi.ServedDir = filepath.Dir(pi.Exe)
+	}
+	for _, dep := range bi.Deps {
+		switch {
+		case strings.Contains(dep.Path, "gin-gonic/gin"):
+			pi.Framework = "Gin"
+		case strings.Contains(dep.Path, "labstack/echo"):
+			pi.Framework = "Echo"
+		case strings.Contains(dep.Path, "gofiber/fiber"):
+			pi.Framework = "Fiber"
+		case strings.Contains(dep.Path, "google.golang.org/grpc"):
+			if pi.Framework == "" {
+				pi.Framework = "gRPC"
+			}
+		}
+	}
+}
+
+func (c *ProcessCrawler) readGoBuildInfo(exe string) *buildinfo.BuildInfo {
+	if bi, ok := c.goInfoCache[exe]; ok {
+		return bi
+	}
+	bi, err := buildinfo.ReadFile(exe)
+	if err != nil {
+		c.goInfoCache[exe] = nil
+		return nil
+	}
+	c.goInfoCache[exe] = bi
+	return bi
+}
+
+func (c *ProcessCrawler) execVersion(exe string, arg string) versionResult {
+	if exe == "" {
+		return versionResult{}
+	}
+	key := exe + "|" + arg
+	if cached, ok := c.versionCache[key]; ok {
+		return cached
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, exe, arg)
+	out, _ := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+
+	res := versionResult{}
+	if text != "" {
+		firstLine := strings.Split(text, "\n")[0]
+		res.detail = truncate(strings.TrimSpace(firstLine), 200)
+		if m := reJavaVer.FindStringSubmatch(text); len(m) == 2 {
+			res.version = m[1]
+		} else if m := reSemver.FindStringSubmatch(firstLine); len(m) == 2 {
+			res.version = m[1]
+		}
+	}
+
+	c.versionCache[key] = res
+	return res
+}
+
+func collectListeningPorts() map[int32][]uint32 {
+	out := make(map[int32][]uint32)
+	conns, err := gnet.Connections("tcp")
+	if err != nil {
+		return out
+	}
+	seen := make(map[int32]map[uint32]bool)
+	for _, conn := range conns {
+		if conn.Status != "LISTEN" || conn.Pid <= 0 || conn.Laddr.Port == 0 {
+			continue
+		}
+		if seen[conn.Pid] == nil {
+			seen[conn.Pid] = make(map[uint32]bool)
+		}
+		if !seen[conn.Pid][conn.Laddr.Port] {
+			seen[conn.Pid][conn.Laddr.Port] = true
+			out[conn.Pid] = append(out[conn.Pid], conn.Laddr.Port)
+		}
+	}
+	return out
+}
+
+func resolvePath(cwd, p string) string {
+	if p == "" {
+		return ""
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	if cwd != "" {
+		return filepath.Clean(filepath.Join(cwd, p))
+	}
+	return filepath.Clean(p)
+}
+
+func findUpwards(startDir, filename string, maxDepth int) string {
+	dir := startDir
+	for i := 0; i < maxDepth && dir != "" && dir != "/" && dir != "."; i++ {
+		if fileExists(filepath.Join(dir, filename)) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+func isSystemNoiseBinary(exe string) bool {
+	lower := strings.ToLower(exe)
+	prefixes := []string{
+		"/system/", "/usr/libexec/", "/sbin/", "/usr/sbin/",
+		"/library/apple/", "/applications/xcode.app/",
+	}
+	for _, pref := range prefixes {
+		if strings.HasPrefix(lower, pref) {
+			return true
+		}
+	}
+	return false
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max]
+}

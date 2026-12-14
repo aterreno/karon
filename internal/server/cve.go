@@ -1,0 +1,475 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/toni/karon/internal/model"
+)
+
+// CVEEnricher joins collected SBOM components against open CVE databases (OSV.dev & optional Grype).
+type CVEEnricher struct {
+	store          *Store
+	httpClient     *http.Client
+	osvBaseURL     string
+	grypeAvailable bool
+	mu             sync.Mutex
+	syncing        bool
+	lastSyncAt     time.Time
+	lastSyncCount  int
+}
+
+func NewCVEEnricher(store *Store) *CVEEnricher {
+	_, grypeErr := exec.LookPath("grype")
+	return &CVEEnricher{
+		store:          store,
+		httpClient:     &http.Client{Timeout: 25 * time.Second},
+		osvBaseURL:     "https://api.osv.dev",
+		grypeAvailable: grypeErr == nil,
+	}
+}
+
+type SyncStatus struct {
+	Syncing        bool   `json:"syncing"`
+	GrypeAvailable bool   `json:"grype_available"`
+	OSVEnabled     bool   `json:"osv_enabled"`
+	LastSyncAt     string `json:"last_sync_at,omitempty"`
+	LastMatchCount int    `json:"last_match_count"`
+}
+
+func (e *CVEEnricher) Status() SyncStatus {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st := SyncStatus{
+		Syncing:        e.syncing,
+		GrypeAvailable: e.grypeAvailable,
+		OSVEnabled:     true,
+		LastMatchCount: e.lastSyncCount,
+	}
+	if !e.lastSyncAt.IsZero() {
+		st.LastSyncAt = e.lastSyncAt.UTC().Format(time.RFC3339)
+	}
+	return st
+}
+
+// SyncAll queries OSV.dev for every distinct component PURL currently stored in Karon.
+func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
+	e.mu.Lock()
+	if e.syncing {
+		e.mu.Unlock()
+		return 0, nil
+	}
+	e.syncing = true
+	e.mu.Unlock()
+
+	defer func() {
+		e.mu.Lock()
+		e.syncing = false
+		e.lastSyncAt = time.Now().UTC()
+		e.mu.Unlock()
+	}()
+
+	comps, err := e.store.ListUniqueQueryableComponents(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(comps) == 0 {
+		return 0, nil
+	}
+
+	matched, err := e.syncWithOSV(ctx, comps)
+	if err != nil {
+		log.Printf("[cve-enricher] OSV.dev sync warning: %v", err)
+	}
+
+	e.mu.Lock()
+	e.lastSyncCount = matched
+	e.mu.Unlock()
+	return matched, err
+}
+
+// EnrichSBOMWithGrype runs Anchore Grype against a CycloneDX SBOM if grype is installed on the server.
+func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.CycloneDXBOM) (int, error) {
+	if !e.grypeAvailable || len(bom.Components) == 0 {
+		return 0, nil
+	}
+	raw, err := json.Marshal(bom)
+	if err != nil {
+		return 0, err
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(cmdCtx, "grype", "sbom:stdin", "-o", "json", "-q")
+	cmd.Stdin = bytes.NewReader(raw)
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return 0, err
+	}
+
+	var parsed struct {
+		Matches []struct {
+			Vulnerability struct {
+				ID          string   `json:"id"`
+				Severity    string   `json:"severity"`
+				Description string   `json:"description"`
+				URLs        []string `json:"urls"`
+				Fix         struct {
+					Versions []string `json:"versions"`
+				} `json:"fix"`
+				CVSS []struct {
+					Metrics struct {
+						BaseScore float64 `json:"baseScore"`
+					} `json:"metrics"`
+				} `json:"cvss"`
+			} `json:"vulnerability"`
+			Artifact struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+				PURL    string `json:"purl"`
+				Type    string `json:"type"`
+			} `json:"artifact"`
+		} `json:"matches"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		return 0, err
+	}
+
+	count := 0
+	for _, m := range parsed.Matches {
+		if m.Artifact.PURL == "" || m.Vulnerability.ID == "" {
+			continue
+		}
+		var score float64
+		for _, cv := range m.Vulnerability.CVSS {
+			if cv.Metrics.BaseScore > score {
+				score = cv.Metrics.BaseScore
+			}
+		}
+		fixed := ""
+		if len(m.Vulnerability.Fix.Versions) > 0 {
+			fixed = m.Vulnerability.Fix.Versions[0]
+		}
+		rec := model.VulnerabilityRecord{
+			ID:               m.Vulnerability.ID,
+			Severity:         normalizeSeverity(m.Vulnerability.Severity, score),
+			CVSSScore:        score,
+			Summary:          truncateStr(m.Vulnerability.Description, 240),
+			Details:          m.Vulnerability.Description,
+			FixedVersion:     fixed,
+			Ecosystem:        m.Artifact.Type,
+			PackageName:      m.Artifact.Name,
+			InstalledVersion: m.Artifact.Version,
+			PURL:             m.Artifact.PURL,
+			Source:           "grype",
+			References:       m.Vulnerability.URLs,
+		}
+		if err := e.store.UpsertVulnerability(ctx, rec); err == nil {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// --- OSV.dev Batch API Client ---
+
+type osvBatchReq struct {
+	Queries []osvQuery `json:"queries"`
+}
+
+type osvQuery struct {
+	Package *osvPackage `json:"package,omitempty"`
+	Version string      `json:"version,omitempty"`
+}
+
+type osvPackage struct {
+	PURL      string `json:"purl,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Ecosystem string `json:"ecosystem,omitempty"`
+}
+
+type osvBatchResp struct {
+	Results []struct {
+		Vulns []struct {
+			ID string `json:"id"`
+		} `json:"vulns"`
+	} `json:"results"`
+}
+
+type osvVulnDetail struct {
+	ID         string   `json:"id"`
+	Aliases    []string `json:"aliases"`
+	Summary    string   `json:"summary"`
+	Details    string   `json:"details"`
+	Published  string   `json:"published"`
+	References []struct {
+		URL string `json:"url"`
+	} `json:"references"`
+	Severity []struct {
+		Type  string `json:"type"`
+		Score string `json:"score"`
+	} `json:"severity"`
+	DatabaseSpecific struct {
+		Severity string `json:"severity"`
+	} `json:"database_specific"`
+	Affected []struct {
+		Ranges []struct {
+			Events []struct {
+				Fixed string `json:"fixed"`
+			} `json:"events"`
+		} `json:"ranges"`
+	} `json:"affected"`
+}
+
+func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComponent) (int, error) {
+	// Filter PURLs that OSV.dev supports well (skip generic/unknown)
+	var queryComps []DistinctQueryComponent
+	for _, c := range comps {
+		if strings.HasPrefix(c.PURL, "pkg:generic/") || strings.Contains(c.PURL, "/unknown/") {
+			continue
+		}
+		queryComps = append(queryComps, c)
+	}
+	if len(queryComps) == 0 {
+		return 0, nil
+	}
+
+	type vulnMatch struct {
+		comp   DistinctQueryComponent
+		vulnID string
+	}
+	var matches []vulnMatch
+	uniqueVulnIDs := map[string]bool{}
+
+	// Batch in chunks of 200
+	const batchSize = 200
+	for start := 0; start < len(queryComps); start += batchSize {
+		end := start + batchSize
+		if end > len(queryComps) {
+			end = len(queryComps)
+		}
+		chunk := queryComps[start:end]
+
+		reqPayload := osvBatchReq{Queries: make([]osvQuery, len(chunk))}
+		for i, c := range chunk {
+			reqPayload.Queries[i] = osvQuery{
+				Package: &osvPackage{PURL: c.PURL},
+			}
+		}
+
+		bodyBytes, _ := json.Marshal(reqPayload)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.osvBaseURL+"/v1/querybatch", bytes.NewReader(bodyBytes))
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := e.httpClient.Do(req)
+		if err != nil {
+			return 0, fmt.Errorf("osv querybatch: %w", err)
+		}
+		respBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			return 0, fmt.Errorf("osv querybatch status %d", resp.StatusCode)
+		}
+
+		var batchResp osvBatchResp
+		if err := json.Unmarshal(respBytes, &batchResp); err != nil {
+			return 0, err
+		}
+
+		for i, r := range batchResp.Results {
+			if i >= len(chunk) {
+				break
+			}
+			for _, v := range r.Vulns {
+				matches = append(matches, vulnMatch{comp: chunk[i], vulnID: v.ID})
+				uniqueVulnIDs[v.ID] = true
+			}
+		}
+	}
+
+	// Fetch details for each unique vulnerability ID (capped reasonably per sync)
+	detailsCache := map[string]*osvVulnDetail{}
+	for vid := range uniqueVulnIDs {
+		if len(detailsCache) >= 150 {
+			break
+		}
+		if d, err := e.fetchOSVVuln(ctx, vid); err == nil && d != nil {
+			detailsCache[vid] = d
+		}
+	}
+
+	saved := 0
+	for _, m := range matches {
+		d, ok := detailsCache[m.vulnID]
+		if !ok {
+			continue
+		}
+		rec := osvDetailToRecord(d, m.comp)
+		if err := e.store.UpsertVulnerability(ctx, rec); err == nil {
+			saved++
+		}
+	}
+	return saved, nil
+}
+
+func (e *CVEEnricher) fetchOSVVuln(ctx context.Context, id string) (*osvVulnDetail, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.osvBaseURL+"/v1/vulns/"+id, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := e.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("osv vuln %s status %d", id, resp.StatusCode)
+	}
+	var detail osvVulnDetail
+	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
+		return nil, err
+	}
+	return &detail, nil
+}
+
+func osvDetailToRecord(d *osvVulnDetail, comp DistinctQueryComponent) model.VulnerabilityRecord {
+	primaryID := d.ID
+	aliases := append([]string{}, d.Aliases...)
+	// Prefer CVE-* as primary display ID if present in aliases
+	for _, a := range d.Aliases {
+		if strings.HasPrefix(a, "CVE-") {
+			primaryID = a
+			aliases = append(aliases, d.ID)
+			break
+		}
+	}
+
+	var score float64
+	for _, s := range d.Severity {
+		if v, err := strconv.ParseFloat(s.Score, 64); err == nil && v > score {
+			score = v
+		}
+	}
+
+	sev := normalizeSeverity(d.DatabaseSpecific.Severity, score)
+	if score == 0 {
+		switch sev {
+		case "CRITICAL":
+			score = 9.5
+		case "HIGH":
+			score = 7.8
+		case "MEDIUM":
+			score = 5.5
+		case "LOW":
+			score = 3.1
+		}
+	}
+
+	fixed := ""
+	for _, aff := range d.Affected {
+		for _, rng := range aff.Ranges {
+			for _, ev := range rng.Events {
+				if ev.Fixed != "" {
+					fixed = ev.Fixed
+					break
+				}
+			}
+			if fixed != "" {
+				break
+			}
+		}
+		if fixed != "" {
+			break
+		}
+	}
+
+	var refs []string
+	for i, r := range d.References {
+		if i >= 5 {
+			break
+		}
+		if r.URL != "" {
+			refs = append(refs, r.URL)
+		}
+	}
+
+	summary := d.Summary
+	if summary == "" {
+		summary = truncateStr(d.Details, 200)
+	}
+
+	return model.VulnerabilityRecord{
+		ID:               primaryID,
+		Aliases:          dedupeStrings(aliases, primaryID),
+		Severity:         sev,
+		CVSSScore:        score,
+		Summary:          summary,
+		Details:          truncateStr(d.Details, 1200),
+		FixedVersion:     fixed,
+		Ecosystem:        comp.Ecosystem,
+		PackageName:      comp.Name,
+		InstalledVersion: comp.Version,
+		PURL:             comp.PURL,
+		Source:           "osv.dev",
+		References:       refs,
+		PublishedAt:      d.Published,
+	}
+}
+
+func normalizeSeverity(raw string, score float64) string {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "CRITICAL":
+		return "CRITICAL"
+	case "HIGH":
+		return "HIGH"
+	case "MODERATE", "MEDIUM":
+		return "MEDIUM"
+	case "LOW":
+		return "LOW"
+	}
+	switch {
+	case score >= 9.0:
+		return "CRITICAL"
+	case score >= 7.0:
+		return "HIGH"
+	case score >= 4.0:
+		return "MEDIUM"
+	case score > 0:
+		return "LOW"
+	default:
+		return "MEDIUM"
+	}
+}
+
+func dedupeStrings(in []string, exclude string) []string {
+	seen := map[string]bool{exclude: true}
+	var out []string
+	for _, s := range in {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func truncateStr(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}

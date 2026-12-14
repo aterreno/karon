@@ -1,0 +1,14 @@
+# Render Blueprint — 1-click live demo deployment (Landing Page + Dashboard + Go Server + SQLite + Grype)
+services:
+  - type: web
+    name: karon-demo
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile.server
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: KARON_SEED_DEMO
+        value: "true"
+      - key: KARON_DB
+        value: "/data/karon.db"

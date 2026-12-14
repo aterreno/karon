@@ -1,0 +1,39 @@
+# Example karon-agent configuration
+# Place at /etc/karon/agent.yaml (VM/bare-metal) or mount via Kubernetes ConfigMap.
+
+agent_id: "prod-vm-payments-01"
+server_url: "http://localhost:8080"
+# api_key: "secret-token-matching-server"
+interval: 60s
+
+# Default application metadata for processes discovered on this host/container
+app:
+  name: "my-service"
+  environment: "prod"       # prod, staging, uat, dev
+  team: "platform-eng"
+  owner: "alice@company.com"
+  business_unit: "Core Banking"
+  criticality: "tier-1"     # tier-1, tier-2, tier-3
+  tags:
+    region: "eu-west-2"
+    compliance: "pci-dss"
+
+# Optional: map specific served folders or commands on a shared VM/host to distinct apps
+app_mappings:
+  - path_prefix: "/opt/payments-api"
+    app_name: "payments-api"
+  - path_prefix: "/opt/tomcat-fx"
+    app_name: "fx-settlement-engine"
+  - cmd_contains: "fraud-scoring"
+    app_name: "fraud-scoring-engine"
+
+scan:
+  scan_os_packages: true
+  scan_served_dirs: true
+  use_syft: true            # Uses Anchore Syft when available in PATH; falls back to native parsers
+  syft_path: "syft"
+  include_all_procs: false  # false = only runtime/service processes (Java, Kotlin, Node, Python, Go, etc.)
+  max_sbom_dirs: 25
+  exclude_paths:
+    - "/System/"
+    - "/usr/libexec/"

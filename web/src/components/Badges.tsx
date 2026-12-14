@@ -1,0 +1,98 @@
+export function SeverityBadge({ severity, score }: { severity: string; score?: number }) {
+  const s = (severity || 'UNKNOWN').toUpperCase();
+  const styles: Record<string, string> = {
+    CRITICAL: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+    HIGH: 'bg-orange-500/15 text-orange-300 border-orange-500/40',
+    MEDIUM: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+    LOW: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
+    UNKNOWN: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-semibold tracking-wide ${
+        styles[s] || styles.UNKNOWN
+      }`}
+    >
+      {s}
+      {score !== undefined && score > 0 && (
+        <span className="font-mono text-[11px] opacity-80">{score.toFixed(1)}</span>
+      )}
+    </span>
+  );
+}
+
+export function RuntimeBadge({ label }: { label: string }) {
+  const lower = label.toLowerCase();
+  let cls = 'bg-slate-800 text-slate-200 border-slate-700';
+  if (lower.startsWith('java')) cls = 'bg-red-500/15 text-red-300 border-red-500/30';
+  else if (lower.startsWith('kotlin')) cls = 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+  else if (lower.startsWith('node') || lower.startsWith('bun') || lower.startsWith('deno'))
+    cls = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+  else if (lower.startsWith('python')) cls = 'bg-blue-500/15 text-blue-300 border-blue-500/30';
+  else if (lower.startsWith('go')) cls = 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+  else if (lower.startsWith('dotnet')) cls = 'bg-violet-500/15 text-violet-300 border-violet-500/30';
+  else if (lower.startsWith('nginx') || lower.startsWith('envoy'))
+    cls = 'bg-teal-500/15 text-teal-300 border-teal-500/30';
+
+  return (
+    <span className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs ${cls}`}>
+      {label}
+    </span>
+  );
+}
+
+export function EnvBadge({ env }: { env: string }) {
+  const lower = (env || '').toLowerCase();
+  const cls =
+    lower === 'prod' || lower === 'production'
+      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+      : lower === 'staging' || lower === 'uat'
+      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+      : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+  return (
+    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium uppercase ${cls}`}>
+      {env}
+    </span>
+  );
+}
+
+export function PlatformBadge({ platform }: { platform: string }) {
+  const lower = (platform || '').toLowerCase();
+  const cls =
+    lower === 'kubernetes'
+      ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+      : lower === 'vmware'
+      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+      : lower === 'docker'
+      ? 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+      : lower === 'bare-metal'
+      ? 'bg-slate-600/30 text-slate-200 border-slate-500/40'
+      : 'bg-zinc-700/40 text-zinc-200 border-zinc-600/40';
+  return (
+    <span className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[11px] ${cls}`}>
+      {platform || 'unknown'}
+    </span>
+  );
+}
+
+export function VulnCountPills({ counts }: { counts: Record<string, number> }) {
+  const c = counts?.CRITICAL || 0;
+  const h = counts?.HIGH || 0;
+  const m = counts?.MEDIUM || 0;
+  const l = counts?.LOW || 0;
+  if (c + h + m + l === 0) {
+    return (
+      <span className="inline-flex items-center rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-300">
+        Clean
+      </span>
+    );
+  }
+  return (
+    <div className="inline-flex items-center gap-1 font-mono text-xs">
+      {c > 0 && <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-semibold text-rose-300">{c}C</span>}
+      {h > 0 && <span className="rounded bg-orange-500/20 px-1.5 py-0.5 font-semibold text-orange-300">{h}H</span>}
+      {m > 0 && <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-300">{m}M</span>}
+      {l > 0 && <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-semibold text-sky-300">{l}L</span>}
+    </div>
+  );
+}

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Go unit & integration tests (race)
+        run: go test -v -race ./...
+
+      - name: Frontend tests & production build
+        run: |
+          npm --prefix web ci
+          npm --prefix web test
+          npm --prefix web run build
+
+      - name: Build binaries
+        run: make build-go
+
+      - name: Local multi-runtime E2E suite
+        run: ./scripts/e2e-local.sh

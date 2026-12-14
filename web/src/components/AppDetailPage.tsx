@@ -1,0 +1,272 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Download, FolderOpen, Server, Terminal, ShieldAlert, Layers } from 'lucide-react';
+import { api } from '../api';
+import type { AppDetailResponse } from '../types';
+import { EnvBadge, PlatformBadge, RuntimeBadge, SeverityBadge, VulnCountPills } from './Badges';
+
+interface Props {
+  appId: string;
+  onBack: () => void;
+}
+
+export function AppDetailPage({ appId, onBack }: Props) {
+  const [detail, setDetail] = useState<AppDetailResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [subTab, setSubTab] = useState<'processes' | 'vulnerabilities' | 'components' | 'hosts'>('processes');
+
+  useEffect(() => {
+    setLoading(true);
+    api
+      .getAppDetail(appId)
+      .then((d) => {
+        setDetail(d);
+        setError('');
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setLoading(false));
+  }, [appId]);
+
+  if (loading) {
+    return <div className="py-12 text-center text-sm text-slate-400">Loading application inventory...</div>;
+  }
+  if (error || !detail) {
+    return (
+      <div className="space-y-3">
+        <button onClick={onBack} className="inline-flex items-center gap-1.5 text-sm text-indigo-400 hover:text-indigo-300">
+          <ArrowLeft className="h-4 w-4" /> Back to Applications
+        </button>
+        <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200">
+          {error || 'Application not found.'}
+        </div>
+      </div>
+    );
+  }
+
+  const { app, hosts = [], processes = [], components = [], vulnerabilities = [] } = detail;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <button
+            onClick={onBack}
+            className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-slate-200"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to Applications
+          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-2xl font-bold text-white">{app.name}</h2>
+            <EnvBadge env={app.environment} />
+            <VulnCountPills counts={app.vuln_counts} />
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+            <span>Team: <strong className="text-slate-200">{app.team || '—'}</strong></span>
+            <span>Owner: <strong className="text-slate-200">{app.owner || '—'}</strong></span>
+            {app.business_unit && <span>BU: <strong className="text-slate-200">{app.business_unit}</strong></span>}
+            <span>Criticality: <strong className="uppercase text-slate-200">{app.criticality}</strong></span>
+          </div>
+        </div>
+
+        <a
+          href={api.getAppSBOMUrl(app.id)}
+          download
+          className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-600/30"
+        >
+          <Download className="h-3.5 w-3.5" /> Export CycloneDX 1.5 SBOM
+        </a>
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+        {[
+          { id: 'processes', label: `Live Processes & Folders (${processes.length})`, icon: Terminal },
+          { id: 'vulnerabilities', label: `Vulnerabilities (${vulnerabilities.length})`, icon: ShieldAlert },
+          { id: 'components', label: `SBOM Components (${components.length})`, icon: Layers },
+          { id: 'hosts', label: `Hosts & OS (${hosts.length})`, icon: Server },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = subTab === t.id;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setSubTab(t.id as typeof subTab)}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                active
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Live Processes & Served Folders */}
+      {subTab === 'processes' && (
+        <div className="space-y-3">
+          {processes.map((p) => (
+            <div key={p.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <RuntimeBadge label={`${p.runtime} ${p.runtime_version}`.trim()} />
+                  {p.framework && (
+                    <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-xs text-indigo-200">
+                      {p.framework}
+                    </span>
+                  )}
+                  <span className="font-mono text-xs text-slate-400">PID {p.pid}</span>
+                  <span className="text-xs text-slate-500">on</span>
+                  <span className="font-mono text-xs text-slate-200">{p.hostname}</span>
+                  <PlatformBadge platform={p.platform} />
+                </div>
+                <div className="flex items-center gap-3 text-xs text-slate-400">
+                  {p.listening_ports && p.listening_ports.length > 0 && (
+                    <span className="font-mono text-emerald-300">
+                      Ports: {p.listening_ports.join(', ')}
+                    </span>
+                  )}
+                  <span>{p.memory_rss_mb.toFixed(0)} MB RSS</span>
+                </div>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-slate-950/70 p-3 text-xs md:grid-cols-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-400">
+                    <FolderOpen className="h-3.5 w-3.5" /> Served Folder
+                  </div>
+                  <div className="mt-1 break-all font-mono text-slate-100">{p.served_dir || p.cwd || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Entrypoint / Runtime Detail
+                  </div>
+                  <div className="mt-1 break-all font-mono text-slate-200">
+                    {p.entrypoint || p.name}
+                    {p.runtime_detail ? ` · ${p.runtime_detail}` : ''}
+                  </div>
+                </div>
+                <div className="md:col-span-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Command Line
+                  </div>
+                  <div className="mt-1 break-all font-mono text-[11px] text-slate-400">{p.cmdline}</div>
+                </div>
+              </div>
+            </div>
+          ))}
+          {processes.length === 0 && (
+            <p className="py-8 text-center text-sm text-slate-500">No active processes reported for this app.</p>
+          )}
+        </div>
+      )}
+
+      {/* Vulnerabilities */}
+      {subTab === 'vulnerabilities' && (
+        <div className="space-y-3">
+          {vulnerabilities.map((v) => (
+            <div key={v.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <SeverityBadge severity={v.severity} score={v.cvss_score} />
+                  <span className="font-mono text-sm font-bold text-white">{v.id}</span>
+                  {v.aliases && v.aliases.length > 0 && (
+                    <span className="font-mono text-xs text-slate-500">({v.aliases.join(', ')})</span>
+                  )}
+                </div>
+                <span className="text-xs text-slate-500">Source: {v.source}</span>
+              </div>
+              <p className="mt-2 text-sm text-slate-300">{v.summary}</p>
+              <div className="mt-3 space-y-1.5">
+                {(v.blast_radius || []).map((t, idx) => (
+                  <div
+                    key={idx}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 font-mono text-xs"
+                  >
+                    <div>
+                      <span className="text-rose-300">{t.package_name}</span>
+                      <span className="text-slate-400">@{t.installed_version}</span>
+                      {t.fixed_version && (
+                        <span className="ml-2 text-emerald-400">→ fix: {t.fixed_version}</span>
+                      )}
+                    </div>
+                    <div className="text-slate-400">
+                      {t.hostname} {t.source_dir ? `· ${t.source_dir}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          {vulnerabilities.length === 0 && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-8 text-center text-sm text-emerald-300">
+              No known CVEs matched for this application's current SBOM.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SBOM Components */}
+      {subTab === 'components' && (
+        <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-800 uppercase text-slate-400">
+                <tr>
+                  <th className="px-4 py-3">Component</th>
+                  <th className="px-4 py-3">Version</th>
+                  <th className="px-4 py-3">Ecosystem</th>
+                  <th className="px-4 py-3">Source Folder</th>
+                  <th className="px-4 py-3">Scanner</th>
+                  <th className="px-4 py-3">CVEs</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {components.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-800/30">
+                    <td className="px-4 py-2.5 font-mono text-slate-100">{c.name}</td>
+                    <td className="px-4 py-2.5 font-mono text-slate-300">{c.version}</td>
+                    <td className="px-4 py-2.5 text-slate-400">{c.ecosystem || c.type}</td>
+                    <td className="px-4 py-2.5 font-mono text-slate-400">{c.source_dir || '—'}</td>
+                    <td className="px-4 py-2.5 font-mono text-slate-500">{c.scanner || '—'}</td>
+                    <td className="px-4 py-2.5">
+                      {c.vuln_count > 0 ? (
+                        <SeverityBadge severity={c.max_severity} />
+                      ) : (
+                        <span className="text-emerald-400/80">0</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Hosts */}
+      {subTab === 'hosts' && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {hosts.map((h) => (
+            <div key={h.id} className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-sm font-semibold text-white">{h.hostname}</span>
+                <PlatformBadge platform={h.platform} />
+              </div>
+              <div className="mt-2 space-y-1 text-slate-400">
+                <div>OS: <span className="text-slate-200">{h.os_name} {h.os_version}</span></div>
+                <div>Kernel: <span className="font-mono text-slate-300">{h.kernel_version || '—'}</span> ({h.arch})</div>
+                <div>Hardware: <span className="text-slate-300">{h.cpus} vCPU · {(h.memory_mb / 1024).toFixed(1)} GB RAM</span></div>
+                {h.k8s_namespace && (
+                  <div>Kubernetes: <span className="font-mono text-sky-300">{h.k8s_namespace}/{h.k8s_pod}</span></div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

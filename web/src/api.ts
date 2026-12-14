@@ -1,0 +1,73 @@
+import type {
+  AppDetailResponse,
+  AppSummary,
+  ComponentView,
+  HostSummary,
+  OverviewResponse,
+  RuntimeMatrixRow,
+  SyncStatus,
+  VulnerabilitySummary,
+} from './types';
+
+async function getJSON<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`API ${res.status}: ${await res.text()}`);
+  }
+  return res.json();
+}
+
+export const api = {
+  getOverview: () => getJSON<OverviewResponse>('/api/v1/overview'),
+
+  listApps: (params?: { env?: string; team?: string; q?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.env) sp.set('env', params.env);
+    if (params?.team) sp.set('team', params.team);
+    if (params?.q) sp.set('q', params.q);
+    const qs = sp.toString();
+    return getJSON<AppSummary[]>(`/api/v1/apps${qs ? '?' + qs : ''}`);
+  },
+
+  getAppDetail: (id: string) =>
+    getJSON<AppDetailResponse>(`/api/v1/apps/${encodeURIComponent(id)}`),
+
+  getAppSBOMUrl: (id: string) =>
+    `/api/v1/apps/${encodeURIComponent(id)}/sbom`,
+
+  listRuntimes: (runtime?: string) =>
+    getJSON<RuntimeMatrixRow[]>(
+      `/api/v1/runtimes${runtime ? '?runtime=' + encodeURIComponent(runtime) : ''}`
+    ),
+
+  listHosts: (platform?: string) =>
+    getJSON<HostSummary[]>(
+      `/api/v1/hosts${platform ? '?platform=' + encodeURIComponent(platform) : ''}`
+    ),
+
+  listComponents: (params?: { q?: string; ecosystem?: string; app_id?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set('q', params.q);
+    if (params?.ecosystem) sp.set('ecosystem', params.ecosystem);
+    if (params?.app_id) sp.set('app_id', params.app_id);
+    const qs = sp.toString();
+    return getJSON<ComponentView[]>(`/api/v1/components${qs ? '?' + qs : ''}`);
+  },
+
+  listVulnerabilities: (params?: { severity?: string; q?: string; app_id?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.severity) sp.set('severity', params.severity);
+    if (params?.q) sp.set('q', params.q);
+    if (params?.app_id) sp.set('app_id', params.app_id);
+    const qs = sp.toString();
+    return getJSON<VulnerabilitySummary[]>(`/api/v1/vulnerabilities${qs ? '?' + qs : ''}`);
+  },
+
+  getSyncStatus: () => getJSON<SyncStatus>('/api/v1/vulnerabilities/status'),
+
+  triggerCVESync: async () => {
+    const res = await fetch('/api/v1/vulnerabilities/sync', { method: 'POST' });
+    if (!res.ok) throw new Error(`Sync failed: ${res.status}`);
+    return res.json();
+  },
+};

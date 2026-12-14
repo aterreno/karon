@@ -1,0 +1,158 @@
+```text
+                             .
+                           .:|:.
+                          .'ooo'.
+                        .:ooooooo:.
+                       .ooooooooooo.
+                      .o''       ''o.
+                      |   .-   -.   |
+                     (|     ._.     |)
+                      |    \___/    |
+                       \           /
+                     ___'-._____.-'___
+                  .-'    /  ///  \    '-.
+                 /      /  ////   \      \
+                |   .  /  ////   @ |  .   |
+                |   | |  ////      |  |   |
+                |   | | ////       |  |   |
+                |   | \////________/  |   |
+                |   /  \_____________/ \  |
+               /   /   /             \  \  \
+              |   |___/_______________\__|  |
+           .__|_____________________________|__.
+         ./  \/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/  \.
+        /==========================================\
+       /|  /\                                  /\  |\
+      / | /||\   _  __   _   ___   ___  _  _  /||\ | \
+        |  ||   | |/ /  /_\ | _ \ / _ \| \| |  ||  |
+        |  ||   | ' <  / _ \|   /| (_) | .` |  ||  |
+        |  ||   |_|\_\/_/ \_\_|_\_\___/|_|\_|  ||  |
+      __|__||__________________________________||__|__
+     /         KARON — RUNTIME & CVE ATLAS            \
+```
+
+**Karon** is a lightweight, open-source-powered discovery daemon (`karon-agent`), central inventory & CVE server (`karon-server`), and web dashboard that maps **what is actually running in production** across Kubernetes, Docker, VMware, cloud VMs, bare metal, and macOS — and joins that live tech landscape with open vulnerability data (**OSV.dev** & **Anchore Grype**).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Targets["Production & Local Hosts (K8s / Docker / VMware / Bare Metal / macOS)"]
+    P["Running Processes (Java, Kotlin, Node, Python, Go, .NET, ...)"]
+    A["karon-agent Daemon\n(/proc & gopsutil + Syft / native SBOM)"]
+    P -->|inspect PID, runtime version, served folder| A
+  end
+
+  subgraph Central["Central Server (karon-server)"]
+    API["REST API + Static Web UI\n(POST /api/v1/snapshots gzip)"]
+    DB[("SQLite Inventory\nApps · Hosts · Processes · SBOM · CVEs")]
+    CVE["CVE Enricher\n(OSV.dev Batch API + Anchore Grype)"]
+    API --> DB
+    CVE <--> DB
+  end
+
+  UI["Web Landscape UI\n(React + Vite + TypeScript)"]
+  A -->|"CycloneDX 1.5 SBOM + Runtime Snapshot"| API
+  UI <--> API
+```
+
+### Key Capabilities
+
+- **Live Process, Runtime & Served-Folder Discovery** (`internal/agent/proc_crawler.go`):
+  - Crawls running processes (`gopsutil`) + listening TCP ports.
+  - Extracts exact versions for **Java / Kotlin (JVM)** (inspecting running `.jar` archives for `kotlin-stdlib`, Spring Boot, Quarkus, Micronaut, Ktor, and Tomcat `catalina.base`), **Node.js / Bun / Deno** (walking up to `package.json` & detecting Next.js, Express, NestJS, Vite), **Python** (`pyproject.toml`/`requirements.txt`/FastAPI/Django/Flask), **Go** (reading `debug/buildinfo` directly from compiled binaries), **.NET**, **Ruby**, **PHP**, **Nginx**, **Postgres**, **Redis**, **Envoy**, and **HAProxy**.
+  - Resolves the exact **served directory** (`served_dir`) for each running process and maps shared hosts/folders to named applications via `app_mappings`.
+- **OS & Platform Intelligence** (`internal/agent/osinfo.go`):
+  - Captures OS distro/version, kernel, CPU/RAM, architecture, IPs, and hosting platform (`kubernetes`, `docker`, `vmware`, `aws`, `gcp`, `azure`, `bare-metal`, `macos`).
+- **Standard CycloneDX 1.5 SBOMs** (`internal/agent/sbom.go`):
+  - Automatically invokes **Anchore Syft** on discovered served folders/JARs when installed (bundled in `deploy/Dockerfile.agent`).
+  - Falls back cleanly to native Go extractors (Go `debug/buildinfo`, `package-lock.json`/`package.json`, `requirements.txt`, `pom.xml`/JARs, `go.mod`, Linux `dpkg`/`apk`/`rpm`).
+- **Vulnerability Enrichment & Org Blast Radius** (`internal/server/cve.go`):
+  - Joins collected PURLs with **OSV.dev** (Batch API) and **Anchore Grype** (bundled in `deploy/Dockerfile.server`).
+  - Visualizes blast radius in the Web UI: affected apps, environments, teams, hosts, served folders, and fixed package versions.
+
+---
+
+## Quick Start
+
+### Option 1: Interactive Local Dev Lab (Recommended)
+Spins up `karon-server` (with optional enterprise demo data), **3 real live local services** (Node.js, Python 3, Go) under `testenv/apps/`, and `karon-agent` reporting them in real time:
+
+```bash
+make dev-lab
+# Open http://127.0.0.1:8080 (Ctrl+C stops all services cleanly)
+```
+
+### Option 2: Run Server & Agent Manually
+
+```bash
+# 1. Build Go binaries + React web UI
+make build
+
+# 2. Start central server with sample K8s/VMware/bare-metal data
+./bin/karon-server --addr=:8080 --db=karon.db --web-dir=web/dist --seed-demo
+
+# 3. Run the agent once on your machine to submit live local processes
+./bin/karon-agent --once --server=http://localhost:8080 --app=my-mac --env=dev --team=engineering
+
+# Or inspect discovered JSON locally without a server:
+./bin/karon-agent --dry-run
+```
+
+### Option 3: Containerized Test Lab (Linux `/proc` + Syft + Grype)
+
+```bash
+make docker-lab
+# Runs: docker compose -f deploy/docker-compose.test.yml up --build
+```
+
+---
+
+## Testing Suite
+
+Karon includes unit tests, integration tests, frontend component tests, and a full live local E2E harness:
+
+| Layer | Command | What It Verifies |
+| :--- | :--- | :--- |
+| **Go Unit & Integration** | `make test-go` (`go test -v -race ./...`) | Config & `app_mappings`, JVM/Kotlin/Spring Boot JAR inspection, Tomcat/Node/Python/Go served-folder resolution, native SBOM extractors (`dpkg`/`apk`/`npm`/`pip`/`maven`/`go.mod`), gzipped client submit, offline OSV.dev batch CVE enrichment + blast-radius joins, SQLite persistence, multi-app attribution, and REST API routes. |
+| **Frontend Component Tests** | `make test-web` (`npm --prefix web test`) | Vitest + React Testing Library checks for Landscape Overview KPIs, Runtimes Matrix served-folder drill-down, and CVE Blast Radius expansion. |
+| **Full Local E2E Lab** | `make test-e2e` (`./scripts/e2e-local.sh`) | Launches real Node.js, Python 3, and Go servers + `karon-server` + `karon-agent --once`, asserts discovered runtimes, served folders, SBOM libraries (`lodash`, `axios`, `cryptography`), CycloneDX 1.5 SBOM export, and HTTP 200 Web UI, then tears everything down. |
+| **Docker Linux Lab** | `make docker-lab` | Real Alpine Linux containers + Anchore **Syft** (agent) + Anchore **Grype** (server). |
+
+---
+
+## Production & Cloud Demo Deployment
+
+### 1-Click Live Demo on Render (Free Docker Tier)
+Deploys the integrated Landing Page (`/`), Live Dashboard (`/app`), Go REST API, SQLite, and Anchore Grype with sample enterprise data pre-seeded (`render.yaml`):
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/aterreno/karon)
+
+### Deploy on Fly.io (`fly.toml`)
+```bash
+fly launch --copy-config --no-deploy
+fly deploy
+```
+
+### Self-Hosted Infrastructure
+- **Kubernetes DaemonSet**: Edit and apply `deploy/k8s/daemonset.yaml` (runs with `hostPID: true`, read-only root filesystem, and ConfigMap config).
+- **VMware / Bare Metal Linux**: Copy `bin/karon-agent` to `/usr/local/bin/`, configure `/etc/karon/agent.yaml` from `configs/karon-agent.example.yaml`, and install `deploy/systemd/karon-agent.service`.
+- **Docker Compose**: `docker compose -f deploy/docker-compose.yml up --build`.
+
+---
+
+## Antigravity Agentic SDLC Config
+
+This repository is pre-configured for **Antigravity Agentic SDLC**:
+
+- **Hierarchical Rules**:
+  - `GEMINI.md` (repo-wide architecture invariants & mandatory SDLC gates) & `AGENTS.md`
+  - `internal/agent/GEMINI.md`, `internal/server/GEMINI.md`, `web/GEMINI.md` (directory-scoped engineering rules)
+- **Workspace Skills (`.agents/skills/`)**:
+  - `karon-sdlc` — End-to-end feature/fix delivery & verification runbook
+  - `local-e2e-lab` — Local & Docker E2E test lab operations
+  - `add-runtime-detector` — Recipe for adding new runtime/framework detectors & SBOM extractors
+- **Lifecycle Hook (`.agents/hooks.json`)**:
+  - `karon-safety-gate` (`PreToolUse` on `run_command`) guards against accidental destructive shell/git operations.

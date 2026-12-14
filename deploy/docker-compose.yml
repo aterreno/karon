@@ -1,0 +1,33 @@
+services:
+  karon-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    ports:
+      - "8080:8080"
+    volumes:
+      - karon-data:/data
+    command:
+      - "--addr=:8080"
+      - "--db=/data/karon.db"
+      - "--web-dir=/app/web"
+      - "--seed-demo"
+    restart: unless-stopped
+
+  karon-agent:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+    depends_on:
+      - karon-server
+    pid: host
+    environment:
+      KARON_SERVER_URL: "http://karon-server:8080"
+      KARON_APP_NAME: "docker-host-node"
+      KARON_ENV: "dev"
+      KARON_TEAM: "platform"
+      KARON_INTERVAL: "60s"
+    restart: unless-stopped
+
+volumes:
+  karon-data:

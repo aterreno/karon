@@ -1,0 +1,142 @@
+package agent
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/toni/karon/internal/model"
+	"gopkg.in/yaml.v3"
+)
+
+// Config configures the karon-agent daemon.
+type Config struct {
+	AgentID     string        `yaml:"agent_id"`
+	ServerURL   string        `yaml:"server_url"`
+	APIKey      string        `yaml:"api_key"`
+	Interval    time.Duration `yaml:"interval"`
+	App         model.AppMeta `yaml:"app"`
+	Scan        ScanConfig    `yaml:"scan"`
+	AppMappings []AppMapping  `yaml:"app_mappings"`
+}
+
+// ScanConfig tunes how processes, folders, and SBOMs are collected.
+type ScanConfig struct {
+	ScanOSPackages  bool     `yaml:"scan_os_packages"`
+	ScanServedDirs  bool     `yaml:"scan_served_dirs"`
+	UseSyft         bool     `yaml:"use_syft"`
+	SyftPath        string   `yaml:"syft_path"`
+	IncludeAllProcs bool     `yaml:"include_all_procs"` // false = only detected runtimes/services
+	ExcludePaths    []string `yaml:"exclude_paths"`
+	MaxSBOMDirs     int      `yaml:"max_sbom_dirs"`
+}
+
+// AppMapping lets a single daemon on a shared VM/host attribute specific folders or commands to named apps.
+type AppMapping struct {
+	PathPrefix  string `yaml:"path_prefix,omitempty"`
+	CmdContains string `yaml:"cmd_contains,omitempty"`
+	AppName     string `yaml:"app_name"`
+}
+
+// DefaultConfig returns sensible defaults suitable for immediate local or container runs.
+func DefaultConfig() *Config {
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = "unknown-host"
+	}
+	return &Config{
+		AgentID:   fmt.Sprintf("karon-%s", hostname),
+		ServerURL: "http://localhost:8080",
+		Interval:  60 * time.Second,
+		App: model.AppMeta{
+			Name:        hostname,
+			Environment: "dev",
+			Team:        "platform",
+			Owner:       "unassigned",
+			Criticality: "tier-2",
+		},
+		Scan: ScanConfig{
+			ScanOSPackages: true,
+			ScanServedDirs: true,
+			UseSyft:        true,
+			SyftPath:       "syft",
+			MaxSBOMDirs:    25,
+		},
+	}
+}
+
+// LoadConfig reads a YAML config file (if path is non-empty) and applies env overrides.
+func LoadConfig(path string) (*Config, error) {
+	cfg := DefaultConfig()
+
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read config %s: %w", path, err)
+		}
+		if err := yaml.Unmarshal(data, cfg); err != nil {
+			return nil, fmt.Errorf("parse config %s: %w", path, err)
+		}
+	}
+
+	// Environment variable overrides (convenient for Docker / Kubernetes Downward API)
+	if v := os.Getenv("KARON_AGENT_ID"); v != "" {
+		cfg.AgentID = v
+	}
+	if v := os.Getenv("KARON_SERVER_URL"); v != "" {
+		cfg.ServerURL = v
+	}
+	if v := os.Getenv("KARON_API_KEY"); v != "" {
+		cfg.APIKey = v
+	}
+	if v := os.Getenv("KARON_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			cfg.Interval = d
+		}
+	}
+	if v := os.Getenv("KARON_APP_NAME"); v != "" {
+		cfg.App.Name = v
+	}
+	if v := os.Getenv("KARON_ENV"); v != "" {
+		cfg.App.Environment = v
+	}
+	if v := os.Getenv("KARON_TEAM"); v != "" {
+		cfg.App.Team = v
+	}
+	if v := os.Getenv("KARON_OWNER"); v != "" {
+		cfg.App.Owner = v
+	}
+	if v := os.Getenv("KARON_BUSINESS_UNIT"); v != "" {
+		cfg.App.BusinessUnit = v
+	}
+	if v := os.Getenv("KARON_CRITICALITY"); v != "" {
+		cfg.App.Criticality = v
+	}
+
+	if cfg.Interval <= 0 {
+		cfg.Interval = 60 * time.Second
+	}
+	if cfg.Scan.MaxSBOMDirs <= 0 {
+		cfg.Scan.MaxSBOMDirs = 25
+	}
+	if cfg.Scan.SyftPath == "" {
+		cfg.Scan.SyftPath = "syft"
+	}
+	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
+
+	return cfg, nil
+}
+
+// ResolveAppName matches a process's served directory or cmdline against configured app mappings.
+func (c *Config) ResolveAppName(servedDir, cmdline string) string {
+	for _, m := range c.AppMappings {
+		if m.PathPrefix != "" && strings.HasPrefix(servedDir, m.PathPrefix) {
+			return m.AppName
+		}
+		if m.CmdContains != "" && strings.Contains(cmdline, m.CmdContains) {
+			return m.AppName
+		}
+	}
+	return c.App.Name
+}
