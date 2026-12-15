@@ -48,6 +48,8 @@ func NewProcessCrawler(cfg *Config) *ProcessCrawler {
 	}
 }
 
+const maxCrawlerCacheEntries = 512
+
 // ResetCaches clears binary version and Go buildinfo caches to bound memory over multi-month daemon runs.
 func (c *ProcessCrawler) ResetCaches() {
 	c.versionCache = make(map[string]versionResult)
@@ -55,8 +57,21 @@ func (c *ProcessCrawler) ResetCaches() {
 	c.cobolCache = make(map[string]*cobolDetectResult)
 }
 
+func (c *ProcessCrawler) boundCaches() {
+	if len(c.versionCache) > maxCrawlerCacheEntries {
+		c.versionCache = make(map[string]versionResult)
+	}
+	if len(c.goInfoCache) > maxCrawlerCacheEntries {
+		c.goInfoCache = make(map[string]*buildinfo.BuildInfo)
+	}
+	if len(c.cobolCache) > maxCrawlerCacheEntries {
+		c.cobolCache = make(map[string]*cobolDetectResult)
+	}
+}
+
 // Crawl discovers all running application runtimes and services on the host.
 func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
+	c.boundCaches()
 	procs, err := process.Processes()
 	if err != nil {
 		return nil, err

@@ -67,7 +67,7 @@ const appsList = [
 ];
 
 const overviewPayload = {
-  server_version: '0.7.0',
+  server_version: '0.8.0',
   total_apps: 3,
   total_hosts: 3,
   total_processes: 3,
@@ -617,6 +617,22 @@ beforeEach(() => {
         });
       }
       if (url.includes('/api/v1/overview')) return ok(overviewPayload);
+      if (url.includes('/ai-prompts')) {
+        return ok({
+          app_id: 'partner-portal-spa::prod',
+          app_name: 'partner-portal-spa',
+          environment: 'prod',
+          generated_at: '2026-12-15T11:00:00Z',
+          action_count: 2,
+          vex_skipped_count: 1,
+          high_risk_license_count: 0,
+          posture_issue_count: 0,
+          renovate_json: '{\n  "$schema": "https://docs.renovatebot.com/renovate-schema.json",\n  "packageRules": [{"matchPackageNames": ["jquery"]}]\n}',
+          claude_code_prompt: '<context>Remediate partner-portal-spa</context>\n<tasks>Upgrade jquery 3.4.1 -> 3.5.0</tasks>',
+          copilot_prompt: '@workspace Create PR upgrading jquery 3.4.1 -> 3.5.0',
+          verification_script: 'karon-agent --scan-image="dir:." --policy-fail-on=high',
+        });
+      }
       if (url.includes('/remediation')) {
         return ok({
           app_id: 'partner-portal-spa::prod',
@@ -743,7 +759,7 @@ describe('End-to-End Karon UI Flows', () => {
     window.history.pushState({}, '', '/');
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/v0\.7\.0 · Apache-2\.0/)).toBeInTheDocument();
+      expect(screen.getByText(/v0\.8\.0 · Apache-2\.0/)).toBeInTheDocument();
     });
 
     for (const label of [
@@ -809,6 +825,21 @@ describe('End-to-End Karon UI Flows', () => {
     await waitFor(() => {
       expect(screen.getByText('Risk Score: 75/100')).toBeInTheDocument();
       expect(screen.getByText('npm install jquery@3.5.0 && npm audit')).toBeInTheDocument();
+    });
+
+    // Click Renovate & AI Fix Kit -> verify renovate.json, Claude Code Prompt & GitHub Copilot Prompt
+    fireEvent.click(screen.getByText('Renovate & AI Fix Kit'));
+    await waitFor(() => {
+      expect(screen.getByText(/docs\.renovatebot\.com\/renovate-schema\.json/)).toBeInTheDocument();
+      expect(screen.getByText(/1 OpenVEX-suppressed CVE\(s\) automatically excluded/)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Claude Code Prompt'));
+    await waitFor(() => {
+      expect(screen.getByText(/<context>Remediate partner-portal-spa<\/context>/)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('GitHub Copilot Prompt'));
+    await waitFor(() => {
+      expect(screen.getByText(/@workspace Create PR upgrading jquery/)).toBeInTheDocument();
     });
   });
 

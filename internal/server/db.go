@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -22,10 +23,11 @@ import (
 
 // Store wraps SQLite or PostgreSQL persistence for Karon's tech landscape & CVE inventory.
 type Store struct {
-	db      *sql.DB
-	dialect dbDialect
-	kev     *KEVCatalog
-	epss    *EPSSClient
+	db            *sql.DB
+	dialect       dbDialect
+	kev           *KEVCatalog
+	epss          *EPSSClient
+	lastMetricsAt atomic.Int64 // Unix seconds of last automatic post-ingest daily_metrics roll-up
 }
 
 // OpenStore opens either a PostgreSQL database (when dbPathOrDSN starts with postgres:// or postgresql://)
@@ -451,7 +453,14 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	_ = s.RecordDailyMetrics(ctx)
+	// Throttle automatic daily_metrics aggregation to at most once every 5 minutes under high fleet ingest load
+	nowUnix := time.Now().UTC().Unix()
+	prevUnix := s.lastMetricsAt.Load()
+	if prevUnix == 0 || nowUnix-prevUnix >= 300 {
+		if s.lastMetricsAt.CompareAndSwap(prevUnix, nowUnix) {
+			_ = s.RecordDailyMetrics(ctx)
+		}
+	}
 	return defaultAppID, nil
 }
 
@@ -1929,6 +1938,20 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 		`, podCutoff); err != nil {
 			return res, err
 		}
+		if _, err := s.txExec(ctx, tx, `
+			DELETE FROM service_edges WHERE source_host_id IN (
+				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			)
+		`, podCutoff); err != nil {
+			return res, err
+		}
+		if _, err := s.txExec(ctx, tx, `
+			DELETE FROM security_findings WHERE host_id IN (
+				SELECT id FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
+			)
+		`, podCutoff); err != nil {
+			return res, err
+		}
 		if r, err := s.txExec(ctx, tx, `
 			DELETE FROM hosts WHERE platform IN ('kubernetes', 'docker') AND last_seen_at < ?
 		`, podCutoff); err != nil {
@@ -1956,11 +1979,31 @@ func (s *Store) PruneStaleData(ctx context.Context, hostTTL, podTTL, snapshotRet
 		`, hostCutoff); err != nil {
 			return res, err
 		}
+		if _, err := s.txExec(ctx, tx, `
+			DELETE FROM service_edges WHERE source_host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+		`, hostCutoff); err != nil {
+			return res, err
+		}
+		if _, err := s.txExec(ctx, tx, `
+			DELETE FROM security_findings WHERE host_id IN (SELECT id FROM hosts WHERE last_seen_at < ?)
+		`, hostCutoff); err != nil {
+			return res, err
+		}
 		if r, err := s.txExec(ctx, tx, `DELETE FROM hosts WHERE last_seen_at < ?`, hostCutoff); err != nil {
 			return res, err
 		} else if n, _ := r.RowsAffected(); n > 0 {
 			res.PrunedHosts += n
 		}
+	}
+
+	// 2b. Bound change_events history so multi-year fleet deployments never grow unbounded
+	if snapshotRetention > 0 {
+		evRetention := snapshotRetention
+		if evRetention < 30*24*time.Hour {
+			evRetention = 30 * 24 * time.Hour
+		}
+		evCutoff := now.Add(-evRetention).Format(time.RFC3339)
+		_, _ = s.txExec(ctx, tx, `DELETE FROM change_events WHERE occurred_at < ?`, evCutoff)
 	}
 
 	// 3. Remove orphaned apps with zero remaining processes and components

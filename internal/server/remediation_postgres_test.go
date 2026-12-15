@@ -145,6 +145,9 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 	if br, err := store.BuildExecutiveBriefing(ctx, DefaultPolicyRules(), "defaults"); err != nil || !strings.Contains(RenderExecutiveBriefingHTML(br), "Karon Executive") {
 		t.Fatalf("postgres BuildExecutiveBriefing: err=%v", err)
 	}
+	if kit, err := store.GenerateAIFixKit(ctx, "warehouse-erp-legacy::prod"); err != nil || !strings.Contains(kit.RenovateJSON, "log4j-core") || !strings.Contains(kit.ClaudeCodePrompt, "CVE-2021-44228") {
+		t.Fatalf("postgres GenerateAIFixKit: err=%v", err)
+	}
 	var csvOut strings.Builder
 	if err := store.ExportInventoryCSV(ctx, &csvOut); err != nil || !strings.Contains(csvOut.String(), "store-pos-gateway-iis") {
 		t.Fatalf("postgres ExportInventoryCSV: err=%v", err)

@@ -267,6 +267,42 @@ karon-agent --scan-image="ghcr.io/your-org/order-api:\${GITHUB_SHA}" \\
           {ciGateSnippet}
         </pre>
       </div>
+
+      {/* Mend Renovate, Claude Code & GitHub Copilot Automation */}
+      <div className="rounded-xl border border-fuchsia-500/35 bg-slate-900/60 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Terminal className="h-4 w-4 text-fuchsia-400" />
+            <h3 className="text-sm font-bold text-white">
+              Mend Renovate (`renovate.json`) + Claude Code &amp; GitHub Copilot Fix Prompts
+            </h3>
+          </div>
+          <button
+            onClick={() =>
+              copy(
+                'renovate-api',
+                `# Pull a live production-grounded renovate.json straight into any service repo:\ncurl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/renovate" -o renovate.json\n\n# Or pipe Karon's Claude Code fix prompt directly to Claude CLI:\ncurl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/ai-prompts" | jq -r '.claude_code_prompt'`
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            {copiedKey === 'renovate-api' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedKey === 'renovate-api' ? 'Copied' : 'Copy CLI Commands'}
+          </button>
+        </div>
+        <p className="text-xs text-slate-400">
+          Open any application in <strong className="text-slate-200">Applications → Renovate &amp; AI Fix Kit</strong> to
+          export a tailored <code className="text-slate-300">renovate.json</code> (pinning P0 CISA KEVs at{' '}
+          <code className="text-slate-300">prPriority: 100</code>, blocking silent AGPL/BSL bumps, and excluding OpenVEX{' '}
+          <code className="text-slate-300">not_affected</code> CVEs) plus copy-ready prompts for{' '}
+          <strong className="text-fuchsia-300">Claude Code</strong> and <strong className="text-cyan-300">GitHub Copilot</strong>.
+        </p>
+        <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-fuchsia-200">{`# Pull a live production-grounded renovate.json straight into any service repo:
+curl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/renovate" -o renovate.json
+
+# Or pipe Karon's Claude Code fix prompt directly into Claude Code CLI:
+curl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/ai-prompts" | jq -r '.claude_code_prompt'`}</pre>
+      </div>
     </div>
   );
 }

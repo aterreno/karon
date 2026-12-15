@@ -127,6 +127,8 @@ curl -fsS "http://127.0.0.1:${PORT}/api/v1/licenses" >"$TMP_DIR/licenses.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/policies/evaluate" >"$TMP_DIR/policies.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/search?q=lodash" >"$TMP_DIR/search.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/backstage" >"$TMP_DIR/backstage.yaml"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/renovate" >"$TMP_DIR/renovate.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/ai-prompts" >"$TMP_DIR/ai-prompts.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/topology" >"$TMP_DIR/topology.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/posture" >"$TMP_DIR/posture.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/vex?format=openvex" >"$TMP_DIR/openvex.json"
@@ -155,6 +157,8 @@ const licenses = JSON.parse(fs.readFileSync(tmpDir + "/licenses.json", "utf8"));
 const policies = JSON.parse(fs.readFileSync(tmpDir + "/policies.json", "utf8"));
 const search = JSON.parse(fs.readFileSync(tmpDir + "/search.json", "utf8"));
 const backstage = fs.readFileSync(tmpDir + "/backstage.yaml", "utf8");
+const renovate = JSON.parse(fs.readFileSync(tmpDir + "/renovate.json", "utf8"));
+const aiPrompts = JSON.parse(fs.readFileSync(tmpDir + "/ai-prompts.json", "utf8"));
 const topology = JSON.parse(fs.readFileSync(tmpDir + "/topology.json", "utf8"));
 const posture = JSON.parse(fs.readFileSync(tmpDir + "/posture.json", "utf8"));
 const openvex = JSON.parse(fs.readFileSync(tmpDir + "/openvex.json", "utf8"));
@@ -176,6 +180,8 @@ assert(licenses.risk_counts && typeof licenses.total_components === "number", "i
 assert(policies.total_rules === 7 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
 assert(search.total_hits >= 1 && search.incident_brief_markdown.includes("lodash"), "invalid /api/v1/search?q=lodash response");
 assert(backstage.includes("apiVersion: backstage.io/v1alpha1") && backstage.includes("name: demo-node-api"), "invalid Backstage YAML export");
+assert(renovate["$schema"] && Array.isArray(renovate.packageRules), "invalid renovate.json export");
+assert(aiPrompts.claude_code_prompt && aiPrompts.copilot_prompt && aiPrompts.renovate_json, "invalid ai-prompts export");
 assert(Array.isArray(topology.nodes) && Array.isArray(topology.attack_paths), "invalid /api/v1/topology response");
 assert(typeof posture.total_findings === "number", "invalid /api/v1/posture response");
 assert(openvex["@context"] === "https://openvex.dev/ns/v0.2.0", "invalid OpenVEX export");

@@ -1,4 +1,5 @@
 import type {
+  AIFixKit,
   AppDetailResponse,
   AppSummary,
   AuthStatus,
@@ -116,6 +117,12 @@ export const api = {
 
   getBackstageUrl: (id: string) =>
     `/api/v1/apps/${encodeURIComponent(id)}/backstage`,
+
+  getAppRenovateUrl: (id: string, download = true) =>
+    `/api/v1/apps/${encodeURIComponent(id)}/renovate${download ? '?download=1' : ''}`,
+
+  getAppAIPrompts: (id: string) =>
+    getJSON<AIFixKit>(`/api/v1/apps/${encodeURIComponent(id)}/ai-prompts`),
 
   globalSearch: (q: string) =>
     getJSON<GlobalSearchResponse>(`/api/v1/search?q=${encodeURIComponent(q)}`),

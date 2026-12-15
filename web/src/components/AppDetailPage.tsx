@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, Download, ExternalLink, FileCode2, FolderOpen, GitBranch, Package, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
+import { ArrowLeft, Bot, Check, Copy, Download, ExternalLink, FileCode2, FolderOpen, GitBranch, Package, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
 import { api } from '../api';
-import type { AppDetailResponse, RemediationBrief } from '../types';
+import type { AIFixKit, AppDetailResponse, RemediationBrief } from '../types';
 import {
   CertStatusBadge,
   EnvBadge,
@@ -23,16 +23,22 @@ export function AppDetailPage({ appId, onBack }: Props) {
   const [detail, setDetail] = useState<AppDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [subTab, setSubTab] = useState<'processes' | 'vulnerabilities' | 'components' | 'hosts' | 'remediation'>('processes');
+  const [subTab, setSubTab] = useState<'processes' | 'vulnerabilities' | 'components' | 'hosts' | 'remediation' | 'autofix'>('processes');
   const [brief, setBrief] = useState<RemediationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState('');
+  const [fixKit, setFixKit] = useState<AIFixKit | null>(null);
+  const [fixKitLoading, setFixKitLoading] = useState(false);
+  const [fixKitError, setFixKitError] = useState('');
+  const [fixMode, setFixMode] = useState<'renovate' | 'claude' | 'copilot'>('renovate');
   const [copiedKey, setCopiedKey] = useState('');
 
   useEffect(() => {
     setLoading(true);
     setBrief(null);
     setBriefError('');
+    setFixKit(null);
+    setFixKitError('');
     setSubTab('processes');
     api
       .getAppDetail(appId)
@@ -56,6 +62,19 @@ export function AppDetailPage({ appId, onBack }: Props) {
       .catch((e) => setBriefError(String(e)))
       .finally(() => setBriefLoading(false));
   }, [subTab, appId, brief, briefLoading]);
+
+  useEffect(() => {
+    if (subTab !== 'autofix' || fixKit || fixKitLoading) return;
+    setFixKitLoading(true);
+    api
+      .getAppAIPrompts(appId)
+      .then((k) => {
+        setFixKit(k);
+        setFixKitError('');
+      })
+      .catch((e) => setFixKitError(String(e)))
+      .finally(() => setFixKitLoading(false));
+  }, [subTab, appId, fixKit, fixKitLoading]);
 
   const copyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -121,6 +140,12 @@ export function AppDetailPage({ appId, onBack }: Props) {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            onClick={() => setSubTab('autofix')}
+            className="inline-flex items-center gap-2 rounded-lg border border-fuchsia-500/40 bg-fuchsia-600/20 px-3.5 py-2 text-xs font-semibold text-fuchsia-200 transition hover:bg-fuchsia-600/30"
+          >
+            <Bot className="h-3.5 w-3.5" /> Renovate &amp; AI Fix Kit
+          </button>
+          <button
             onClick={() => setSubTab('remediation')}
             className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3.5 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/30"
           >
@@ -151,6 +176,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
           { id: 'components', label: `SBOM Components (${components.length})`, icon: Layers },
           { id: 'hosts', label: `Hosts & OS (${hosts.length})`, icon: Server },
           { id: 'remediation', label: 'Modernization & Remediation', icon: Sparkles },
+          { id: 'autofix', label: 'Renovate & AI Prompts', icon: Bot },
         ].map((t) => {
           const Icon = t.icon;
           const active = subTab === t.id;
@@ -524,6 +550,130 @@ export function AppDetailPage({ appId, onBack }: Props) {
                 )}
               </div>
             </>
+          )}
+        </div>
+      )}
+
+      {/* Mend Renovate & AI Coding Agent Fix Kit (Claude Code / GitHub Copilot) */}
+      {subTab === 'autofix' && (
+        <div className="space-y-4">
+          {fixKitLoading && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
+              Generating production-grounded Mend Renovate config &amp; Claude / Copilot fix prompts...
+            </div>
+          )}
+          {fixKitError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+              Failed to generate Renovate &amp; AI Fix Kit: {fixKitError}
+            </div>
+          )}
+          {fixKit && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-fuchsia-500/35 bg-gradient-to-r from-fuchsia-950/30 via-slate-900 to-indigo-950/30 p-5">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-white">
+                      Production-Grounded Mend Renovate &amp; AI Coding Agent Fix Kit
+                    </h3>
+                    <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      Zero Secrets · Zero IPs · OpenVEX Aware
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    Synthesized from live production telemetry: <strong className="text-white">{fixKit.action_count}</strong>{' '}
+                    prioritized fix(es)
+                    {fixKit.vex_skipped_count > 0
+                      ? ` · ${fixKit.vex_skipped_count} OpenVEX-suppressed CVE(s) automatically excluded`
+                      : ''}
+                    {fixKit.high_risk_license_count > 0
+                      ? ` · ${fixKit.high_risk_license_count} high-risk license guardrail(s)`
+                      : ''}
+                    {fixKit.posture_issue_count > 0
+                      ? ` · ${fixKit.posture_issue_count} runtime hardening fix(es)`
+                      : ''}
+                  </p>
+                </div>
+                <a
+                  href={api.getAppRenovateUrl(app.id, true)}
+                  download="renovate.json"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download renovate.json
+                </a>
+              </div>
+
+              {/* Mode switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'renovate', label: 'Mend Renovate (renovate.json)' },
+                    { id: 'claude', label: 'Claude Code Prompt' },
+                    { id: 'copilot', label: 'GitHub Copilot Prompt' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => setFixMode(m.id as typeof fixMode)}
+                      className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                        fixMode === m.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() =>
+                    copyText(
+                      `fix-${fixMode}`,
+                      fixMode === 'renovate'
+                        ? fixKit.renovate_json
+                        : fixMode === 'claude'
+                        ? fixKit.claude_code_prompt
+                        : fixKit.copilot_prompt
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  {copiedKey === `fix-${fixMode}` ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedKey === `fix-${fixMode}`
+                    ? 'Copied!'
+                    : fixMode === 'renovate'
+                    ? 'Copy renovate.json'
+                    : fixMode === 'claude'
+                    ? 'Copy for Claude Code'
+                    : 'Copy for GitHub Copilot'}
+                </button>
+              </div>
+
+              <pre className="max-h-[460px] overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs leading-relaxed text-emerald-300 whitespace-pre-wrap">
+                {fixMode === 'renovate'
+                  ? fixKit.renovate_json
+                  : fixMode === 'claude'
+                  ? fixKit.claude_code_prompt
+                  : fixKit.copilot_prompt}
+              </pre>
+
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-200">
+                    Local / CI Verification Gate (Run After Renovate / Claude / Copilot Applies Fixes)
+                  </span>
+                  <button
+                    onClick={() => copyText('verify-script', fixKit.verification_script)}
+                    className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800"
+                  >
+                    {copiedKey === 'verify-script' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto font-mono text-[11px] text-cyan-300">{fixKit.verification_script}</pre>
+              </div>
+            </div>
           )}
         </div>
       )}

@@ -27,8 +27,47 @@ import (
 const (
 	maxCompressedPayloadBytes   = 32 << 20 // 32 MiB wire payload limit
 	maxDecompressedPayloadBytes = 64 << 20 // 64 MiB decompressed limit (prevents gzip bombs)
+	maxProcessesPerSnapshot     = 5000     // Anti-DoS bound per host snapshot
+	maxComponentsPerSnapshot    = 50000    // Anti-DoS bound per host snapshot
+	maxFindingsPerSnapshot      = 5000
+	maxTLSCertsPerSnapshot      = 2000
 	defaultSyncCooldown         = 15 * time.Second
 )
+
+func validateSnapshotBounds(snap *model.Snapshot) error {
+	if len(snap.Processes) > maxProcessesPerSnapshot {
+		return fmt.Errorf("snapshot exceeds maximum process limit (%d)", maxProcessesPerSnapshot)
+	}
+	if len(snap.SBOM.Components) > maxComponentsPerSnapshot {
+		return fmt.Errorf("snapshot exceeds maximum SBOM component limit (%d)", maxComponentsPerSnapshot)
+	}
+	if len(snap.SecurityFindings) > maxFindingsPerSnapshot {
+		return fmt.Errorf("snapshot exceeds maximum security findings limit (%d)", maxFindingsPerSnapshot)
+	}
+	if len(snap.TLSCerts) > maxTLSCertsPerSnapshot {
+		return fmt.Errorf("snapshot exceeds maximum TLS certificate limit (%d)", maxTLSCertsPerSnapshot)
+	}
+	return nil
+}
+
+func sanitizeDownloadFilename(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+		} else if r == ':' || r == '/' || r == ' ' {
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-.")
+	if out == "" {
+		return "karon-export"
+	}
+	if len(out) > 80 {
+		out = out[:80]
+	}
+	return out
+}
 
 // ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, policy rules, RBAC, and operational integrations.
 type ServerOptions struct {
@@ -125,6 +164,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+	if isSecureRequest(r) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	}
 
 	// Explicit opt-in CORS (no implicit wildcard * in production)
 	if s.corsOrigin != "" {
@@ -166,6 +210,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.withReadAuth(s.handleGetAppSBOM))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/remediation", s.withReadAuth(s.handleGetAppRemediation))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/backstage", s.withReadAuth(s.handleGetAppBackstage))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}/renovate", s.withReadAuth(s.handleGetAppRenovate))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}/ai-prompts", s.withReadAuth(s.handleGetAppAIPrompts))
 	s.mux.HandleFunc("GET /api/v1/search", s.withReadAuth(s.handleGlobalSearch))
 	s.mux.HandleFunc("GET /api/v1/licenses", s.withReadAuth(s.handleListLicenses))
 	s.mux.HandleFunc("GET /api/v1/scorecards", s.withReadAuth(s.handleScorecards))
@@ -346,6 +392,10 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid snapshot JSON: "+err.Error())
 		return
 	}
+	if err := validateSnapshotBounds(&snap); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
 	if snap.App.Name == "" {
 		snap.App.Name = snap.Host.Hostname
 	}
@@ -436,6 +486,13 @@ func (s *Server) handleGetAppSBOM(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		appID = rawID
 	}
+	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits viewing this application's SBOM")
+		return
+	}
 	bom, err := s.store.GetAppSBOM(r.Context(), appID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "application not found")
@@ -445,7 +502,7 @@ func (s *Server) handleGetAppSBOM(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	safeName := strings.NewReplacer("::", "-", "/", "_", "\\", "_", "\"", "").Replace(appID)
+	safeName := sanitizeDownloadFilename(appID)
 	w.Header().Set("Content-Disposition", `attachment; filename="sbom-`+safeName+`.cdx.json"`)
 	writeJSON(w, http.StatusOK, bom)
 }
@@ -465,6 +522,10 @@ func (s *Server) handleGetAppRemediation(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits viewing this application's remediation plan")
+		return
+	}
 	brief := s.advisor.Generate(r.Context(), detail)
 	writeJSON(w, http.StatusOK, brief)
 }
@@ -474,6 +535,13 @@ func (s *Server) handleGetAppBackstage(w http.ResponseWriter, r *http.Request) {
 	appID, err := url.PathUnescape(rawID)
 	if err != nil {
 		appID = rawID
+	}
+	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits exporting this application's Backstage manifest")
+		return
 	}
 	doc, err := s.store.RenderBackstageCatalogYAML(r.Context(), appID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -490,11 +558,77 @@ func (s *Server) handleGetAppBackstage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(doc))
 }
 
+func (s *Server) handleGetAppRenovate(w http.ResponseWriter, r *http.Request) {
+	rawID := r.PathValue("id")
+	appID, err := url.PathUnescape(rawID)
+	if err != nil {
+		appID = rawID
+	}
+	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits exporting this application's Renovate config")
+		return
+	}
+	kit, err := s.store.GenerateAIFixKit(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if r.URL.Query().Get("download") == "1" {
+		w.Header().Set("Content-Disposition", `attachment; filename="renovate.json"`)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(kit.RenovateJSON + "\n"))
+}
+
+func (s *Server) handleGetAppAIPrompts(w http.ResponseWriter, r *http.Request) {
+	rawID := r.PathValue("id")
+	appID, err := url.PathUnescape(rawID)
+	if err != nil {
+		appID = rawID
+	}
+	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits generating AI fix prompts for this application")
+		return
+	}
+	kit, err := s.store.GenerateAIFixKit(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, kit)
+}
+
 func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.store.GlobalSearch(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	acc := s.accessContext(r)
+	if len(acc.AllowedTeams) > 0 {
+		filtered := make([]GlobalSearchHit, 0, len(resp.Hits))
+		for _, h := range resp.Hits {
+			if h.Team == "" || acc.CanAccessTeam(h.Team) {
+				filtered = append(filtered, h)
+			}
+		}
+		resp.Hits = filtered
+		resp.TotalHits = len(filtered)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -504,6 +638,16 @@ func (s *Server) handleListLicenses(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	acc := s.accessContext(r)
+	if len(acc.AllowedTeams) > 0 {
+		filtered := make([]LicenseFinding, 0, len(resp.Findings))
+		for _, f := range resp.Findings {
+			if acc.CanAccessTeam(f.Team) {
+				filtered = append(filtered, f)
+			}
+		}
+		resp.Findings = filtered
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -536,6 +680,10 @@ func (s *Server) handleEvaluateCandidateSnapshot(w http.ResponseWriter, r *http.
 	var snap model.Snapshot
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxDecompressedPayloadBytes)).Decode(&snap); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid candidate snapshot JSON: "+err.Error())
+		return
+	}
+	if err := validateSnapshotBounds(&snap); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
 	}
 	rep, err := s.store.EvaluateCandidateSnapshot(r.Context(), s.policyRules, s.policySource, &snap, r.URL.Query().Get("fail_on"))
@@ -647,6 +795,21 @@ func (s *Server) handleDeleteVEX(w http.ResponseWriter, r *http.Request) {
 	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid VEX id")
 		return
+	}
+	if len(acc.AllowedTeams) > 0 {
+		existing, err := s.store.GetVEXStatement(r.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "VEX statement not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if existing.Team != "" && !acc.CanAccessTeam(existing.Team) {
+			writeError(w, http.StatusForbidden, "cannot delete VEX exception outside your RBAC team scope")
+			return
+		}
 	}
 	if err := s.store.DeleteVEXStatement(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

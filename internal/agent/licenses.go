@@ -48,6 +48,9 @@ func enrichNpmNodeModulesLicenses(accessDir string, comps []model.CycloneDXCompo
 		if comps[i].PrimaryLicense() != "" || comps[i].GetProperty("karon:ecosystem") != "npm" {
 			continue
 		}
+		if strings.Contains(comps[i].Name, "..") || strings.HasPrefix(comps[i].Name, "/") {
+			continue
+		}
 		pkgPath := filepath.Join(nmDir, comps[i].Name, "package.json")
 		if fileExists(pkgPath) {
 			checked++

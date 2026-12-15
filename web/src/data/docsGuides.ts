@@ -787,7 +787,11 @@ karon-agent --scan-image="ghcr.io/your-org/app:v1.2" --server="https://karon.int
 curl -fsS "https://karon.internal:8080/api/v1/vex?format=openvex" -o karon-openvex.json
 curl -fsS "https://karon.internal:8080/api/v1/briefing?format=html" -o karon-boardroom-briefing.html
 curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '{sent, delivery_note}'
-curl -fsS "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | jq '{cmdb: (.cmdb_records|length), incidents: (.incidents|length)}'`,
+curl -fsS "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | jq '{cmdb: (.cmdb_records|length), incidents: (.incidents|length)}'
+
+# 11. Pull production-grounded Mend Renovate config & Claude Code / GitHub Copilot fix prompts:
+curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/renovate" -o renovate.json
+curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/ai-prompts" | jq -r '.claude_code_prompt'`,
           },
         ],
       },

@@ -4,7 +4,10 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Shipped (`v0.7.0` / `main`)
+## Shipped (`v0.8.0` / `main`)
+
+- **Mend Renovate (`renovate.json`) & AI Coding Agent Fix Kits (Claude Code + GitHub Copilot)**: Per-application `GET /api/v1/apps/{id}/renovate` (production-grounded `renovate.json` pinning CISA KEV fixes at `prPriority: 100`, blocking silent `AGPL`/`BSL` bumps, and honoring OpenVEX suppressions) and `GET /api/v1/apps/{id}/ai-prompts` (zero-secret, zero-IP prompts tailored for **Claude Code** and **GitHub Copilot**) inside **App Deep Dive → Renovate & AI Fix Kit**.
+- **Production Security, Scalability & Memory Hardening Sweep**: Full cross-team RBAC enforcement across all app sub-resources and `DELETE /vex/{id}`, `CSP`/`Permissions-Policy`/conditional `HSTS` security headers, anti-DoS snapshot cardinality caps (`413`), SSRF URL scheme validation, npm `node_modules` path-traversal guard, bounded agent crawler caches, 5-minute post-ingest `daily_metrics` throttling for 1,000+ host fleets, and orphan pruning of `service_edges`, `security_findings`, and aged `change_events`.
 
 - **Live Service-to-Service Dependency & Attack-Path Graph (`GET /api/v1/topology`)**: Passively observes established outbound TCP connections in the agent's existing single-pass socket scan to resolve live inter-service and datastore (`Postgres`, `Oracle`, `MSSQL`, `Db2`, `Redis`, `Kafka`, `RabbitMQ`) dependencies, automatically highlighting **Attack Paths** from Internet-Exposed or CISA KEV workloads to Tier-1 systems inside **Org Topology Map**.
 - **Passive Runtime Hardening & Misconfiguration Audit (`GET /api/v1/posture`)**: Zero-impact detection of production apps running as `root`/UID 0/`SYSTEM`, exposed remote debuggers (JVM JDWP `:5005`, Node `--inspect :9229`, Python `debugpy`, Delve), unencrypted exposed datastores, privileged Linux container capabilities (`CapEff`), plaintext CLI secret leaks (`secret-in-cmdline`, counted on-host before redaction without ever storing secrets), and plain HTTP `:80` listeners — wired directly into Runtime Policies (`no-critical-posture`) and **Runtime Hardening**.

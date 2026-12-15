@@ -7,9 +7,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
+
+func validateHTTPURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("unsupported URL scheme %q (only http/https allowed)", u.Scheme)
+	}
+	return nil
+}
 
 // SlackDigestResponse bundles a ready-to-post Slack Block Kit weekly executive digest + plain-text summary.
 type SlackDigestResponse struct {
@@ -150,6 +163,10 @@ func (s *Store) SendSlackDigestWithClient(ctx context.Context, webhookURL string
 	if urlStr == "" {
 		digest.DeliveryNote = "Dry-run preview: set KARON_WEBHOOK_URL on karon-server to deliver live Slack digests."
 		return digest, nil
+	}
+	if err := validateHTTPURL(urlStr); err != nil {
+		digest.DeliveryNote = "Invalid webhook URL: " + err.Error()
+		return digest, err
 	}
 	raw, _ := json.Marshal(digest.SlackPayload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlStr, bytes.NewReader(raw))
@@ -301,6 +318,10 @@ func (s *Store) PushServiceNow(ctx context.Context, cfg ServiceNowConfig) (*Serv
 	if !cfg.Enabled() {
 		preview.SyncNote = "Offline preview mode: set KARON_SERVICENOW_INSTANCE, KARON_SERVICENOW_USER, and KARON_SERVICENOW_PASSWORD to push directly to ServiceNow Table API."
 		return preview, nil
+	}
+	if err := validateHTTPURL(cfg.InstanceURL); err != nil {
+		preview.SyncNote = "Invalid ServiceNow instance URL: " + err.Error()
+		return preview, err
 	}
 	base := strings.TrimRight(cfg.InstanceURL, "/")
 	client := &http.Client{Timeout: 15 * time.Second}

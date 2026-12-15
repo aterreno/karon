@@ -106,6 +106,26 @@ func (s *Store) UpsertVEXStatement(ctx context.Context, in VEXStatement) (*VEXSt
 	return &in, nil
 }
 
+// GetVEXStatement retrieves a single VEX statement by ID (with owning app team for RBAC checks).
+func (s *Store) GetVEXStatement(ctx context.Context, id int64) (*VEXStatement, error) {
+	var st VEXStatement
+	err := s.queryRow(ctx, `
+		SELECT v.id, v.cve_id, v.app_id, COALESCE(a.name, ''), COALESCE(a.team, ''),
+		       v.status, v.justification, v.impact_statement, v.author, v.expires_at, v.created_at, v.updated_at
+		FROM vex_statements v
+		LEFT JOIN apps a ON v.app_id = a.id
+		WHERE v.id = ?
+	`, id).Scan(
+		&st.ID, &st.CVEID, &st.AppID, &st.AppName, &st.Team,
+		&st.Status, &st.Justification, &st.ImpactStatement, &st.Author, &st.ExpiresAt, &st.CreatedAt, &st.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	st.IsExpired = isVEXExpired(st.ExpiresAt, time.Now().UTC())
+	return &st, nil
+}
+
 // DeleteVEXStatement removes a VEX statement by ID.
 func (s *Store) DeleteVEXStatement(ctx context.Context, id int64) error {
 	_, err := s.exec(ctx, `DELETE FROM vex_statements WHERE id = ?`, id)

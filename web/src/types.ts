@@ -565,3 +565,20 @@ export interface ServiceNowPreviewResponse {
   synced_count?: number;
   sync_note?: string;
 }
+
+export interface AIFixKit {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  git_repo?: string;
+  git_commit?: string;
+  generated_at: string;
+  action_count: number;
+  vex_skipped_count: number;
+  high_risk_license_count: number;
+  posture_issue_count: number;
+  renovate_json: string;
+  claude_code_prompt: string;
+  copilot_prompt: string;
+  verification_script: string;
+}
