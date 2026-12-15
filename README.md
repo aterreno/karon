@@ -105,7 +105,12 @@ flowchart LR
   - **Runtime Policy-as-Code Gate** (`GET /api/v1/policies/evaluate`, `KARON_POLICY_FILE`): 6 built-in enterprise governance rules (KEV, prod EOL, expiring TLS, high-risk copyleft/source-available licenses, shadow processes, Git provenance) + copyable CI/CD `PASS`/`FAIL` deployment gates.
   - **Open-Source License Risk Governance** (`GET /api/v1/licenses`): Standard CycloneDX 1.5 `licenses[]` extraction & SPDX risk classification flagging `AGPL`, `GPL`, `SSPL`, and `BSL` production dependencies alongside weak-copyleft (`LGPL`/`MPL`) and permissive (`MIT`/`Apache-2.0`/`BSD`) libraries.
   - **Engineering Scorecards, 30-Day Burn-Down Trends & DX / Backstage Export** (`GET /api/v1/scorecards`, `GET /api/v1/apps/{id}/backstage`): Per-team `A`–`F` hygiene grades, daily historical burn-down charts, 1-click Backstage `catalog-info.yaml`, and offline DX (`getdx.com`) catalog JSON payload export.
-- **Roadmap & Backlog**: See [docs/ROADMAP.md](./docs/ROADMAP.md) for scheduled DX API push, ServiceNow/Jira CMDB connectors, and RBAC.
+- **Live Attack-Path Graph, Runtime Hardening, OpenVEX Triage, Slack/ServiceNow, Boardroom PDF & RBAC (`v0.7.0`)**:
+  - **Live Service Dependency & Attack-Path Graph** (`GET /api/v1/topology`): Passively captures established outbound TCP connections to map live service-to-service & datastore (`Postgres`, `Oracle`, `MSSQL`, `Db2`, `Redis`, `Kafka`) dependencies and highlight **Attack Paths** from Internet/KEV workloads to Tier-1 assets.
+  - **Passive Runtime Hardening Audit** (`GET /api/v1/posture`): Flags production `root` processes, exposed remote debuggers (JDWP `:5005`, Node `--inspect :9229`, `debugpy`), unencrypted exposed datastores, privileged Linux container capabilities (`CapEff`), plaintext CLI secrets (`secret-in-cmdline`), and plain HTTP `:80` listeners.
+  - **OpenVEX v0.2.0 Triage & Time-Boxed Risk Acceptance** (`GET/POST/DELETE /api/v1/vex`): Record `not_affected` or `risk_accepted` (with mandatory expiry date) decisions honored by Runtime Policy Gates and exportable as standard OpenVEX JSON (`?format=openvex`).
+  - **Slack Weekly Digests, ServiceNow CMDB/Incidents, Pre-Deploy CI Image Gate & Boardroom Briefing**: Automated Slack Block Kit executive digests (`KARON_DIGEST_INTERVAL=168h`), ServiceNow `cmdb_ci_appl` + P0 `incident` preview/push (`KARON_SERVICENOW_*`), pre-deploy CI image gate (`karon-agent --scan-image=<ref> --policy-fail-on=high`), 1-click print-to-PDF CTO/CISO Boardroom Briefing (`/api/v1/briefing?format=html`), and Google SSO YAML RBAC (`KARON_RBAC_FILE`) + Demo Role Switcher.
+- **Roadmap & Backlog**: See [docs/ROADMAP.md](./docs/ROADMAP.md) for scheduled DX API push, bidirectional ServiceNow auto-close, and SLSA attestation verification.
 
 ---
 

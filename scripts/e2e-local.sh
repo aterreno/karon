@@ -127,7 +127,14 @@ curl -fsS "http://127.0.0.1:${PORT}/api/v1/licenses" >"$TMP_DIR/licenses.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/policies/evaluate" >"$TMP_DIR/policies.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/search?q=lodash" >"$TMP_DIR/search.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/backstage" >"$TMP_DIR/backstage.yaml"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/topology" >"$TMP_DIR/topology.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/posture" >"$TMP_DIR/posture.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/vex?format=openvex" >"$TMP_DIR/openvex.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/briefing?format=html" >"$TMP_DIR/briefing.html"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/integrations/slack/digest" >"$TMP_DIR/slack.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/integrations/servicenow/preview" >"$TMP_DIR/servicenow.json"
 curl -fsS "http://127.0.0.1:${PORT}/metrics" >"$TMP_DIR/metrics.txt"
+"$TMP_DIR/karon-agent" --scan-image="dir:${ROOT_DIR}/testenv/apps/demo-node-api" --server="http://127.0.0.1:${PORT}" --policy-fail-on=critical >"$TMP_DIR/ci-gate.json"
 
 node -e '
 const fs = require("fs");
@@ -148,6 +155,13 @@ const licenses = JSON.parse(fs.readFileSync(tmpDir + "/licenses.json", "utf8"));
 const policies = JSON.parse(fs.readFileSync(tmpDir + "/policies.json", "utf8"));
 const search = JSON.parse(fs.readFileSync(tmpDir + "/search.json", "utf8"));
 const backstage = fs.readFileSync(tmpDir + "/backstage.yaml", "utf8");
+const topology = JSON.parse(fs.readFileSync(tmpDir + "/topology.json", "utf8"));
+const posture = JSON.parse(fs.readFileSync(tmpDir + "/posture.json", "utf8"));
+const openvex = JSON.parse(fs.readFileSync(tmpDir + "/openvex.json", "utf8"));
+const briefing = fs.readFileSync(tmpDir + "/briefing.html", "utf8");
+const slack = JSON.parse(fs.readFileSync(tmpDir + "/slack.json", "utf8"));
+const snow = JSON.parse(fs.readFileSync(tmpDir + "/servicenow.json", "utf8"));
+const ciGate = JSON.parse(fs.readFileSync(tmpDir + "/ci-gate.json", "utf8"));
 const metrics = fs.readFileSync(tmpDir + "/metrics.txt", "utf8");
 
 const appNames = new Set(apps.map(a => a.name));
@@ -159,10 +173,17 @@ assert(Array.isArray(certs), "expected array from /api/v1/certificates");
 assert(dora.framework === "dora" && dora.sha256_digest && dora.controls.length >= 4, "invalid DORA compliance pack");
 assert(scorecards.org_grade && Array.isArray(scorecards.teams) && scorecards.teams.length >= 1, "invalid /api/v1/scorecards response");
 assert(licenses.risk_counts && typeof licenses.total_components === "number", "invalid /api/v1/licenses response");
-assert(policies.total_rules === 6 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
+assert(policies.total_rules === 7 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
 assert(search.total_hits >= 1 && search.incident_brief_markdown.includes("lodash"), "invalid /api/v1/search?q=lodash response");
 assert(backstage.includes("apiVersion: backstage.io/v1alpha1") && backstage.includes("name: demo-node-api"), "invalid Backstage YAML export");
-assert(metrics.includes("karon_apps_total") && metrics.includes("karon_tls_certs_expired_total") && metrics.includes("karon_org_hygiene_score"), "missing Prometheus metrics");
+assert(Array.isArray(topology.nodes) && Array.isArray(topology.attack_paths), "invalid /api/v1/topology response");
+assert(typeof posture.total_findings === "number", "invalid /api/v1/posture response");
+assert(openvex["@context"] === "https://openvex.dev/ns/v0.2.0", "invalid OpenVEX export");
+assert(briefing.includes("Karon Executive Runtime"), "invalid HTML boardroom briefing");
+assert(slack.summary_text && slack.slack_payload, "invalid Slack digest response");
+assert(Array.isArray(snow.cmdb_records) && snow.cmdb_records.length >= 1, "invalid ServiceNow preview");
+assert(ciGate.overall_status === "PASS", "expected pre-deploy CI image gate PASS on demo-node-api: " + JSON.stringify(ciGate));
+assert(metrics.includes("karon_apps_total") && metrics.includes("karon_posture_findings_total") && metrics.includes("karon_org_hygiene_score"), "missing Prometheus metrics");
 
 assert(appNames.has("demo-node-api"), "demo-node-api not discovered: " + [...appNames]);
 assert(appNames.has("demo-go-svc"), "demo-go-svc not discovered: " + [...appNames]);

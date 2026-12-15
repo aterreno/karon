@@ -245,6 +245,12 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	if _, err = s.txExec(ctx, tx, `DELETE FROM tls_certs WHERE host_id = ?`, hostID); err != nil {
 		return "", err
 	}
+	if _, err = s.txExec(ctx, tx, `DELETE FROM service_edges WHERE source_host_id = ?`, hostID); err != nil {
+		return "", err
+	}
+	if _, err = s.txExec(ctx, tx, `DELETE FROM security_findings WHERE host_id = ?`, hostID); err != nil {
+		return "", err
+	}
 
 	tagsJSON, _ := json.Marshal(snap.App.Tags)
 	if snap.App.Tags == nil {
@@ -365,6 +371,54 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		}
 	}
 
+	// 4c. Insert live outbound service-to-service / datastore edges
+	seenEdge := map[string]bool{}
+	for _, p := range snap.Processes {
+		appName := snap.App.Name
+		if p.AppName != "" {
+			appName = p.AppName
+		}
+		aid := makeAppID(appName, snap.App.Environment)
+		for _, oc := range p.OutboundConns {
+			if oc.RemoteIP == "" && oc.RemoteHost == "" {
+				continue
+			}
+			proto := oc.Protocol
+			if proto == "" {
+				proto = "tcp"
+			}
+			key := fmt.Sprintf("%s|%s|%s|%d", aid, oc.RemoteIP, oc.RemoteHost, oc.RemotePort)
+			if seenEdge[key] {
+				continue
+			}
+			seenEdge[key] = true
+			_, err = s.txExec(ctx, tx, `
+				INSERT INTO service_edges (source_app_id, source_host_id, target_app_id, target_ip, target_host, target_port, protocol, last_seen_at)
+				VALUES (?, ?, '', ?, ?, ?, ?, ?)
+			`, aid, hostID, oc.RemoteIP, oc.RemoteHost, oc.RemotePort, proto, nowStr)
+			if err != nil {
+				return "", fmt.Errorf("insert service edge: %w", err)
+			}
+		}
+	}
+
+	// 4d. Insert passive runtime security hardening findings
+	for _, sf := range snap.SecurityFindings {
+		aid := defaultAppID
+		if sf.AppName != "" {
+			aid = makeAppID(sf.AppName, snap.App.Environment)
+		} else if mapped, ok := dirToAppID[sf.ServedDir]; ok {
+			aid = mapped
+		}
+		_, err = s.txExec(ctx, tx, `
+			INSERT INTO security_findings (app_id, host_id, check_id, severity, title, detail, remediation, pid, process_name, served_dir, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, aid, hostID, sf.CheckID, strings.ToUpper(sf.Severity), sf.Title, sf.Detail, sf.Remediation, sf.PID, sf.ProcessName, sf.ServedDir, nowStr)
+		if err != nil {
+			return "", fmt.Errorf("insert security finding: %w", err)
+		}
+	}
+
 	// 5. Record Snapshot history with SBOM SHA-256 deduplication (avoids unbounded disk growth on steady-state fleets)
 	sbomJSON, _ := json.Marshal(snap.SBOM)
 	sum := sha256.Sum256(sbomJSON)
@@ -426,6 +480,8 @@ type OverviewResponse struct {
 	ExpiredCerts       int            `json:"expired_certs"`
 	RecentChanges      int            `json:"recent_changes"`
 	HighRiskLicenses   int            `json:"high_risk_licenses"`
+	PostureFindings    int            `json:"posture_findings"`
+	ActiveVEXCount     int            `json:"active_vex_count"`
 	SeverityCounts     map[string]int `json:"severity_counts"`
 	RuntimeBreakdown   []CountItem    `json:"runtime_breakdown"`
 	OSBreakdown        []CountItem    `json:"os_breakdown"`
@@ -571,10 +627,14 @@ type VulnerabilitySummary struct {
 	IsKEV          bool               `json:"is_kev"`
 	EPSSScore      float64            `json:"epss_score"`
 	EPSSPercentile float64            `json:"epss_percentile"`
-	Reachability   string             `json:"reachability"` // internet-exposed, network-exposed, local-only
-	AffectedApps   int                `json:"affected_apps"`
-	AffectedHosts  int                `json:"affected_hosts"`
-	BlastRadius    []VulnImpactTarget `json:"blast_radius"`
+	Reachability     string             `json:"reachability"` // internet-exposed, network-exposed, local-only
+	VEXStatus        string             `json:"vex_status,omitempty"`
+	VEXJustification string             `json:"vex_justification,omitempty"`
+	VEXExpiresAt     string             `json:"vex_expires_at,omitempty"`
+	IsSuppressed     bool               `json:"is_suppressed,omitempty"`
+	AffectedApps     int                `json:"affected_apps"`
+	AffectedHosts    int                `json:"affected_hosts"`
+	BlastRadius      []VulnImpactTarget `json:"blast_radius"`
 }
 
 type VulnImpactTarget struct {
@@ -586,6 +646,7 @@ type VulnImpactTarget struct {
 	Hostname         string `json:"hostname"`
 	Platform         string `json:"platform"`
 	Exposure         string `json:"exposure"`
+	VEXStatus        string `json:"vex_status,omitempty"`
 	PackageName      string `json:"package_name"`
 	InstalledVersion string `json:"installed_version"`
 	FixedVersion     string `json:"fixed_version"`
@@ -657,6 +718,10 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE is_expired = 0 AND status IN ('expiring_soon', 'warning')`).Scan(&ov.ExpiringCerts)
 	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM change_events`).Scan(&ov.RecentChanges)
 	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE license_risk = 'high'`).Scan(&ov.HighRiskLicenses)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM security_findings`).Scan(&ov.PostureFindings)
+	if activeVEX, err := s.ActiveVEXMap(ctx); err == nil {
+		ov.ActiveVEXCount = len(activeVEX)
+	}
 
 	ov.RuntimeBreakdown = s.queryCounts(ctx, `
 		SELECT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END AS lbl, COUNT(*)
@@ -1619,11 +1684,36 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		}
 	}
 
+	activeVEX, _ := s.ActiveVEXMap(ctx)
 	out := []VulnerabilitySummary{}
 	for _, id := range order {
 		g := byID[id]
 		g.v.AffectedApps = len(g.apps)
 		g.v.AffectedHosts = len(g.hosts)
+		if len(g.v.BlastRadius) > 0 && len(activeVEX) > 0 {
+			suppressedTargets := 0
+			var firstVEX *VEXStatement
+			for i := range g.v.BlastRadius {
+				if st, ok := activeVEX[id+"|"+g.v.BlastRadius[i].AppID]; ok {
+					g.v.BlastRadius[i].VEXStatus = st.Status
+					if st.IsSuppressing() {
+						suppressedTargets++
+					}
+					if firstVEX == nil {
+						cp := st
+						firstVEX = &cp
+					}
+				}
+			}
+			if firstVEX != nil {
+				g.v.VEXStatus = firstVEX.Status
+				g.v.VEXJustification = firstVEX.Justification
+				g.v.VEXExpiresAt = firstVEX.ExpiresAt
+			}
+			if suppressedTargets == len(g.v.BlastRadius) {
+				g.v.IsSuppressed = true
+			}
+		}
 		out = append(out, g.v)
 	}
 	return out, nil

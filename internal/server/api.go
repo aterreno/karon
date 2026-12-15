@@ -30,13 +30,16 @@ const (
 	defaultSyncCooldown         = 15 * time.Second
 )
 
-// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, policy rules, and operational rate limits.
+// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, policy rules, RBAC, and operational integrations.
 type ServerOptions struct {
 	APIKey       string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
 	ReadAPIKey   string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
 	CORSOrigin   string              // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
 	WebDir       string              // Optional directory containing built frontend SPA assets
 	PolicyFile   string              // Optional YAML file overriding built-in runtime governance policy rules
+	RBACFile     string              // Optional YAML file defining Google SSO RBAC roles & team scopes
+	WebhookURL   string              // Optional Slack / MS Teams webhook URL for alerts & executive digests
+	ServiceNow   ServiceNowConfig    // Optional live ServiceNow REST credentials (zero creds required for preview)
 	SyncCooldown time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
 	Advisor      *RemediationAdvisor // Optional remediation & AI modernization advisor
 	Auth         *AuthManager        // Optional Google OAuth2/OIDC SSO manager (nil/disabled preserves demo mode)
@@ -48,8 +51,11 @@ type Server struct {
 	enricher          *CVEEnricher
 	advisor           *RemediationAdvisor
 	auth              *AuthManager
+	rbac              *RBACEngine
 	policyRules       []PolicyRule
 	policySource      string
+	webhookURL        string
+	serviceNow        ServiceNowConfig
 	apiKey            string
 	readAPIKey        string
 	corsOrigin        string
@@ -91,13 +97,17 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		}
 	}
 	policyRules, policySource := LoadPolicyRules(opts.PolicyFile)
+	rbacEngine := LoadRBAC(opts.RBACFile)
 	s := &Server{
 		store:        store,
 		enricher:     enricher,
 		advisor:      advisor,
 		auth:         authMgr,
+		rbac:         rbacEngine,
 		policyRules:  policyRules,
 		policySource: policySource,
+		webhookURL:   strings.TrimSpace(opts.WebhookURL),
+		serviceNow:   opts.ServiceNow,
 		apiKey:       opts.APIKey,
 		readAPIKey:   opts.ReadAPIKey,
 		corsOrigin:   strings.TrimSpace(opts.CORSOrigin),
@@ -122,8 +132,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.corsOrigin != "*" {
 			w.Header().Add("Vary", "Origin")
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Content-Encoding")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Content-Encoding, X-Karon-Demo-Role")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -160,6 +170,17 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/licenses", s.withReadAuth(s.handleListLicenses))
 	s.mux.HandleFunc("GET /api/v1/scorecards", s.withReadAuth(s.handleScorecards))
 	s.mux.HandleFunc("GET /api/v1/policies/evaluate", s.withReadAuth(s.handleEvaluatePolicies))
+	s.mux.HandleFunc("POST /api/v1/policies/evaluate-snapshot", s.handleEvaluateCandidateSnapshot)
+	s.mux.HandleFunc("GET /api/v1/topology", s.withReadAuth(s.handleTopology))
+	s.mux.HandleFunc("GET /api/v1/posture", s.withReadAuth(s.handlePosture))
+	s.mux.HandleFunc("GET /api/v1/vex", s.withReadAuth(s.handleListVEX))
+	s.mux.HandleFunc("POST /api/v1/vex", s.withReadAuth(s.handleUpsertVEX))
+	s.mux.HandleFunc("DELETE /api/v1/vex/{id}", s.withReadAuth(s.handleDeleteVEX))
+	s.mux.HandleFunc("GET /api/v1/briefing", s.withReadAuth(s.handleBriefing))
+	s.mux.HandleFunc("GET /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSlackDigest))
+	s.mux.HandleFunc("POST /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSendSlackDigest))
+	s.mux.HandleFunc("GET /api/v1/integrations/servicenow/preview", s.withReadAuth(s.handleServiceNowPreview))
+	s.mux.HandleFunc("POST /api/v1/integrations/servicenow/sync", s.withReadAuth(s.handleServiceNowSync))
 	s.mux.HandleFunc("GET /api/v1/runtimes", s.withReadAuth(s.handleListRuntimes))
 	s.mux.HandleFunc("GET /api/v1/legacy", s.withReadAuth(s.handleListLegacyRadar))
 	s.mux.HandleFunc("GET /api/v1/changes", s.withReadAuth(s.handleListChanges))
@@ -213,8 +234,19 @@ func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+func (s *Server) accessContext(r *http.Request) AccessContext {
+	return s.rbac.Resolve(r, s.auth.CurrentUser(r), s.auth.Enabled())
+}
+
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.auth.Status(r))
+	st := s.auth.Status(r)
+	acc := s.accessContext(r)
+	st.Role = acc.Role
+	st.AllowedTeams = acc.AllowedTeams
+	st.CanWriteVEX = acc.CanWriteVEX
+	st.RBACEnabled = acc.RBACEnabled
+	st.IsDemoOverride = acc.IsDemoOverride
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -255,12 +287,17 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeGauge("karon_tls_certs_expiring_total", "Discovered TLS certificates expiring within 30 days", int64(ov.ExpiringCerts))
 	writeGauge("karon_tls_certs_expired_total", "Discovered TLS certificates already expired", int64(ov.ExpiredCerts))
 	writeGauge("karon_high_risk_licenses_total", "Deployed SBOM components carrying high-risk copyleft or source-available licenses", int64(ov.HighRiskLicenses))
+	writeGauge("karon_posture_findings_total", "Live runtime hardening and misconfiguration findings across the estate", int64(ov.PostureFindings))
+	writeGauge("karon_active_vex_total", "Active non-expired OpenVEX vulnerability triage statements", int64(ov.ActiveVEXCount))
 
 	if sc, err := s.store.GetScorecards(r.Context()); err == nil && sc != nil {
 		writeGauge("karon_org_hygiene_score", "Organization-wide runtime hygiene score (0-100)", int64(sc.OrgScore))
 	}
 	if pol, err := s.store.EvaluatePolicies(r.Context(), s.policyRules, s.policySource, "", "high"); err == nil && pol != nil {
 		writeGauge("karon_policy_violations_total", "Active runtime governance policy violations across the estate", int64(pol.TotalViolations))
+	}
+	if topo, err := s.store.GetServiceTopology(r.Context()); err == nil && topo != nil {
+		writeGauge("karon_attack_paths_total", "Live blast-radius attack paths from exposed/KEV workloads to Tier-1 services or datastores", int64(len(topo.AttackPaths)))
 	}
 
 	fmt.Fprintf(&b, "# HELP karon_vulnerabilities_total Vulnerability instances grouped by severity\n# TYPE karon_vulnerabilities_total gauge\n")
@@ -354,6 +391,16 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	acc := s.accessContext(r)
+	if len(acc.AllowedTeams) > 0 {
+		filtered := make([]AppSummary, 0, len(apps))
+		for _, a := range apps {
+			if acc.CanAccessTeam(a.Team) {
+				filtered = append(filtered, a)
+			}
+		}
+		apps = filtered
+	}
 	if apps == nil {
 		apps = []AppSummary{}
 	}
@@ -373,6 +420,11 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	acc := s.accessContext(r)
+	if !acc.CanAccessTeam(detail.App.Team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits viewing this application")
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
@@ -475,6 +527,188 @@ func (s *Server) handleEvaluatePolicies(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (s *Server) handleEvaluateCandidateSnapshot(w http.ResponseWriter, r *http.Request) {
+	if s.apiKey != "" && !validBearerToken(r.Header.Get("Authorization"), s.apiKey) &&
+		!(s.readAPIKey != "" && validBearerToken(r.Header.Get("Authorization"), s.readAPIKey)) {
+		writeError(w, http.StatusUnauthorized, "invalid api key")
+		return
+	}
+	var snap model.Snapshot
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxDecompressedPayloadBytes)).Decode(&snap); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid candidate snapshot JSON: "+err.Error())
+		return
+	}
+	rep, err := s.store.EvaluateCandidateSnapshot(r.Context(), s.policyRules, s.policySource, &snap, r.URL.Query().Get("fail_on"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.store.GetServiceTopology(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handlePosture(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	resp, err := s.store.GetPostureSummary(r.Context(), q.Get("severity"), q.Get("app_id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	acc := s.accessContext(r)
+	if len(acc.AllowedTeams) > 0 {
+		filtered := make([]SecurityFindingView, 0, len(resp.Findings))
+		resp.SeverityCounts = map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+		resp.CheckCounts = map[string]int{}
+		for _, f := range resp.Findings {
+			if acc.CanAccessTeam(f.Team) {
+				filtered = append(filtered, f)
+				resp.SeverityCounts[strings.ToUpper(f.Severity)]++
+				resp.CheckCounts[f.CheckID]++
+			}
+		}
+		resp.Findings = filtered
+		resp.TotalFindings = len(filtered)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleListVEX(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(r.URL.Query().Get("format"), "openvex") {
+		doc, err := s.store.BuildOpenVEXDocument(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="karon-openvex.json"`)
+		writeJSON(w, http.StatusOK, doc)
+		return
+	}
+	items, err := s.store.ListVEXStatements(r.Context(), r.URL.Query().Get("app_id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	acc := s.accessContext(r)
+	if len(acc.AllowedTeams) > 0 {
+		filtered := make([]VEXStatement, 0, len(items))
+		for _, it := range items {
+			if it.Team == "" || acc.CanAccessTeam(it.Team) {
+				filtered = append(filtered, it)
+			}
+		}
+		items = filtered
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleUpsertVEX(w http.ResponseWriter, r *http.Request) {
+	acc := s.accessContext(r)
+	if !acc.CanWriteVEX {
+		writeError(w, http.StatusForbidden, "current RBAC role is read-only and cannot modify VEX statements")
+		return
+	}
+	var in VEXStatement
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid VEX JSON: "+err.Error())
+		return
+	}
+	if len(acc.AllowedTeams) > 0 {
+		if det, err := s.store.GetAppDetail(r.Context(), in.AppID); err == nil && !acc.CanAccessTeam(det.App.Team) {
+			writeError(w, http.StatusForbidden, "cannot create VEX exception for an app outside your RBAC team scope")
+			return
+		}
+	}
+	if u := s.auth.CurrentUser(r); u != nil && in.Author == "" {
+		in.Author = u.Email
+	}
+	saved, err := s.store.UpsertVEXStatement(r.Context(), in)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleDeleteVEX(w http.ResponseWriter, r *http.Request) {
+	acc := s.accessContext(r)
+	if !acc.CanWriteVEX {
+		writeError(w, http.StatusForbidden, "current RBAC role is read-only and cannot delete VEX statements")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid VEX id")
+		return
+	}
+	if err := s.store.DeleteVEXStatement(r.Context(), id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {
+	brief, err := s.store.BuildExecutiveBriefing(r.Context(), s.policyRules, s.policySource)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if strings.EqualFold(r.URL.Query().Get("format"), "html") {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.URL.Query().Get("download") == "1" {
+			w.Header().Set("Content-Disposition", `attachment; filename="karon-executive-briefing.html"`)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(RenderExecutiveBriefingHTML(brief)))
+		return
+	}
+	writeJSON(w, http.StatusOK, brief)
+}
+
+func (s *Server) handleSlackDigest(w http.ResponseWriter, r *http.Request) {
+	digest, err := s.store.BuildSlackDigest(r.Context(), s.webhookURL != "")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, digest)
+}
+
+func (s *Server) handleSendSlackDigest(w http.ResponseWriter, r *http.Request) {
+	digest, err := s.store.SendSlackDigest(r.Context(), s.webhookURL)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, digest)
+		return
+	}
+	writeJSON(w, http.StatusOK, digest)
+}
+
+func (s *Server) handleServiceNowPreview(w http.ResponseWriter, r *http.Request) {
+	preview, err := s.store.BuildServiceNowPreview(r.Context(), s.serviceNow)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
+func (s *Server) handleServiceNowSync(w http.ResponseWriter, r *http.Request) {
+	res, err := s.store.PushServiceNow(r.Context(), s.serviceNow)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.ListRuntimeMatrix(r.Context(), r.URL.Query().Get("runtime"))
 	if err != nil {
@@ -575,6 +809,29 @@ func (s *Server) handleListVulnerabilities(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	acc := s.accessContext(r)
+	if len(acc.AllowedTeams) > 0 {
+		filtered := make([]VulnerabilitySummary, 0, len(vulns))
+		for _, v := range vulns {
+			keptTargets := make([]VulnImpactTarget, 0, len(v.BlastRadius))
+			appsSet := map[string]bool{}
+			hostsSet := map[string]bool{}
+			for _, br := range v.BlastRadius {
+				if acc.CanAccessTeam(br.Team) {
+					keptTargets = append(keptTargets, br)
+					appsSet[br.AppID] = true
+					hostsSet[br.HostID] = true
+				}
+			}
+			if len(keptTargets) > 0 {
+				v.BlastRadius = keptTargets
+				v.AffectedApps = len(appsSet)
+				v.AffectedHosts = len(hostsSet)
+				filtered = append(filtered, v)
+			}
+		}
+		vulns = filtered
 	}
 	if vulns == nil {
 		vulns = []VulnerabilitySummary{}

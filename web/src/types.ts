@@ -42,6 +42,8 @@ export interface OverviewResponse {
   expired_certs?: number;
   recent_changes?: number;
   high_risk_licenses?: number;
+  posture_findings?: number;
+  active_vex_count?: number;
   severity_counts: Record<string, number>;
   runtime_breakdown: CountItem[];
   os_breakdown: CountItem[];
@@ -162,6 +164,7 @@ export interface VulnImpactTarget {
   hostname: string;
   platform: string;
   exposure?: string;
+  vex_status?: string;
   package_name: string;
   installed_version: string;
   fixed_version: string;
@@ -184,6 +187,10 @@ export interface VulnerabilitySummary {
   epss_score?: number;
   epss_percentile?: number;
   reachability?: string;
+  vex_status?: string;
+  vex_justification?: string;
+  vex_expires_at?: string;
+  is_suppressed?: boolean;
   affected_apps: number;
   affected_hosts: number;
   blast_radius: VulnImpactTarget[];
@@ -271,6 +278,11 @@ export interface AuthStatus {
     domain?: string;
   };
   login_url?: string;
+  role?: string;
+  allowed_teams?: string[];
+  can_write_vex?: boolean;
+  rbac_enabled?: boolean;
+  is_demo_override?: boolean;
 }
 
 export interface SyncStatus {
@@ -445,4 +457,111 @@ export interface PolicyEvaluationReport {
   failed_rules: number;
   total_violations: number;
   results: PolicyRuleResult[];
+}
+
+export interface TopologyNode {
+  id: string;
+  label: string;
+  kind: 'app' | 'datastore' | 'external' | string;
+  environment?: string;
+  team?: string;
+  business_unit?: string;
+  criticality?: string;
+  exposure?: string;
+  runtimes?: string[];
+  critical_cves: number;
+  kev_count: number;
+  posture_count: number;
+  has_eol: boolean;
+  risk_tier: 'critical' | 'high' | 'medium' | 'clean' | string;
+}
+
+export interface TopologyEdge {
+  id: string;
+  source_id: string;
+  target_id: string;
+  protocol: string;
+  port: number;
+  is_attack_path: boolean;
+}
+
+export interface AttackPath {
+  id: string;
+  severity: string;
+  entry_app_id: string;
+  entry_label: string;
+  target_label: string;
+  node_ids: string[];
+  summary: string;
+  reason: string;
+}
+
+export interface ServiceTopologyResponse {
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+  attack_paths: AttackPath[];
+  total_services: number;
+  total_edges: number;
+  datastore_count: number;
+}
+
+export interface SecurityFindingView {
+  id: number;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  host_id: string;
+  hostname: string;
+  platform: string;
+  check_id: string;
+  severity: string;
+  title: string;
+  detail: string;
+  remediation: string;
+  pid: number;
+  process_name: string;
+  served_dir: string;
+  last_seen_at: string;
+}
+
+export interface PostureSummaryResponse {
+  total_findings: number;
+  severity_counts: Record<string, number>;
+  check_counts: Record<string, number>;
+  findings: SecurityFindingView[];
+}
+
+export interface VEXStatement {
+  id?: number;
+  cve_id: string;
+  app_id: string;
+  app_name?: string;
+  team?: string;
+  status: 'not_affected' | 'risk_accepted' | 'in_triage' | 'fixed_pending_deploy' | string;
+  justification?: string;
+  impact_statement?: string;
+  author?: string;
+  expires_at?: string;
+  is_expired?: boolean;
+  updated_at?: string;
+}
+
+export interface SlackDigestResponse {
+  generated_at: string;
+  webhook_configured: boolean;
+  sent: boolean;
+  delivery_note?: string;
+  summary_text: string;
+  slack_payload: Record<string, unknown>;
+}
+
+export interface ServiceNowPreviewResponse {
+  generated_at: string;
+  live_connected: boolean;
+  instance_url?: string;
+  cmdb_records: Record<string, unknown>[];
+  incidents: Record<string, unknown>[];
+  synced_count?: number;
+  sync_note?: string;
 }

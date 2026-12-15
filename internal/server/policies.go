@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aterreno/karon/internal/model"
 	"gopkg.in/yaml.v3"
 )
 
@@ -113,6 +114,14 @@ func DefaultPolicyRules() []PolicyRule {
 			Environment: "prod",
 			Description: "Production workloads should expose traceable source repository or commit SHA metadata.",
 		},
+		{
+			ID:          "no-critical-posture",
+			Name:        "Zero Critical Runtime Misconfigurations (Debuggers / Privileged / Unencrypted DBs)",
+			Severity:    "critical",
+			Enabled:     true,
+			Type:        "no_critical_posture",
+			Description: "Block exposed remote debuggers (JDWP/inspect/debugpy), privileged containers, and unencrypted internet-exposed datastores.",
+		},
 	}
 }
 
@@ -157,6 +166,8 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 	vulns, _ := s.ListVulnerabilities(ctx, "", "", appFilter)
 	certs, _ := s.ListTLSCerts(ctx, appFilter)
 	licSummary, _ := s.GetLicenseSummary(ctx, "high")
+	postureSummary, _ := s.GetPostureSummary(ctx, "CRITICAL", appFilter)
+	activeVEX, _ := s.ActiveVEXMap(ctx)
 
 	matchesApp := func(aid string) bool {
 		return appFilter == "" || strings.EqualFold(aid, appFilter)
@@ -207,6 +218,9 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 				}
 				for _, br := range v.BlastRadius {
 					if !matchesApp(br.AppID) || !matchesEnv(br.Environment, rule.Environment) {
+						continue
+					}
+					if st, ok := activeVEX[v.ID+"|"+br.AppID]; ok && st.IsSuppressing() {
 						continue
 					}
 					if br.Exposure == "loopback" || br.Exposure == "none" {
@@ -365,6 +379,161 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 					Message:     "No Git repository or commit SHA provenance found on live workload",
 					Remediation: "Embed git.properties / package.json repository / OCI source labels during CI build",
 				})
+			}
+
+		case "no_critical_posture":
+			if postureSummary != nil {
+				for _, f := range postureSummary.Findings {
+					if !matchesApp(f.AppID) || !matchesEnv(f.Environment, rule.Environment) {
+						continue
+					}
+					res.Violations = append(res.Violations, PolicyViolation{
+						RuleID:      rule.ID,
+						RuleName:    rule.Name,
+						Severity:    rule.Severity,
+						AppID:       f.AppID,
+						AppName:     f.AppName,
+						Environment: f.Environment,
+						Team:        f.Team,
+						Target:      fmt.Sprintf("%s PID %d (%s)", f.Hostname, f.PID, f.CheckID),
+						Message:     f.Title,
+						Remediation: f.Remediation,
+					})
+				}
+			}
+		}
+
+		res.ViolationCount = len(res.Violations)
+		if res.ViolationCount > 0 {
+			res.Status = "FAIL"
+			report.FailedRules++
+			report.TotalViolations += res.ViolationCount
+			if sevLevel(rule.Severity) >= threshold {
+				report.OverallStatus = "FAIL"
+			}
+		} else {
+			report.PassedRules++
+		}
+		report.Results = append(report.Results, res)
+	}
+
+	return report, nil
+}
+
+// EvaluateCandidateSnapshot runs Karon's runtime governance rules against a pre-deploy CI candidate
+// snapshot (e.g. from `karon-agent --scan-image`) without persisting it into production inventory.
+func (s *Store) EvaluateCandidateSnapshot(ctx context.Context, rules []PolicyRule, source string, snap *model.Snapshot, failOn string) (*PolicyEvaluationReport, error) {
+	if len(rules) == 0 {
+		rules = DefaultPolicyRules()
+	}
+	if failOn == "" {
+		failOn = "high"
+	}
+	failOn = strings.ToLower(strings.TrimSpace(failOn))
+	appName := firstNonEmpty(snap.App.Name, snap.Host.Hostname, "candidate-image")
+	env := firstNonEmpty(snap.App.Environment, "prod")
+	appID := makeAppID(appName, env)
+	now := time.Now().UTC()
+
+	sevLevel := func(sev string) int {
+		switch strings.ToLower(sev) {
+		case "critical":
+			return 4
+		case "high":
+			return 3
+		case "medium":
+			return 2
+		default:
+			return 1
+		}
+	}
+	threshold := sevLevel(failOn)
+
+	// Look up known KEV CVEs in local DB matching any candidate SBOM PURL
+	kevHits := map[string]struct{ cve, pkg, ver, fix string }{}
+	for _, c := range snap.SBOM.Components {
+		if c.PURL == "" {
+			continue
+		}
+		if rows, err := s.query(ctx, `
+			SELECT v.id, cv.fixed_version
+			FROM component_vulnerabilities cv
+			JOIN vulnerabilities v ON v.id = cv.vuln_id
+			WHERE cv.purl = ? AND v.is_kev = 1
+		`, c.PURL); err == nil {
+			for rows.Next() {
+				var vid, fix string
+				if rows.Scan(&vid, &fix) == nil {
+					kevHits[vid+"|"+c.PURL] = struct{ cve, pkg, ver, fix string }{vid, c.Name, c.Version, fix}
+				}
+			}
+			rows.Close()
+		}
+	}
+
+	report := &PolicyEvaluationReport{
+		OverallStatus:   "PASS",
+		FailOnThreshold: failOn,
+		PolicySource:    source + " (pre-deploy-ci-gate)",
+		EvaluatedAt:     now.Format(time.RFC3339),
+		Results:         make([]PolicyRuleResult, 0, len(rules)),
+	}
+
+	for _, rule := range rules {
+		if !rule.Enabled {
+			continue
+		}
+		report.TotalRules++
+		res := PolicyRuleResult{Rule: rule, Status: "PASS", Violations: []PolicyViolation{}}
+
+		switch rule.Type {
+		case "no_kev_exposed":
+			for _, hit := range kevHits {
+				res.Violations = append(res.Violations, PolicyViolation{
+					RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+					AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+					Target:      fmt.Sprintf("%s@%s", hit.pkg, hit.ver),
+					Message:     fmt.Sprintf("Candidate artifact contains actively exploited CISA KEV %s", hit.cve),
+					Remediation: fmt.Sprintf("Upgrade %s to %s before deploying", hit.pkg, firstNonEmpty(hit.fix, "latest patched release")),
+				})
+			}
+		case "no_prod_eol":
+			for _, p := range snap.Processes {
+				if eol := EvaluateRuntimeEOL(p.Runtime, p.RuntimeVersion, now); eol.Status == "eol" {
+					res.Violations = append(res.Violations, PolicyViolation{
+						RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+						AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+						Target:      fmt.Sprintf("%s %s", p.Runtime, p.RuntimeVersion),
+						Message:     fmt.Sprintf("Candidate image uses End-of-Life runtime %s %s (EOL %s)", p.Runtime, p.RuntimeVersion, eol.EOLDate),
+						Remediation: fmt.Sprintf("Rebase container onto supported %s %s", p.Runtime, firstNonEmpty(eol.LatestCycle, "LTS")),
+					})
+				}
+			}
+		case "no_high_risk_license":
+			for _, c := range snap.SBOM.Components {
+				lic := c.PrimaryLicense()
+				cls := ClassifyLicenseRisk(lic)
+				if cls.Risk == "high" {
+					res.Violations = append(res.Violations, PolicyViolation{
+						RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+						AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+						Target:      fmt.Sprintf("%s@%s", c.Name, c.Version),
+						Message:     fmt.Sprintf("Candidate artifact introduces high-risk license %s (%s)", lic, cls.Reason),
+						Remediation: "Replace with MIT/Apache-2.0 dependency or obtain legal sign-off",
+					})
+				}
+			}
+		case "no_critical_posture":
+			for _, sf := range snap.SecurityFindings {
+				if strings.EqualFold(sf.Severity, "CRITICAL") {
+					res.Violations = append(res.Violations, PolicyViolation{
+						RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+						AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+						Target:      sf.CheckID,
+						Message:     sf.Title,
+						Remediation: sf.Remediation,
+					})
+				}
 			}
 		}
 

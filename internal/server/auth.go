@@ -40,14 +40,19 @@ type SessionUser struct {
 	Exp     int64  `json:"exp"`
 }
 
-// AuthStatus is returned by GET /api/v1/auth/me so the SPA knows whether Google SSO is required.
+// AuthStatus is returned by GET /api/v1/auth/me so the SPA knows whether Google SSO is required and what RBAC scope applies.
 type AuthStatus struct {
-	SSOEnabled    bool         `json:"sso_enabled"`
-	Provider      string       `json:"provider,omitempty"`
-	DemoMode      bool         `json:"demo_mode"`
-	Authenticated bool         `json:"authenticated"`
-	User          *SessionUser `json:"user,omitempty"`
-	LoginURL      string       `json:"login_url,omitempty"`
+	SSOEnabled     bool         `json:"sso_enabled"`
+	Provider       string       `json:"provider,omitempty"`
+	DemoMode       bool         `json:"demo_mode"`
+	Authenticated  bool         `json:"authenticated"`
+	User           *SessionUser `json:"user,omitempty"`
+	LoginURL       string       `json:"login_url,omitempty"`
+	Role           string       `json:"role,omitempty"`
+	AllowedTeams   []string     `json:"allowed_teams,omitempty"`
+	CanWriteVEX    bool         `json:"can_write_vex"`
+	RBACEnabled    bool         `json:"rbac_enabled"`
+	IsDemoOverride bool         `json:"is_demo_override,omitempty"`
 }
 
 // AuthManager implements stateless HMAC-signed session cookies + Google OAuth2/OIDC authorization code flow.

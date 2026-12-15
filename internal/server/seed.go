@@ -70,6 +70,11 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					GitRepo:            "https://github.com/acme-enterprise/order-fulfilment-api",
 					GitCommit:          "9a4f81c2e7b0",
 					ImageRef:           "ghcr.io/acme-enterprise/order-fulfilment-api:3.4.1",
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.42.18.149", RemotePort: 8443, Protocol: "https", State: "ESTABLISHED"},
+						{RemoteIP: "10.90.1.50", RemoteHost: "orders-pg-primary.db.internal", RemotePort: 5432, Protocol: "postgres", State: "ESTABLISHED"},
+						{RemoteIP: "10.90.2.15", RemoteHost: "commerce-kafka-01.mq.internal", RemotePort: 9092, Protocol: "kafka", State: "ESTABLISHED"},
+					},
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -128,10 +133,26 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					RuntimeVersion:     "1.8.0_372",
 					RuntimeDetail:      "OpenJDK 64-Bit Server VM 1.8.0_372-b07",
 					Framework:          "Apache Tomcat",
-					ListeningPorts:     []uint32{8443},
+					ListeningPorts:     []uint32{8443, 5005},
 					MemoryRSSMB:        6410.0,
 					StartedAt:          daysAgo(410),
 					ArtifactModifiedAt: daysAgo(1570), // ~4.3 years ago!
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.180.1.10", RemotePort: 9443, Protocol: "https", State: "ESTABLISHED"},
+						{RemoteIP: "10.120.1.80", RemoteHost: "erp-oracle-rac01.db.internal", RemotePort: 1521, Protocol: "oracle", State: "ESTABLISHED"},
+					},
+				},
+			},
+			SecurityFindings: []model.SecurityFinding{
+				{
+					CheckID:     "debug-port-exposed",
+					Severity:    "CRITICAL",
+					Title:       "Remote debugger enabled on live java workload on port 5005",
+					Detail:      "PID 4122 (java) exposes JDWP remote debugging on network-reachable port 5005 — allows unauthenticated RCE.",
+					Remediation: "Remove -agentlib:jdwp from /opt/tomcat-erp/bin/setenv.sh and restart Tomcat.",
+					PID:         4122,
+					ProcessName: "java",
+					ServedDir:   "/opt/tomcat-erp/webapps",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -220,6 +241,10 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					GitRepo:            "https://github.com/acme-enterprise/storefront-web",
 					GitCommit:          "d31b04e9a112",
 					ImageRef:           "ghcr.io/acme-enterprise/storefront-web:2025.04",
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.42.18.104", RemotePort: 8080, Protocol: "http", State: "ESTABLISHED"},
+						{RemoteIP: "10.140.8.11", RemotePort: 8000, Protocol: "http", State: "ESTABLISHED"},
+					},
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -284,6 +309,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					ArtifactModifiedAt: daysAgo(940), // ~2.6 years ago
 					GitRepo:            "https://github.com/acme-enterprise/pricing-ml-engine",
 					GitCommit:          "44c910fe2a8b",
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.140.8.40", RemoteHost: "pricing-redis-01.cache.internal", RemotePort: 6379, Protocol: "redis", State: "ESTABLISHED"},
+					},
 				},
 				{
 					PID:                3105,
@@ -316,6 +344,18 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/opt/pricing-engine"}, DurationMS: 380},
+			SecurityFindings: []model.SecurityFinding{
+				{
+					CheckID:     "unencrypted-datastore",
+					Severity:    "CRITICAL",
+					Title:       "Unencrypted redis listener (port 6379) exposed on network",
+					Detail:      "Pricing feature-cache Redis socket accepts unencrypted plaintext commands without TLS.",
+					Remediation: "Enable Redis TLS (port 6380), ACL auth, and bind to private subnet.",
+					PID:         2841,
+					ProcessName: "python3",
+					ServedDir:   "/opt/pricing-engine",
+				},
+			},
 		},
 		{
 			SchemaVersion: "1.0",
@@ -500,6 +540,18 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					IsUnmapped:         true,
 				},
 			},
+			SecurityFindings: []model.SecurityFinding{
+				{
+					CheckID:     "root-process",
+					Severity:    "HIGH",
+					Title:       `Application process (php) running as privileged user "root"`,
+					Detail:      "PID 1904 (php-fpm7.4) serving /var/www/seasonal-promo-2020 runs with root master privileges.",
+					Remediation: "Decommission forgotten promo workload or drop root privileges via systemd User=www-data.",
+					PID:         1904,
+					ProcessName: "php-fpm7.4",
+					ServedDir:   "/var/www/seasonal-promo-2020",
+				},
+			},
 			SBOM: model.CycloneDXBOM{
 				BOMFormat:   "CycloneDX",
 				SpecVersion: "1.5",
@@ -676,6 +728,22 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        4210.0,
 					StartedAt:          daysAgo(140),
 					ArtifactModifiedAt: daysAgo(1310),
+					RedactedSecrets:    1,
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.180.1.10", RemotePort: 446, Protocol: "db2", State: "ESTABLISHED"},
+					},
+				},
+			},
+			SecurityFindings: []model.SecurityFinding{
+				{
+					CheckID:     "secret-in-cmdline",
+					Severity:    "HIGH",
+					Title:       "1 plaintext secret(s) exposed in process CLI arguments",
+					Detail:      "PID 84210 (java) passed -Ddb.password=... on the command line (visible to local users via ps; scrubbed by Karon before transit).",
+					Remediation: "Move database credentials out of JVM -D CLI flags into a 0600 secrets file or Vault agent.",
+					PID:         84210,
+					ProcessName: "java",
+					ServedDir:   "/opt/erp-aix",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -981,6 +1049,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					ArtifactModifiedAt: daysAgo(1180),
 					GitRepo:            "https://github.com/acme-enterprise/partner-portal-spa",
 					GitCommit:          "5e81f00c2d9a",
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.42.19.208", RemotePort: 3000, Protocol: "http", State: "ESTABLISHED"},
+					},
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -1064,6 +1135,10 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					ArtifactModifiedAt: daysAgo(1480),
 					GitRepo:            "https://github.com/acme-enterprise/store-pos-gateway",
 					GitCommit:          "1c07aa88f930",
+					OutboundConns: []model.OutboundConnection{
+						{RemoteIP: "10.130.6.50", RemoteHost: "pos-mssql-prod01.db.internal", RemotePort: 1433, Protocol: "mssql", State: "ESTABLISHED"},
+						{RemoteIP: "10.42.18.104", RemotePort: 8080, Protocol: "http", State: "ESTABLISHED"},
+					},
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -1349,6 +1424,25 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 	for _, ev := range seededEvents {
 		_ = store.RecordChangeEvent(ctx, ev)
 	}
+
+	// Seed 2 realistic OpenVEX triage / risk-acceptance statements
+	_, _ = store.UpsertVEXStatement(ctx, VEXStatement{
+		CVEID:           "CVE-2023-45857",
+		AppID:           "loyalty-bff-api::staging",
+		Status:          "not_affected",
+		Justification:   "vulnerable_code_not_in_execute_path",
+		ImpactStatement: "Server-side BFF never transmits browser XSRF cookies to external hosts.",
+		Author:          "appsec-triage@example.org",
+	})
+	_, _ = store.UpsertVEXStatement(ctx, VEXStatement{
+		CVEID:           "CVE-2024-24786",
+		AppID:           "checkout-gateway::prod",
+		Status:          "risk_accepted",
+		Justification:   "inline_mitigations_already_exist",
+		ImpactStatement: "Edge Envoy ingress enforces HTTP/2 CONTINUATION frame limits; scheduled Go x/net bump next sprint.",
+		Author:          "ciso-office@example.org",
+		ExpiresAt:       now.Add(60 * 24 * time.Hour).Format("2006-01-02"),
+	})
 
 	// Seed 14-day historical daily_metrics burn-down trend (showing steady EOL & CVE remediation)
 	ovNow, _ := store.GetOverview(ctx)

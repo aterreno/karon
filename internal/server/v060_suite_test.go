@@ -168,25 +168,25 @@ func TestRuntimePolicyEngineAndCustomYAML(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.OverallStatus != "FAIL" || rep.TotalRules != 6 || rep.TotalViolations == 0 {
+	if rep.OverallStatus != "FAIL" || rep.TotalRules != 7 || rep.TotalViolations == 0 {
 		t.Fatalf("unexpected org policy report: %+v", rep)
 	}
 
-	// 2. Clean staging app (Node 22, MIT licenses, zero KEVs, Git provenance) should PASS all 6 rules
+	// 2. Clean staging app (Node 22, MIT licenses, zero KEVs, Git provenance) should PASS all 7 rules
 	recClean := httptest.NewRecorder()
 	srv.ServeHTTP(recClean, httptest.NewRequest(http.MethodGet, "/api/v1/policies/evaluate?app_id=loyalty-bff-api::staging&fail_on=high", nil))
 	var cleanRep PolicyEvaluationReport
 	_ = json.Unmarshal(recClean.Body.Bytes(), &cleanRep)
-	if cleanRep.OverallStatus != "PASS" || cleanRep.PassedRules != 6 {
-		t.Fatalf("expected loyalty-bff-api::staging to PASS all 6 rules, got %+v", cleanRep)
+	if cleanRep.OverallStatus != "PASS" || cleanRep.PassedRules != 7 {
+		t.Fatalf("expected loyalty-bff-api::staging to PASS all 7 rules, got %+v", cleanRep)
 	}
-	// order-fulfilment-api::prod has HTTP/2 Rapid Reset KEV (CVE-2023-44487), so it must pass 5/6 and fail no-kev-exposed
+	// order-fulfilment-api::prod has HTTP/2 Rapid Reset KEV (CVE-2023-44487), so it must pass 6/7 and fail no-kev-exposed
 	recOrder := httptest.NewRecorder()
 	srv.ServeHTTP(recOrder, httptest.NewRequest(http.MethodGet, "/api/v1/policies/evaluate?app_id=order-fulfilment-api::prod&fail_on=critical", nil))
 	var orderRep PolicyEvaluationReport
 	_ = json.Unmarshal(recOrder.Body.Bytes(), &orderRep)
-	if orderRep.OverallStatus != "FAIL" || orderRep.PassedRules != 5 || orderRep.FailedRules != 1 {
-		t.Fatalf("expected order-fulfilment-api to pass 5/6 and catch KEV CVE-2023-44487, got %+v", orderRep)
+	if orderRep.OverallStatus != "FAIL" || orderRep.PassedRules != 6 || orderRep.FailedRules != 1 {
+		t.Fatalf("expected order-fulfilment-api to pass 6/7 and catch KEV CVE-2023-44487, got %+v", orderRep)
 	}
 
 	// 3. Custom YAML policy file

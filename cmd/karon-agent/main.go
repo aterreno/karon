@@ -49,6 +49,8 @@ func main() {
 		gcpOnly         = flag.Bool("gcp-only", false, "Only poll configured GCP serverless targets (skip local host crawl)")
 		azureSub        = flag.String("azure-subscription", "", "Optional Azure Subscription ID to poll Azure Functions & App Service agentlessly")
 		azureOnly       = flag.Bool("azure-only", false, "Only poll configured Azure Functions targets (skip local host crawl)")
+		scanImage       = flag.String("scan-image", os.Getenv("KARON_SCAN_IMAGE"), "Pre-deploy CI mode: scan a container image or dir:<path> and evaluate against Karon Runtime Policies")
+		policyFailOn    = flag.String("policy-fail-on", "high", "Severity threshold for --scan-image CI gate (critical, high, medium, low)")
 		once            = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
 		dryRun          = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 	)
@@ -142,6 +144,29 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Pre-Deploy CI Image Policy Gate mode (--scan-image)
+	if *scanImage != "" {
+		snap, err := agent.ScanContainerImage(ctx, *scanImage, cfg, agentVersion)
+		if err != nil {
+			log.Fatalf("karon-agent --scan-image: %v", err)
+		}
+		if *dryRun || cfg.ServerURL == "" {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(snap)
+			return
+		}
+		passed, reportBytes, err := client.EvaluateSnapshotPolicy(ctx, snap, *policyFailOn)
+		if err != nil {
+			log.Fatalf("karon-agent policy gate error: %v", err)
+		}
+		_, _ = os.Stdout.Write(reportBytes)
+		if !passed {
+			os.Exit(2)
+		}
+		return
+	}
+
 	submitOrPrint := func(snap *model.Snapshot) {
 		if *dryRun {
 			enc := json.NewEncoder(os.Stdout)
@@ -175,23 +200,25 @@ func main() {
 			}
 			sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
 			tlsCerts := agent.CollectTLSCerts(procs, cfg.Scan.ScanTLSCerts)
+			findings := agent.AuditProcessPosture(hostInfo, procs)
 
 			snap := &model.Snapshot{
-				SchemaVersion: "1.0",
-				AgentID:       cfg.AgentID,
-				AgentVersion:  agentVersion,
-				CollectedAt:   time.Now().UTC(),
-				App:           cfg.App,
-				Host:          hostInfo,
-				Processes:     procs,
-				TLSCerts:      tlsCerts,
-				SBOM:          sbom,
-				Scanner:       scannerInfo,
+				SchemaVersion:    "1.0",
+				AgentID:          cfg.AgentID,
+				AgentVersion:     agentVersion,
+				CollectedAt:      time.Now().UTC(),
+				App:              cfg.App,
+				Host:             hostInfo,
+				Processes:        procs,
+				TLSCerts:         tlsCerts,
+				SecurityFindings: findings,
+				SBOM:             sbom,
+				Scanner:          scannerInfo,
 			}
 
-			log.Printf("[karon-agent] discovered os=%s %s arch=%s platform=%s processes=%d tls_certs=%d sbom_components=%d syft=%v (%dms)",
+			log.Printf("[karon-agent] discovered os=%s %s arch=%s platform=%s processes=%d tls_certs=%d findings=%d sbom_components=%d syft=%v (%dms)",
 				hostInfo.OSName, hostInfo.OSVersion, hostInfo.Arch, hostInfo.Platform,
-				len(procs), len(tlsCerts), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
+				len(procs), len(tlsCerts), len(findings), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
 
 			submitOrPrint(snap)
 		}

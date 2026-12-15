@@ -223,6 +223,44 @@ func schemaStatements(dialect dbDialect) []string {
 			high_risk_licenses INTEGER NOT NULL DEFAULT 0,
 			avg_hygiene_score INTEGER NOT NULL DEFAULT 100
 		)`,
+		`CREATE TABLE IF NOT EXISTS service_edges (
+			id ` + autoPK + `,
+			source_app_id TEXT NOT NULL,
+			source_host_id TEXT NOT NULL,
+			target_app_id TEXT NOT NULL DEFAULT '',
+			target_ip TEXT NOT NULL DEFAULT '',
+			target_host TEXT NOT NULL DEFAULT '',
+			target_port INTEGER NOT NULL DEFAULT 0,
+			protocol TEXT NOT NULL DEFAULT 'tcp',
+			last_seen_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS security_findings (
+			id ` + autoPK + `,
+			app_id TEXT NOT NULL,
+			host_id TEXT NOT NULL,
+			check_id TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			title TEXT NOT NULL,
+			detail TEXT NOT NULL DEFAULT '',
+			remediation TEXT NOT NULL DEFAULT '',
+			pid INTEGER NOT NULL DEFAULT 0,
+			process_name TEXT NOT NULL DEFAULT '',
+			served_dir TEXT NOT NULL DEFAULT '',
+			last_seen_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS vex_statements (
+			id ` + autoPK + `,
+			cve_id TEXT NOT NULL,
+			app_id TEXT NOT NULL,
+			status TEXT NOT NULL,
+			justification TEXT NOT NULL DEFAULT '',
+			impact_statement TEXT NOT NULL DEFAULT '',
+			author TEXT NOT NULL DEFAULT '',
+			expires_at TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			UNIQUE(cve_id, app_id)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(runtime, runtime_version)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(host_id)`,
@@ -239,5 +277,8 @@ func schemaStatements(dialect dbDialect) []string {
 		`CREATE INDEX IF NOT EXISTS idx_tls_certs_app ON tls_certs(app_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_change_events_time ON change_events(occurred_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_change_events_app ON change_events(app_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_service_edges_source ON service_edges(source_app_id, source_host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_security_findings_app ON security_findings(app_id, host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_vex_cve_app ON vex_statements(cve_id, app_id)`,
 	}
 }

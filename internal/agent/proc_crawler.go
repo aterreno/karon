@@ -118,6 +118,10 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 			info.ListeningPorts = pb.ports
 			info.ListeningBindings = pb.bindings
 			info.Exposure = pb.exposure
+			info.OutboundConns = pb.outbound
+		}
+		if _, secretCount := RedactCmdlineWithCount(cmdline); secretCount > 0 {
+			info.RedactedSecrets = secretCount
 		}
 		if info.Exposure == "" {
 			if len(info.ListeningPorts) > 0 {
@@ -815,6 +819,7 @@ type pidPortBinding struct {
 	ports    []uint32
 	bindings []string
 	exposure string // internet, network, loopback, none
+	outbound []model.OutboundConnection
 }
 
 func collectListeningPorts() map[int32]pidPortBinding {
@@ -825,35 +830,110 @@ func collectListeningPorts() map[int32]pidPortBinding {
 	}
 	seenPort := make(map[int32]map[uint32]bool)
 	seenBind := make(map[int32]map[string]bool)
+	seenOut := make(map[int32]map[string]bool)
 	for _, conn := range conns {
-		if conn.Status != "LISTEN" || conn.Pid <= 0 || conn.Laddr.Port == 0 {
+		if conn.Pid <= 0 {
 			continue
 		}
-		if seenPort[conn.Pid] == nil {
-			seenPort[conn.Pid] = make(map[uint32]bool)
-			seenBind[conn.Pid] = make(map[string]bool)
+		if conn.Status == "LISTEN" && conn.Laddr.Port > 0 {
+			if seenPort[conn.Pid] == nil {
+				seenPort[conn.Pid] = make(map[uint32]bool)
+				seenBind[conn.Pid] = make(map[string]bool)
+			}
+			entry := out[conn.Pid]
+			if !seenPort[conn.Pid][conn.Laddr.Port] {
+				seenPort[conn.Pid][conn.Laddr.Port] = true
+				entry.ports = append(entry.ports, conn.Laddr.Port)
+			}
+			ip := strings.TrimSpace(conn.Laddr.IP)
+			if ip == "" {
+				ip = "0.0.0.0"
+			}
+			bindStr := fmt.Sprintf("%s:%d", ip, conn.Laddr.Port)
+			if !seenBind[conn.Pid][bindStr] {
+				seenBind[conn.Pid][bindStr] = true
+				entry.bindings = append(entry.bindings, bindStr)
+			}
+			exp := classifyBindExposure(ip)
+			if exposureRank(exp) > exposureRank(entry.exposure) {
+				entry.exposure = exp
+			}
+			out[conn.Pid] = entry
+			continue
 		}
-		entry := out[conn.Pid]
-		if !seenPort[conn.Pid][conn.Laddr.Port] {
-			seenPort[conn.Pid][conn.Laddr.Port] = true
-			entry.ports = append(entry.ports, conn.Laddr.Port)
+
+		// Passively capture established outbound TCP dependencies (skip ephemeral client return ports >= 32768)
+		if conn.Status == "ESTABLISHED" && conn.Raddr.Port > 0 && conn.Raddr.Port < 32768 {
+			rip := strings.TrimSpace(conn.Raddr.IP)
+			if rip == "" || rip == "0.0.0.0" || rip == "::" {
+				continue
+			}
+			// Skip incoming client connections handled on our own listening port
+			if conn.Laddr.Port > 0 && conn.Laddr.Port < 32768 && conn.Raddr.Port >= 32768 {
+				continue
+			}
+			if seenOut[conn.Pid] == nil {
+				seenOut[conn.Pid] = make(map[string]bool)
+			}
+			key := fmt.Sprintf("%s:%d", rip, conn.Raddr.Port)
+			if seenOut[conn.Pid][key] {
+				continue
+			}
+			entry := out[conn.Pid]
+			if len(entry.outbound) >= 25 {
+				continue
+			}
+			seenOut[conn.Pid][key] = true
+			entry.outbound = append(entry.outbound, model.OutboundConnection{
+				RemoteIP:   rip,
+				RemotePort: conn.Raddr.Port,
+				Protocol:   InferServiceProtocol(conn.Raddr.Port),
+				State:      "ESTABLISHED",
+			})
+			out[conn.Pid] = entry
 		}
-		ip := strings.TrimSpace(conn.Laddr.IP)
-		if ip == "" {
-			ip = "0.0.0.0"
-		}
-		bindStr := fmt.Sprintf("%s:%d", ip, conn.Laddr.Port)
-		if !seenBind[conn.Pid][bindStr] {
-			seenBind[conn.Pid][bindStr] = true
-			entry.bindings = append(entry.bindings, bindStr)
-		}
-		exp := classifyBindExposure(ip)
-		if exposureRank(exp) > exposureRank(entry.exposure) {
-			entry.exposure = exp
-		}
-		out[conn.Pid] = entry
 	}
 	return out
+}
+
+// InferServiceProtocol maps well-known TCP service ports to readable protocol/datastore names.
+func InferServiceProtocol(port uint32) string {
+	switch port {
+	case 5432, 5433:
+		return "postgres"
+	case 1521, 1522, 2484:
+		return "oracle"
+	case 1433:
+		return "mssql"
+	case 3306:
+		return "mysql"
+	case 6379, 6380:
+		return "redis"
+	case 27017, 27018:
+		return "mongodb"
+	case 9092, 9093:
+		return "kafka"
+	case 5672, 5671:
+		return "rabbitmq"
+	case 61616:
+		return "activemq"
+	case 446, 50000:
+		return "db2"
+	case 1414:
+		return "ibm-mq"
+	case 9200:
+		return "elasticsearch"
+	case 11211:
+		return "memcached"
+	case 443, 8443, 9443, 9444:
+		return "https"
+	case 80, 8080, 8081, 8000, 3000, 4000, 5000:
+		return "http"
+	case 50051:
+		return "grpc"
+	default:
+		return "tcp"
+	}
 }
 
 func classifyBindExposure(ipStr string) string {

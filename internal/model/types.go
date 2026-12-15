@@ -9,11 +9,12 @@ type Snapshot struct {
 	AgentVersion  string        `json:"agent_version"`
 	CollectedAt   time.Time     `json:"collected_at"`
 	App           AppMeta       `json:"app"`
-	Host          HostInfo      `json:"host"`
-	Processes     []ProcessInfo `json:"processes"`
-	TLSCerts      []TLSCertInfo `json:"tls_certs,omitempty"`
-	SBOM          CycloneDXBOM  `json:"sbom"`
-	Scanner       ScannerInfo   `json:"scanner"`
+	Host             HostInfo          `json:"host"`
+	Processes        []ProcessInfo     `json:"processes"`
+	TLSCerts         []TLSCertInfo     `json:"tls_certs,omitempty"`
+	SecurityFindings []SecurityFinding `json:"security_findings,omitempty"`
+	SBOM             CycloneDXBOM      `json:"sbom"`
+	Scanner          ScannerInfo       `json:"scanner"`
 }
 
 // AppMeta holds application ownership metadata configured on the daemon.
@@ -70,9 +71,33 @@ type ProcessInfo struct {
 	StartedAt          time.Time `json:"started_at,omitempty"`
 	ArtifactModifiedAt time.Time `json:"artifact_modified_at,omitempty"` // Last-modified time of served JAR/package/binary ("when was this deployed?")
 	IsUnmapped         bool      `json:"is_unmapped,omitempty"`          // True if host has app_mappings and this process matched none (shadow/unowned)
-	GitRepo            string    `json:"git_repo,omitempty"`             // Passively discovered source repository URL (sanitized, zero credentials)
-	GitCommit          string    `json:"git_commit,omitempty"`           // Passively discovered Git commit SHA (from Go buildinfo, JAR git.properties, .git/HEAD, env)
-	ImageRef           string    `json:"image_ref,omitempty"`            // Optional container image reference / digest when available
+	GitRepo            string               `json:"git_repo,omitempty"`             // Passively discovered source repository URL (sanitized, zero credentials)
+	GitCommit          string               `json:"git_commit,omitempty"`           // Passively discovered Git commit SHA (from Go buildinfo, JAR git.properties, .git/HEAD, env)
+	ImageRef           string               `json:"image_ref,omitempty"`            // Optional container image reference / digest when available
+	OutboundConns      []OutboundConnection `json:"outbound_conns,omitempty"`       // Passively observed established outbound TCP dependencies
+	RedactedSecrets    int                  `json:"redacted_secrets,omitempty"`     // Count of plaintext credentials scrubbed from cmdline before leaving host
+}
+
+// OutboundConnection captures a passively observed established outbound TCP connection for live dependency mapping.
+type OutboundConnection struct {
+	RemoteIP   string `json:"remote_ip"`
+	RemotePort uint32 `json:"remote_port"`
+	RemoteHost string `json:"remote_host,omitempty"`
+	Protocol   string `json:"protocol,omitempty"` // postgres, oracle, mssql, mysql, redis, kafka, rabbitmq, mongodb, db2, https, http, tcp
+	State      string `json:"state,omitempty"`
+}
+
+// SecurityFinding captures a read-only runtime hardening or misconfiguration finding observed on a live workload.
+type SecurityFinding struct {
+	CheckID     string `json:"check_id"` // root-process, debug-port-exposed, unencrypted-datastore, privileged-container, secret-in-cmdline, plaintext-http
+	Severity    string `json:"severity"` // CRITICAL, HIGH, MEDIUM, LOW
+	Title       string `json:"title"`
+	Detail      string `json:"detail"`
+	Remediation string `json:"remediation"`
+	PID         int32  `json:"pid,omitempty"`
+	ProcessName string `json:"process_name,omitempty"`
+	AppName     string `json:"app_name,omitempty"`
+	ServedDir   string `json:"served_dir,omitempty"`
 }
 
 // TLSCertInfo captures an observed TLS/X.509 certificate from disk config or local TLS handshake.

@@ -57,6 +57,8 @@ func main() {
 		corsOrigin        = flag.String("cors-origin", os.Getenv("KARON_CORS_ORIGIN"), "Optional Access-Control-Allow-Origin value (empty disables cross-origin CORS)")
 		webhookURL        = flag.String("webhook-url", os.Getenv("KARON_WEBHOOK_URL"), "Optional Slack/Teams/JSON webhook URL for new CRITICAL & CISA KEV alerts")
 		policyFile        = flag.String("policy-file", os.Getenv("KARON_POLICY_FILE"), "Optional YAML file defining custom runtime governance policy rules")
+		rbacFile          = flag.String("rbac-file", os.Getenv("KARON_RBAC_FILE"), "Optional YAML file mapping Google SSO users/domains to RBAC roles & teams")
+		digestInterval    = flag.Duration("digest-interval", envDuration("KARON_DIGEST_INTERVAL", 0), "Optional scheduled Slack executive digest interval (e.g. 168h for weekly; 0 disabled)")
 		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
 		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
 		enableGrype       = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
@@ -158,8 +160,15 @@ func main() {
 		CORSOrigin: *corsOrigin,
 		WebDir:     *webDir,
 		PolicyFile: *policyFile,
-		Advisor:    advisor,
-		Auth:       authMgr,
+		RBACFile:   *rbacFile,
+		WebhookURL: *webhookURL,
+		ServiceNow: server.ServiceNowConfig{
+			InstanceURL: os.Getenv("KARON_SERVICENOW_INSTANCE"),
+			Username:    os.Getenv("KARON_SERVICENOW_USER"),
+			Password:    os.Getenv("KARON_SERVICENOW_PASSWORD"),
+		},
+		Advisor: advisor,
+		Auth:    authMgr,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -209,6 +218,29 @@ func main() {
 					} else if res.PrunedHosts > 0 || res.PrunedSnapshots > 0 || res.PrunedApps > 0 {
 						log.Printf("[karon-server] retention janitor pruned hosts=%d apps=%d snapshots=%d",
 							res.PrunedHosts, res.PrunedApps, res.PrunedSnapshots)
+					}
+				}
+			}
+		}()
+	}
+
+	// Optional scheduled Slack / Teams Executive Digest webhook (e.g. --digest-interval=168h)
+	if *digestInterval > 0 && *webhookURL != "" {
+		go func() {
+			ticker := time.NewTicker(*digestInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					dCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+					res, err := store.SendSlackDigest(dCtx, *webhookURL)
+					cancel()
+					if err != nil {
+						log.Printf("[karon-server] scheduled Slack digest warning: %v", err)
+					} else {
+						log.Printf("[karon-server] scheduled Slack digest delivered: %s", res.DeliveryNote)
 					}
 				}
 			}

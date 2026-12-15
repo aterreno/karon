@@ -10,19 +10,64 @@ import type {
   LicenseSummaryResponse,
   OverviewResponse,
   PolicyEvaluationReport,
+  PostureSummaryResponse,
   ProcessView,
   RemediationBrief,
   RuntimeMatrixRow,
   ScorecardsResponse,
+  ServiceNowPreviewResponse,
+  ServiceTopologyResponse,
+  SlackDigestResponse,
   SyncStatus,
   TLSCertView,
+  VEXStatement,
   VulnerabilitySummary,
 } from './types';
 
+let activeDemoRole = '';
+
+export function setDemoRoleHeader(role: string) {
+  activeDemoRole = role;
+}
+
+export function getDemoRoleHeader(): string {
+  return activeDemoRole;
+}
+
+function authHeaders(extra?: Record<string, string>): HeadersInit | undefined {
+  if (!activeDemoRole && !extra) return undefined;
+  const h: Record<string, string> = { ...(extra || {}) };
+  if (activeDemoRole) {
+    h['X-Karon-Demo-Role'] = activeDemoRole;
+  }
+  return h;
+}
+
 async function getJSON<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  const headers = authHeaders();
+  const res = headers ? await fetch(url, { headers }) : await fetch(url);
   if (!res.ok) {
     throw new Error(`API ${res.status}: ${await res.text()}`);
+  }
+  return res.json();
+}
+
+async function sendJSON<T>(url: string, method: 'POST' | 'DELETE', body?: unknown): Promise<T> {
+  const headers = authHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : undefined);
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = `API ${res.status}`;
+    try {
+      const parsed = await res.json();
+      if (parsed?.error) msg = parsed.error;
+    } catch {
+      // keep fallback
+    }
+    throw new Error(msg);
   }
   return res.json();
 }
@@ -89,6 +134,36 @@ export const api = {
     const qs = sp.toString();
     return getJSON<PolicyEvaluationReport>(`/api/v1/policies/evaluate${qs ? '?' + qs : ''}`);
   },
+
+  getTopology: () => getJSON<ServiceTopologyResponse>('/api/v1/topology'),
+
+  getPosture: (params?: { severity?: string; app_id?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.severity) sp.set('severity', params.severity);
+    if (params?.app_id) sp.set('app_id', params.app_id);
+    const qs = sp.toString();
+    return getJSON<PostureSummaryResponse>(`/api/v1/posture${qs ? '?' + qs : ''}`);
+  },
+
+  listVEX: (appId?: string) =>
+    getJSON<VEXStatement[]>(`/api/v1/vex${appId ? '?app_id=' + encodeURIComponent(appId) : ''}`),
+
+  saveVEX: (payload: VEXStatement) => sendJSON<VEXStatement>('/api/v1/vex', 'POST', payload),
+
+  deleteVEX: (id: number) => sendJSON<{ status: string }>(`/api/v1/vex/${id}`, 'DELETE'),
+
+  getOpenVEXUrl: () => '/api/v1/vex?format=openvex',
+
+  getBriefingHtmlUrl: (download = false) =>
+    `/api/v1/briefing?format=html${download ? '&download=1' : ''}`,
+
+  getSlackDigest: () => getJSON<SlackDigestResponse>('/api/v1/integrations/slack/digest'),
+
+  sendSlackDigest: () => sendJSON<SlackDigestResponse>('/api/v1/integrations/slack/digest', 'POST'),
+
+  getServiceNowPreview: () => getJSON<ServiceNowPreviewResponse>('/api/v1/integrations/servicenow/preview'),
+
+  syncServiceNow: () => sendJSON<ServiceNowPreviewResponse>('/api/v1/integrations/servicenow/sync', 'POST'),
 
   listRuntimes: (runtime?: string) =>
     getJSON<RuntimeMatrixRow[]>(

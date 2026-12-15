@@ -176,7 +176,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '0.6.0'
+    '0.7.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -414,9 +414,10 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">
                   Joins every live component PURL with <strong className="text-slate-200">OSV.dev</strong>,{' '}
                   <strong className="text-slate-200">Grype</strong>, <strong className="text-rose-300">CISA KEV</strong>,{' '}
-                  <strong className="text-slate-200">EPSS</strong> &amp; <strong className="text-emerald-300">SPDX License Risk</strong>{' '}
-                  — plus <strong className="text-slate-200">⌘K Zero-Day Search</strong>, Git provenance, Runtime Policy gates,
-                  Team Scorecards (DX &amp; Backstage), TLS cert expiry, and <strong className="text-slate-200">DORA / PCI-DSS 4.0</strong> audit packs.
+                  <strong className="text-slate-200">OpenVEX</strong> &amp; <strong className="text-emerald-300">SPDX License Risk</strong>{' '}
+                  — plus <strong className="text-slate-200">Live Attack-Path Graphs</strong>, Runtime Hardening,{' '}
+                  <strong className="text-slate-200">⌘K Zero-Day Search</strong>, Slack &amp; ServiceNow sync, RBAC, and{' '}
+                  <strong className="text-slate-200">DORA / PCI-DSS 4.0</strong> boardroom packs.
                 </p>
               </div>
             </div>

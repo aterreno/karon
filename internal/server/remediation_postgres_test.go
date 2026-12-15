@@ -115,7 +115,7 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 	if scRep, err := store.GetScorecards(ctx); err != nil || len(scRep.Teams) < 5 || len(scRep.Trends) < 15 {
 		t.Fatalf("postgres GetScorecards: teams=%d trends=%d err=%v", len(scRep.Teams), len(scRep.Trends), err)
 	}
-	if polRep, err := store.EvaluatePolicies(ctx, DefaultPolicyRules(), "defaults", "", "high"); err != nil || polRep.TotalRules != 6 || polRep.OverallStatus != "FAIL" {
+	if polRep, err := store.EvaluatePolicies(ctx, DefaultPolicyRules(), "defaults", "", "high"); err != nil || polRep.TotalRules != 7 || polRep.OverallStatus != "FAIL" {
 		t.Fatalf("postgres EvaluatePolicies: %+v (err=%v)", polRep, err)
 	}
 	if srchRep, err := store.GlobalSearch(ctx, "log4j"); err != nil || srchRep.TotalHits < 2 {
@@ -123,6 +123,27 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 	}
 	if bsYAML, err := store.RenderBackstageCatalogYAML(ctx, "order-fulfilment-api::prod"); err != nil || !strings.Contains(bsYAML, "backstage.io/v1alpha1") {
 		t.Fatalf("postgres RenderBackstageCatalogYAML: err=%v", err)
+	}
+	if topoRep, err := store.GetServiceTopology(ctx); err != nil || topoRep.TotalEdges < 6 || len(topoRep.AttackPaths) < 2 {
+		t.Fatalf("postgres GetServiceTopology: edges=%d paths=%d err=%v", topoRep.TotalEdges, len(topoRep.AttackPaths), err)
+	}
+	if postRep, err := store.GetPostureSummary(ctx, "", ""); err != nil || postRep.TotalFindings < 4 {
+		t.Fatalf("postgres GetPostureSummary: total=%d err=%v", postRep.TotalFindings, err)
+	}
+	if vexList, err := store.ListVEXStatements(ctx, ""); err != nil || len(vexList) < 2 {
+		t.Fatalf("postgres ListVEXStatements: len=%d err=%v", len(vexList), err)
+	}
+	if ovx, err := store.BuildOpenVEXDocument(ctx); err != nil || len(ovx.Statements) < 2 {
+		t.Fatalf("postgres BuildOpenVEXDocument: err=%v", err)
+	}
+	if sd, err := store.BuildSlackDigest(ctx, false); err != nil || sd.SummaryText == "" {
+		t.Fatalf("postgres BuildSlackDigest: err=%v", err)
+	}
+	if sn, err := store.BuildServiceNowPreview(ctx, ServiceNowConfig{}); err != nil || len(sn.CMDBRecords) < 15 || len(sn.Incidents) < 3 {
+		t.Fatalf("postgres BuildServiceNowPreview: err=%v", err)
+	}
+	if br, err := store.BuildExecutiveBriefing(ctx, DefaultPolicyRules(), "defaults"); err != nil || !strings.Contains(RenderExecutiveBriefingHTML(br), "Karon Executive") {
+		t.Fatalf("postgres BuildExecutiveBriefing: err=%v", err)
 	}
 	var csvOut strings.Builder
 	if err := store.ExportInventoryCSV(ctx, &csvOut); err != nil || !strings.Contains(csvOut.String(), "store-pos-gateway-iis") {

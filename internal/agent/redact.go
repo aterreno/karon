@@ -26,12 +26,31 @@ var (
 // RedactCmdline masks passwords, API keys, tokens, and URL credentials from a process command line
 // before the snapshot leaves the host.
 func RedactCmdline(cmdline string) string {
+	redacted, _ := RedactCmdlineWithCount(cmdline)
+	return redacted
+}
+
+// RedactCmdlineWithCount masks secrets from a process command line and returns how many
+// credential matches were scrubbed (used for secret-in-cmdline posture checks without ever storing secrets).
+func RedactCmdlineWithCount(cmdline string) (string, int) {
 	if strings.TrimSpace(cmdline) == "" {
-		return cmdline
+		return cmdline, 0
 	}
-	out := reURLCreds.ReplaceAllString(cmdline, "${1}REDACTED${3}")
-	out = reAuthHeader.ReplaceAllString(out, "${1}REDACTED")
-	out = reKVSecret.ReplaceAllString(out, "${1}REDACTED")
-	out = reFlagSecret.ReplaceAllString(out, "${1}REDACTED")
-	return out
+	count := 0
+	out := cmdline
+	for _, item := range []struct {
+		re   *regexp.Regexp
+		repl string
+	}{
+		{reURLCreds, "${1}REDACTED${3}"},
+		{reAuthHeader, "${1}REDACTED"},
+		{reKVSecret, "${1}REDACTED"},
+		{reFlagSecret, "${1}REDACTED"},
+	} {
+		if matches := item.re.FindAllStringIndex(out, -1); len(matches) > 0 {
+			count += len(matches)
+			out = item.re.ReplaceAllString(out, item.repl)
+		}
+	}
+	return out, count
 }

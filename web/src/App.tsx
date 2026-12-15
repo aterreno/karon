@@ -8,22 +8,26 @@ import {
   Cpu,
   Download,
   FileCheck2,
+  FileText,
   GitCommitHorizontal,
   Home,
   Layers,
   Lock,
   LogOut,
   Network,
+  Plug,
   PlusCircle,
   Radar,
   RefreshCw,
   Scale,
   Search,
   Server,
+  Shield,
   ShieldAlert,
   ShieldCheck,
+  UserCheck,
 } from 'lucide-react';
-import { api } from './api';
+import { api, getDemoRoleHeader, setDemoRoleHeader } from './api';
 import type {
   AppSummary,
   AuthStatus,
@@ -51,6 +55,8 @@ import { CompliancePage } from './components/CompliancePage';
 import { ScorecardsPage } from './components/ScorecardsPage';
 import { PoliciesPage } from './components/PoliciesPage';
 import { LicensesPage } from './components/LicensesPage';
+import { PosturePage } from './components/PosturePage';
+import { IntegrationsPage } from './components/IntegrationsPage';
 import { CommandPalette } from './components/CommandPalette';
 import { OnboardModal } from './components/OnboardModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -66,7 +72,9 @@ type Tab =
   | 'overview'
   | 'scorecards'
   | 'policies'
+  | 'posture'
   | 'licenses'
+  | 'integrations'
   | 'map'
   | 'legacy'
   | 'changes'
@@ -81,7 +89,9 @@ const VALID_TABS = new Set<string>([
   'overview',
   'scorecards',
   'policies',
+  'posture',
   'licenses',
+  'integrations',
   'map',
   'legacy',
   'changes',
@@ -109,6 +119,7 @@ export default function App() {
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [demoRole, setDemoRole] = useState<string>(() => getDemoRoleHeader());
 
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -231,7 +242,7 @@ export default function App() {
 
   const appVersion = (
     overview?.server_version ||
-    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.6.0')
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.7.0')
   ).replace(/^v/, '');
 
   if (view.kind === 'home') {
@@ -320,18 +331,27 @@ export default function App() {
     setTab('apps');
   };
 
+  const handleRoleChange = (nextRole: string) => {
+    setDemoRole(nextRole);
+    setDemoRoleHeader(nextRole);
+    setSelectedAppId(null);
+    loadAll();
+  };
+
   const navItems: { id: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
     { id: 'overview', label: 'Landscape Overview', icon: Activity },
     { id: 'scorecards', label: 'Scorecards & Trends', icon: Award },
     { id: 'policies', label: 'Runtime Policies', icon: ShieldCheck },
+    { id: 'posture', label: 'Runtime Hardening', icon: Shield, badge: overview?.posture_findings },
     { id: 'licenses', label: 'License Risk', icon: Scale, badge: overview?.high_risk_licenses },
     { id: 'map', label: 'Org Topology Map', icon: Network },
     { id: 'legacy', label: 'Legacy & EOL Radar', icon: Clock, badge: legacyItems.length },
     { id: 'changes', label: 'Change Timeline', icon: GitCommitHorizontal, badge: changes.length },
     { id: 'compliance', label: 'Compliance & Audit', icon: FileCheck2 },
-    { id: 'apps', label: 'Applications', icon: Boxes, badge: overview?.total_apps },
+    { id: 'integrations', label: 'Slack & ServiceNow', icon: Plug },
+    { id: 'apps', label: 'Applications', icon: Boxes, badge: apps.length || overview?.total_apps },
     { id: 'runtimes', label: 'Runtimes & Folders', icon: Cpu, badge: overview?.total_processes },
-    { id: 'vulnerabilities', label: 'Vulnerabilities (CVEs)', icon: ShieldAlert, badge: overview?.unique_cves },
+    { id: 'vulnerabilities', label: 'Vulnerabilities (CVEs)', icon: ShieldAlert, badge: vulns.length || overview?.unique_cves },
     { id: 'components', label: 'Libraries (SBOM)', icon: Layers },
     { id: 'hosts', label: 'Hosts & OS', icon: Server, badge: overview?.total_hosts },
   ];
@@ -405,8 +425,32 @@ export default function App() {
             </div>
           )}
           {!authStatus?.user && authStatus?.demo_mode && (
-            <div className="mb-2.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center font-mono text-[10px] font-semibold text-emerald-300">
-              DEMO MODE · NO LOGIN REQUIRED
+            <div className="mb-2.5 space-y-2">
+              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center font-mono text-[10px] font-semibold text-emerald-300">
+                DEMO MODE · NO LOGIN REQUIRED
+              </div>
+              <div>
+                <label
+                  htmlFor="rbac-demo-select"
+                  className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+                >
+                  <UserCheck className="h-3 w-3 text-indigo-400" /> RBAC Role Preview
+                </label>
+                <select
+                  id="rbac-demo-select"
+                  aria-label="RBAC Role Preview"
+                  value={demoRole}
+                  onChange={(e) => handleRoleChange(e.target.value)}
+                  className="w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">Admin (Full Estate)</option>
+                  <option value="security_auditor">Security Auditor (Read-Only)</option>
+                  <option value="team:fulfilment-eng">Team: fulfilment-eng</option>
+                  <option value="team:supply-chain">Team: supply-chain</option>
+                  <option value="team:digital-experience">Team: digital-experience</option>
+                  <option value="team:store-systems">Team: store-systems</option>
+                </select>
+              </div>
             </div>
           )}
           <div className="flex items-center justify-between">
@@ -457,6 +501,14 @@ export default function App() {
             >
               <BookOpen className="h-3.5 w-3.5 text-cyan-400" /> Docs
             </button>
+            <a
+              href={api.getBriefingHtmlUrl(false)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
+            >
+              <FileText className="h-3.5 w-3.5 text-indigo-400" /> Boardroom Brief
+            </a>
             <button
               onClick={() => setOnboardOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/25"
@@ -540,7 +592,11 @@ export default function App() {
 
             {tab === 'policies' && <PoliciesPage onSelectApp={openApp} />}
 
+            {tab === 'posture' && <PosturePage onSelectApp={openApp} />}
+
             {tab === 'licenses' && <LicensesPage onSelectApp={openApp} />}
+
+            {tab === 'integrations' && <IntegrationsPage />}
 
             {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
 
@@ -560,7 +616,12 @@ export default function App() {
             {tab === 'runtimes' && <RuntimesPage rows={runtimes} onSelectApp={openApp} />}
 
             {tab === 'vulnerabilities' && (
-              <VulnerabilitiesPage vulns={vulns} onSelectApp={openApp} />
+              <VulnerabilitiesPage
+                vulns={vulns}
+                onSelectApp={openApp}
+                canWriteVEX={authStatus?.can_write_vex ?? true}
+                onVEXUpdated={loadAll}
+              />
             )}
 
             {tab === 'components' && <ComponentsPage onSelectApp={openApp} />}

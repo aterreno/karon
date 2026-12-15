@@ -145,3 +145,38 @@ func (c *Client) Submit(ctx context.Context, snap *model.Snapshot) error {
 	}
 	return lastErr
 }
+
+// EvaluateSnapshotPolicy sends a candidate CI snapshot (e.g. from --scan-image) to
+// POST /api/v1/policies/evaluate-snapshot without mutating production inventory.
+func (c *Client) EvaluateSnapshotPolicy(ctx context.Context, snap *model.Snapshot, failOn string) (bool, []byte, error) {
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return false, nil, fmt.Errorf("marshal candidate snapshot: %w", err)
+	}
+	if failOn == "" {
+		failOn = "high"
+	}
+	endpoint := fmt.Sprintf("%s/api/v1/policies/evaluate-snapshot?fail_on=%s", c.serverURL, failOn)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+	if err != nil {
+		return false, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return false, nil, fmt.Errorf("policy evaluate %s: %w", endpoint, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode >= 400 {
+		return false, body, fmt.Errorf("policy gate returned %d: %s", resp.StatusCode, string(body))
+	}
+	var parsed struct {
+		OverallStatus string `json:"overall_status"`
+	}
+	_ = json.Unmarshal(body, &parsed)
+	return parsed.OverallStatus == "PASS", body, nil
+}

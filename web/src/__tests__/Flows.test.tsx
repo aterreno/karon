@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
+import { setDemoRoleHeader } from '../api';
 
 const appsList = [
   {
@@ -66,7 +67,7 @@ const appsList = [
 ];
 
 const overviewPayload = {
-  server_version: '0.6.0',
+  server_version: '0.7.0',
   total_apps: 3,
   total_hosts: 3,
   total_processes: 3,
@@ -79,6 +80,8 @@ const overviewPayload = {
   shadow_processes: 0,
   legacy_processes: 2,
   high_risk_licenses: 2,
+  posture_findings: 4,
+  active_vex_count: 2,
   severity_counts: { CRITICAL: 1, HIGH: 1, MEDIUM: 0, LOW: 0, UNKNOWN: 0 },
   runtime_breakdown: [
     { label: 'kotlin 21.0.5', count: 1 },
@@ -233,17 +236,133 @@ const vulnsPayload = [
 ];
 
 beforeEach(() => {
+  setDemoRoleHeader('');
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const ok = (data: unknown) =>
         new Response(JSON.stringify(data), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
-      if (url.includes('/api/v1/auth/me'))
-        return ok({ sso_enabled: false, demo_mode: true, authenticated: true });
+      if (url.includes('/api/v1/auth/me')) {
+        const roleHdr = (init?.headers as Record<string, string> | undefined)?.['X-Karon-Demo-Role'] || '';
+        return ok({
+          sso_enabled: false,
+          demo_mode: true,
+          authenticated: true,
+          role: roleHdr || 'admin',
+          can_write_vex: roleHdr !== 'security_auditor',
+        });
+      }
+      if (url.includes('/api/v1/topology')) {
+        return ok({
+          nodes: [
+            {
+              id: 'order-fulfilment-api::prod',
+              label: 'order-fulfilment-api',
+              kind: 'app',
+              criticality: 'tier-1',
+              exposure: 'internet-exposed',
+              critical_cves: 1,
+              kev_count: 1,
+              posture_count: 0,
+              has_eol: false,
+              risk_tier: 'critical',
+            },
+            {
+              id: 'datastore::orders-pg:5432',
+              label: 'POSTGRES (orders-pg:5432)',
+              kind: 'datastore',
+              criticality: 'tier-1',
+              critical_cves: 0,
+              kev_count: 0,
+              posture_count: 0,
+              has_eol: false,
+              risk_tier: 'medium',
+            },
+          ],
+          edges: [
+            {
+              id: 'e1',
+              source_id: 'order-fulfilment-api::prod',
+              target_id: 'datastore::orders-pg:5432',
+              protocol: 'postgres',
+              port: 5432,
+              is_attack_path: true,
+            },
+          ],
+          attack_paths: [
+            {
+              id: 'ap-1',
+              severity: 'CRITICAL',
+              entry_app_id: 'order-fulfilment-api::prod',
+              entry_label: 'order-fulfilment-api',
+              target_label: 'POSTGRES (orders-pg:5432)',
+              node_ids: ['order-fulfilment-api::prod', 'datastore::orders-pg:5432'],
+              summary: 'order-fulfilment-api → POSTGRES (orders-pg:5432)',
+              reason: 'Actively exploited CISA KEV (1) on entry workload with live path to POSTGRES',
+            },
+          ],
+          total_services: 3,
+          total_edges: 1,
+          datastore_count: 1,
+        });
+      }
+      if (url.includes('/api/v1/posture')) {
+        return ok({
+          total_findings: 2,
+          severity_counts: { CRITICAL: 1, HIGH: 1, MEDIUM: 0, LOW: 0 },
+          check_counts: { 'debug-port-exposed': 1, 'secret-in-cmdline': 1 },
+          findings: [
+            {
+              id: 1,
+              app_id: 'order-fulfilment-api::prod',
+              app_name: 'order-fulfilment-api',
+              environment: 'prod',
+              team: 'fulfilment-eng',
+              host_id: 'k8s-pod-1',
+              hostname: 'order-fulfilment-pod',
+              platform: 'kubernetes',
+              check_id: 'debug-port-exposed',
+              severity: 'CRITICAL',
+              title: 'Remote debugger enabled on live java workload on port 5005',
+              detail: 'JDWP exposed on network port 5005.',
+              remediation: 'Remove -agentlib:jdwp from startup flags.',
+              pid: 18,
+              process_name: 'java',
+              served_dir: '/opt/fulfilment',
+              last_seen_at: '2026-12-14T12:00:00Z',
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/vex')) {
+        if (init?.method === 'POST') {
+          return ok({ id: 99, cve_id: 'CVE-2021-44228', app_id: 'order-fulfilment-api::prod', status: 'risk_accepted' });
+        }
+        return ok([]);
+      }
+      if (url.includes('/api/v1/integrations/slack/digest')) {
+        return ok({
+          generated_at: '2026-12-14T12:00:00Z',
+          webhook_configured: false,
+          sent: false,
+          delivery_note: 'Dry-run preview: set KARON_WEBHOOK_URL on karon-server.',
+          summary_text: 'Karon Weekly Runtime & Cyber Digest — Hygiene 74/100 (Grade C)',
+          slack_payload: { text: 'Karon Weekly Runtime & Cyber Digest', blocks: [] },
+        });
+      }
+      if (url.includes('/api/v1/integrations/servicenow/')) {
+        return ok({
+          generated_at: '2026-12-14T12:00:00Z',
+          live_connected: false,
+          cmdb_records: [{ table: 'cmdb_ci_appl', name: 'order-fulfilment-api' }],
+          incidents: [{ table: 'incident', short_description: '[Karon P0 KEV] CVE-2021-44228 on order-fulfilment-api' }],
+          sync_note: 'Offline preview mode',
+        });
+      }
       if (url.includes('/api/v1/changes'))
         return ok([
           {
@@ -624,7 +743,7 @@ describe('End-to-End Karon UI Flows', () => {
     window.history.pushState({}, '', '/');
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/v0\.6\.0 · Apache-2\.0/)).toBeInTheDocument();
+      expect(screen.getByText(/v0\.7\.0 · Apache-2\.0/)).toBeInTheDocument();
     });
 
     for (const label of [
@@ -899,6 +1018,58 @@ describe('End-to-End Karon UI Flows', () => {
     await waitFor(() => {
       expect(screen.getByText('com.itextpdf:itextpdf@5.5.13.3')).toBeInTheDocument();
       expect(screen.getByText(/Strong network copyleft \(AGPL\)/)).toBeInTheDocument();
+    });
+  });
+
+  it('exercises v0.7.0 Live Attack-Path Graph, Runtime Hardening, OpenVEX Triage, Slack/ServiceNow & RBAC Switcher', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // 1. Org Topology -> Live Dependency & Attack-Path Graph
+    fireEvent.click(screen.getAllByText('Org Topology Map')[0]);
+    await waitFor(() => screen.getByText(/Live Dependency & Attack-Path Graph/));
+    fireEvent.click(screen.getByText(/Live Dependency & Attack-Path Graph/));
+    await waitFor(() => {
+      expect(screen.getByText(/order-fulfilment-api → POSTGRES/)).toBeInTheDocument();
+    });
+
+    // 2. Runtime Hardening tab
+    fireEvent.click(screen.getAllByText('Runtime Hardening')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Remote debugger enabled on live java workload/)).toBeInTheDocument();
+      expect(screen.getByText(/Remove -agentlib:jdwp/)).toBeInTheDocument();
+    });
+
+    // 3. OpenVEX Triage Modal on CVE-2021-44228
+    fireEvent.click(screen.getAllByText('Vulnerabilities (CVEs)')[0]);
+    await waitFor(() => screen.getByText('CVE-2021-44228'));
+    expect(screen.getByText('Export OpenVEX')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('CVE-2021-44228'));
+    const vexBtn = await screen.findByText('Triage / VEX');
+    fireEvent.click(vexBtn);
+    await waitFor(() => {
+      expect(screen.getByText('OpenVEX Triage & Risk Acceptance')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Save VEX Decision'));
+    await waitFor(() => {
+      expect(screen.queryByText('OpenVEX Triage & Risk Acceptance')).not.toBeInTheDocument();
+    });
+
+    // 4. Slack, ServiceNow, CI Image Gate & Boardroom Briefing tab
+    fireEvent.click(screen.getAllByText('Slack & ServiceNow')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Karon Weekly Runtime & Cyber Digest/)).toBeInTheDocument();
+      expect(screen.getByText(/\[Karon P0 KEV\] CVE-2021-44228/)).toBeInTheDocument();
+      expect(screen.getAllByText(/karon-agent --scan-image/).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText('Open Print / PDF Briefing')).toBeInTheDocument();
+    });
+
+    // 5. RBAC Role Preview Switcher -> switches cleanly to Security Auditor (read-only)
+    const roleSelect = screen.getByLabelText('RBAC Role Preview');
+    fireEvent.change(roleSelect, { target: { value: 'security_auditor' } });
+    await waitFor(() => {
+      expect((roleSelect as HTMLSelectElement).value).toBe('security_auditor');
     });
   });
 });

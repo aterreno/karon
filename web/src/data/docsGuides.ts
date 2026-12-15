@@ -697,8 +697,11 @@ chmod +x /usr/local/bin/karon-agent
         ['KARON_API_KEY / KARON_READ_API_KEY', '(none)', 'Constant-time Bearer auth for agent POST /snapshots and optional read/metrics APIs.'],
         ['KARON_GOOGLE_CLIENT_ID / SECRET', '(demo mode)', 'Enables Google Workspace OIDC SSO (/auth/google/login). Leave unset to keep zero-login Demo Mode.'],
         ['KARON_GOOGLE_ALLOWED_DOMAINS', '(any)', 'Comma-separated Google Workspace domain allow-list (e.g. example.org).'],
-        ['KARON_WEBHOOK_URL', '(none)', 'Deduplicated Slack / MS Teams / JSON webhook alerts for new CRITICAL & CISA KEV CVEs.'],
-        ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 6 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
+        ['KARON_WEBHOOK_URL', '(none)', 'Deduplicated Slack / MS Teams / JSON webhook alerts for new CRITICAL & CISA KEV CVEs + weekly digests.'],
+        ['KARON_DIGEST_INTERVAL', '0 (manual)', 'Optional recurring Slack Block Kit executive digest interval (e.g. 168h for weekly).'],
+        ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD', '(preview)', 'Optional live ServiceNow Table API credentials for pushing cmdb_ci_appl & P0 security incidents.'],
+        ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 7 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
+        ['KARON_RBAC_FILE', '(open/admin)', 'Optional YAML file mapping Google SSO users/domains to admin, security_auditor, or team_member roles.'],
         ['KARON_LLM_PROVIDER / KEY / ENDPOINT', '(offline)', 'Optional gemini, openai, or air-gapped ollama LLM for executive modernization narratives.'],
         ['KARON_POD_TTL / KARON_HOST_TTL', '2h / 72h', 'Automatic janitor pruning stale terminated K8s/Docker pods and decommissioned VMs.'],
       ],
@@ -775,7 +778,16 @@ curl -fsS "https://karon.internal:8080/api/v1/scorecards" | jq '{org_score, org_
 curl -fsS "https://karon.internal:8080/api/v1/apps/order-fulfilment-api::prod/backstage" > catalog-info.yaml
 
 # 8. Zero-Day Global Blast Radius Search & Instant Markdown Incident Brief:
-curl -fsS "https://karon.internal:8080/api/v1/search?q=CVE-2021-44228" | jq -r '.incident_brief_markdown'`,
+curl -fsS "https://karon.internal:8080/api/v1/search?q=CVE-2021-44228" | jq -r '.incident_brief_markdown'
+
+# 9. Pre-Deploy CI Container Image Gate (exits code 2 on KEV / AGPL / EOL / critical posture violation):
+karon-agent --scan-image="ghcr.io/your-org/app:v1.2" --server="https://karon.internal:8080" --policy-fail-on=high
+
+# 10. Export OpenVEX v0.2.0 triage statements, CTO Boardroom HTML Briefing, Slack Digest & ServiceNow Preview:
+curl -fsS "https://karon.internal:8080/api/v1/vex?format=openvex" -o karon-openvex.json
+curl -fsS "https://karon.internal:8080/api/v1/briefing?format=html" -o karon-boardroom-briefing.html
+curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '{sent, delivery_note}'
+curl -fsS "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | jq '{cmdb: (.cmdb_records|length), incidents: (.incidents|length)}'`,
           },
         ],
       },
