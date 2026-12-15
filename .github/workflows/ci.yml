@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test-and-e2e:
@@ -48,3 +49,23 @@ jobs:
 
       - name: Local multi-runtime E2E suite
         run: ./scripts/e2e-local.sh
+
+  deploy-render-demo:
+    name: Trigger Render Demo Deploy
+    needs: test-and-e2e
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render Deploy Hook (if configured)
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL secret not set — skipping Render deploy trigger."
+            echo "To enable automatic post-CI force deploys on Render, run:"
+            echo "  gh secret set RENDER_DEPLOY_HOOK_URL --body 'https://api.render.com/deploy/srv-...?key=...'"
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo ""
+          echo "Triggered Render demo deploy successfully after green CI."
