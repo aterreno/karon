@@ -41,9 +41,9 @@ jobs:
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.1
           for arch in amd64 arm64; do
             KARON_VERSION="${VER}" NFPM_ARCH="${arch}" NFPM_BIN="dist/karon-agent-linux-${arch}" \
-              nfpm package -f deploy/packaging/nfpm.yaml -p deb -t "dist/karon-agent_${VER}_linux_${arch}.deb"
-            KARON_VERSION="${VER}" NFPM_ARCH="${arch}" NFPM_BIN="dist/karon-agent-linux-${arch}" \
-              nfpm package -f deploy/packaging/nfpm.yaml -p rpm -t "dist/karon-agent_${VER}_linux_${arch}.rpm"
+              envsubst < deploy/packaging/nfpm.yaml > "/tmp/nfpm-${arch}.yaml"
+            nfpm package -f "/tmp/nfpm-${arch}.yaml" -p deb -t "dist/karon-agent_${VER}_linux_${arch}.deb"
+            nfpm package -f "/tmp/nfpm-${arch}.yaml" -p rpm -t "dist/karon-agent_${VER}_linux_${arch}.rpm"
           done
 
       - name: Generate CycloneDX 1.5 Release SBOM (dogfooding Syft)
