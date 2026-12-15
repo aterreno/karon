@@ -66,8 +66,8 @@ else
   exit 1
 fi
 
+mkdir -p /usr/local/bin /etc/karon
 install -m 0755 "$TMP_BIN" /usr/local/bin/karon-agent
-mkdir -p /etc/karon
 
 if [ ! -f /etc/karon/agent.yaml ]; then
   cat >/etc/karon/agent.yaml <<EOF
@@ -85,6 +85,7 @@ app:
 scan:
   scan_os_packages: true
   scan_served_dirs: true
+  scan_tls_certs: true
   use_syft: true
 EOF
   chmod 0640 /etc/karon/agent.yaml

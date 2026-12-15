@@ -110,6 +110,9 @@ func LoadConfig(path string) (*Config, error) {
 		if err := yaml.Unmarshal(data, cfg); err != nil {
 			return nil, fmt.Errorf("parse config %s: %w", path, err)
 		}
+		// Expand ${ENV_VAR} syntax safely if used for api_key or server_url in agent.yaml
+		cfg.APIKey = expandBracedEnv(cfg.APIKey)
+		cfg.ServerURL = expandBracedEnv(cfg.ServerURL)
 	}
 
 	// Environment variable overrides (convenient for Docker / Kubernetes Downward API)
@@ -253,6 +256,27 @@ func LoadConfig(path string) (*Config, error) {
 	cfg.ServerURL = strings.TrimRight(cfg.ServerURL, "/")
 
 	return cfg, nil
+}
+
+// expandBracedEnv expands ${VAR} references without disturbing literal $ characters in passwords.
+func expandBracedEnv(s string) string {
+	if !strings.Contains(s, "${") {
+		return s
+	}
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		if i+2 < len(s) && s[i] == '$' && s[i+1] == '{' {
+			if end := strings.IndexByte(s[i+2:], '}'); end > 0 {
+				key := s[i+2 : i+2+end]
+				out.WriteString(os.Getenv(key))
+				i = i + 2 + end + 1
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
 }
 
 // ResolveAppName matches a process's served directory or cmdline against configured app mappings.

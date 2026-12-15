@@ -1,7 +1,7 @@
 VERSION ?= $(shell (git describe --tags --exact-match 2>/dev/null || cat VERSION) | sed 's/^v//')
 LDFLAGS := -s -w -X github.com/aterreno/karon/internal/version.Version=$(VERSION)
 
-.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
+.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e test-guides dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -37,6 +37,9 @@ test-web:
 
 test-e2e: build
 	./scripts/e2e-local.sh
+
+test-guides:
+	./scripts/verify-guides.sh
 
 dev-lab: build
 	./scripts/e2e-local.sh --keep-running --seed

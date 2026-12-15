@@ -437,3 +437,16 @@ func TestParseSyftCycloneDX16(t *testing.T) {
 		t.Fatalf("missing karon properties on parsed Syft component: %+v", comps[0])
 	}
 }
+
+func TestExpandBracedEnv(t *testing.T) {
+	t.Setenv("KARON_TEST_TOKEN", "s3cr3t-token")
+	if got := expandBracedEnv("${KARON_TEST_TOKEN}"); got != "s3cr3t-token" {
+		t.Fatalf("expected expanded token, got %q", got)
+	}
+	if got := expandBracedEnv("p@ss$word"); got != "p@ss$word" {
+		t.Fatalf("expected literal $ to stay intact, got %q", got)
+	}
+	if got := expandBracedEnv("${KARON_UNSET_VAR_XYZ}"); got != "" {
+		t.Fatalf("expected empty string for unset braced var, got %q", got)
+	}
+}

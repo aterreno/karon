@@ -70,20 +70,28 @@ export const DOC_GUIDES: DocGuide[] = [
         },
         codeBlocks: [
           {
-            label: 'Linux (amd64) — Zero-install binary dry-run',
+            label: 'Linux (amd64 / arm64) — Zero-install binary dry-run',
             language: 'bash',
-            code: `curl -fsSL -o /tmp/karon-agent \\
-  https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-amd64
+            code: `ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+curl -fsSL -o /tmp/karon-agent \\
+  "https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-\${ARCH}"
 chmod +x /tmp/karon-agent
 
 # Inspects live processes, served folders, TLS certs, & CycloneDX SBOM locally (sends NOTHING):
 /tmp/karon-agent --once --dry-run --app="sandbox-host" --env="dev" --team="platform-eng"`,
           },
           {
-            label: 'macOS / Go — Build or install directly from GitHub',
+            label: 'macOS (Apple Silicon) — Zero-Go binary OR Go install (works even if ~/go/bin is not in PATH)',
             language: 'bash',
-            code: `go install github.com/aterreno/karon/cmd/karon-agent@latest
-karon-agent --once --dry-run --app="my-workstation" --env="dev"`,
+            code: `# Option A — Direct macOS binary (no Go required):
+curl -fsSL -o /tmp/karon-agent \\
+  https://github.com/aterreno/karon/releases/latest/download/karon-agent-darwin-arm64
+chmod +x /tmp/karon-agent
+/tmp/karon-agent --once --dry-run --app="my-workstation" --env="dev"
+
+# Option B — Via Go (uses full GOPATH/bin path so zsh/bash always finds it):
+go install github.com/aterreno/karon/cmd/karon-agent@latest
+"$(go env GOPATH)/bin/karon-agent" --once --dry-run --app="my-workstation" --env="dev"`,
           },
         ],
       },
@@ -123,7 +131,8 @@ make dev-lab         # karon-server + live Node, Python & Go workloads + karon-a
 make docker-lab      # Alpine Linux containers + Anchore Syft + Anchore Grype
 make k8s-lab         # Real local kind Kubernetes cluster + hostPID DaemonSet
 make vm-lab          # Real Ubuntu 24.04 Lima VM with backdated 2021 legacy service
-make mainframe-lab   # Real linux/s390x compiled COBOL daemon + z/OSMF REST emulator`,
+make mainframe-lab   # Real linux/s390x compiled COBOL daemon + z/OSMF REST emulator
+make test-guides     # Spins up clean Docker/Linux/Postgres/Helm/Cosign boxes to verify ALL 7 guides & tears down`,
           },
         ],
       },
@@ -485,7 +494,7 @@ irm https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.
       },
     ],
     verifyChecklist: [
-      'Run Get-ScheduledTask -TaskName KaronAgent | Start-ScheduledTask and confirm LastTaskResult = 0.',
+      'Run Get-ScheduledTask -TaskName KaronDiscoveryAgent | Start-ScheduledTask and confirm LastTaskResult = 0.',
       'Open Applications -> your IIS app in Karon to verify w3wp.exe physical folders, .NET EOL badges, and NuGet CVEs.',
       'Click Modernization Brief to get exact dotnet add package / .NET Framework 4.8.1 / .NET 8 upgrade steps.',
     ],

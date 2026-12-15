@@ -33,6 +33,8 @@ func main() {
 		teamName      = flag.String("team", "", "Override owning team")
 		interval      = flag.Duration("interval", 0, "Override scan interval (e.g. 60s, 5m)")
 		zosmfURL        = flag.String("zosmf-url", "", "Optional IBM z/OSMF or Zowe REST API URL for agentless mainframe discovery")
+		zosmfUser       = flag.String("zosmf-user", os.Getenv("KARON_ZOSMF_USER"), "Read-only IBM z/OSMF username")
+		zosmfPassword   = flag.String("zosmf-password", os.Getenv("KARON_ZOSMF_PASSWORD"), "Read-only IBM z/OSMF password")
 		zosmfOnly       = flag.Bool("zosmf-only", false, "Only poll configured z/OSMF targets (skip local host crawl)")
 		zosmfInsecure   = flag.Bool("zosmf-insecure", false, "Skip TLS verification for self-signed internal z/OSMF certificates")
 		vcenterURL      = flag.String("vcenter-url", "", "Optional VMware vCenter REST API URL for agentless ESXi/vCenter discovery")
@@ -79,6 +81,8 @@ func main() {
 		cfg.ZOSMFTargets = append(cfg.ZOSMFTargets, agent.ZOSMFTarget{
 			Name:               cfg.App.Name,
 			URL:                *zosmfURL,
+			Username:           *zosmfUser,
+			Password:           *zosmfPassword,
 			InsecureSkipVerify: *zosmfInsecure,
 			App:                cfg.App,
 		})
