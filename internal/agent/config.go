@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 	"gopkg.in/yaml.v3"
 )
 

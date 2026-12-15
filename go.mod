@@ -1,4 +1,4 @@
-module github.com/toni/karon
+module github.com/aterreno/karon
 
 go 1.26.0
 

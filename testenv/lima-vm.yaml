@@ -14,7 +14,7 @@ memory: "1GiB"
 disk: "10GiB"
 
 mounts:
-  - location: "/Users/toni/code/karon"
+  - location: "."
     mountPoint: "/mnt/karon"
     writable: false
 

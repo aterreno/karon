@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 func TestClientRetryBackoffAndNoRetryOn4xx(t *testing.T) {

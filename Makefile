@@ -1,5 +1,5 @@
 VERSION ?= $(shell (git describe --tags --exact-match 2>/dev/null || cat VERSION) | sed 's/^v//')
-LDFLAGS := -s -w -X github.com/toni/karon/internal/version.Version=$(VERSION)
+LDFLAGS := -s -w -X github.com/aterreno/karon/internal/version.Version=$(VERSION)
 
 .PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
@@ -65,7 +65,7 @@ k8s-lab-down:
 	kind delete cluster --name karon-lab
 
 vm-lab: build-linux
-	limactl start --name=karon-vm --tty=false testenv/lima-vm.yaml
+	limactl start --name=karon-vm --tty=false --set='.mounts[0].location="$(CURDIR)"' testenv/lima-vm.yaml
 
 vm-lab-down:
 	limactl delete --force karon-vm

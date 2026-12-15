@@ -16,7 +16,7 @@ import (
 
 	gnet "github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/process"
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 var (

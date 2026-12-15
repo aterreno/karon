@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 func TestClassifyCobolLibraryAndProcMaps(t *testing.T) {

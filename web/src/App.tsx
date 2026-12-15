@@ -319,7 +319,7 @@ export default function App() {
           <div className="mt-1 flex items-center justify-between">
             <span>Version</span>
             <span className="font-mono text-slate-300">
-              v{(overview?.server_version || (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.5.0')).replace(/^v/, '')}
+              v{(overview?.server_version || (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.5.1')).replace(/^v/, '')}
             </span>
           </div>
         </div>

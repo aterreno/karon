@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/toni/karon/internal/model"
-	"github.com/toni/karon/internal/version"
+	"github.com/aterreno/karon/internal/model"
+	"github.com/aterreno/karon/internal/version"
 )
 
 // SeedDemoData populates a realistic industry-agnostic multi-platform enterprise landscape

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 func TestTop10LanguagesProcessAndSBOM(t *testing.T) {

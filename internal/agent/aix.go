@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 // parseAIXInfo populates IBM AIX OS version and maintenance level via `oslevel -s`.

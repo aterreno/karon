@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 const (

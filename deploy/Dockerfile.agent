@@ -12,7 +12,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN VER="${KARON_VERSION:-$(cat /tmp/VERSION | tr -d '[:space:]')}" && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
-      -ldflags="-s -w -X github.com/toni/karon/internal/version.Version=${VER}" \
+      -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
       -o /out/karon-agent ./cmd/karon-agent
 
 FROM anchore/syft:v1.18.1 AS syft

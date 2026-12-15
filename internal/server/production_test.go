@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

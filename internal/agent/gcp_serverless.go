@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 // GCPServerlessTarget configures agentless read-only discovery of Google Cloud Functions (v2)

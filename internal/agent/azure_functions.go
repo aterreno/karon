@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 // AzureFunctionsTarget configures agentless read-only discovery of Azure Functions & App Service apps

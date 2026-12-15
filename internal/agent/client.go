@@ -13,7 +13,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 // Client submits collected snapshots to karon-server with gzip compression,

@@ -22,7 +22,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN VER="${KARON_VERSION:-$(cat /tmp/VERSION | tr -d '[:space:]')}" && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
-      -ldflags="-s -w -X github.com/toni/karon/internal/version.Version=${VER}" \
+      -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
       -o /out/karon-server ./cmd/karon-server
 
 FROM anchore/grype:latest AS grype

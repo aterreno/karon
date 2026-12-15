@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 // AWSLambdaTarget configures agentless read-only discovery of AWS Lambda functions in a region.

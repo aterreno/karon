@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 // CVEEnricher joins collected SBOM components against open CVE databases (OSV.dev & optional Grype).

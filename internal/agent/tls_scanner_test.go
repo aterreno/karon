@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 func generateTestCertPEM(t *testing.T, cn string, notBefore, notAfter time.Time) []byte {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toni/karon/internal/model"
+	"github.com/aterreno/karon/internal/model"
 )
 
 func TestGoogleSSOAuthFlowAndDemoMode(t *testing.T) {
