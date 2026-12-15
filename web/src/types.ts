@@ -582,3 +582,31 @@ export interface AIFixKit {
   copilot_prompt: string;
   verification_script: string;
 }
+
+export interface AuditEvent {
+  seq: number;
+  timestamp: string;
+  action: string;
+  actor: string;
+  role?: string;
+  source_ip?: string;
+  target?: string;
+  status: string;
+  details?: Record<string, unknown>;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface AuditLogResponse {
+  file_sink_enabled: boolean;
+  chain_verified: boolean;
+  total_events: number;
+  events: AuditEvent[];
+}
+
+export interface MCPResponse {
+  jsonrpc: string;
+  id?: number | string;
+  result?: Record<string, unknown>;
+  error?: { code: number; message: string };
+}

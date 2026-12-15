@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,17 @@ import (
 	"strings"
 	"time"
 )
+
+func marshalCleanJSON(v any) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return "{}"
+	}
+	return strings.TrimRight(buf.String(), "\n")
+}
 
 // RenovatePackageRule models one Mend Renovate packageRules entry generated from live Karon telemetry.
 type RenovatePackageRule struct {
@@ -301,8 +313,7 @@ func (s *Store) GenerateAIFixKit(ctx context.Context, appID string) (*AIFixKit, 
 		},
 		PackageRules: pkgRules,
 	}
-	renovateBytes, _ := json.MarshalIndent(renovateCfg, "", "  ")
-	renovateStr := string(renovateBytes)
+	renovateStr := marshalCleanJSON(renovateCfg)
 
 	// 2. Build Claude Code prompt (XML-structured, grounded in live prod evidence, zero secrets/IPs)
 	claudePrompt := buildClaudeCodePrompt(a, gitRepo, gitCommit, servedDirs, targets, eolRuntimes, highLic, postureFindings, vexSkipped)
@@ -500,4 +511,242 @@ func suggestPermissiveAlternative(pkgName, license string) string {
 	default:
 		return fmt.Sprintf("Replace %s dependency with a permissive (MIT / Apache-2.0 / BSD) alternative or document legal sign-off.", license)
 	}
+}
+
+// GenerateOrgRenovatePreset builds a shared organization-wide Mend Renovate config preset
+// (served at GET /api/v1/renovate-preset.json) so any repository can inherit live fleet P0 CVE pins,
+// high-risk license blocks, and EOL runtime upgrade priorities via:
+//
+//	"extends": ["https://karon.internal:8080/api/v1/renovate-preset.json"]
+func (s *Store) GenerateOrgRenovatePreset(ctx context.Context, teamFilter string, allowedTeams []string) (*RenovateConfig, string, error) {
+	teamAllowed := func(team string) bool {
+		if teamFilter != "" && !strings.EqualFold(strings.TrimSpace(team), strings.TrimSpace(teamFilter)) {
+			return false
+		}
+		if len(allowedTeams) == 0 {
+			return true
+		}
+		for _, a := range allowedTeams {
+			if strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(team)) {
+				return true
+			}
+		}
+		return false
+	}
+
+	vulns, err := s.ListVulnerabilities(ctx, "", "", "")
+	if err != nil {
+		return nil, "", err
+	}
+	activeVEX, _ := s.ActiveVEXMap(ctx)
+	licSummary, _ := s.GetLicenseSummary(ctx, "high")
+	legacyProcs, _ := s.ListLegacyRadar(ctx)
+
+	type orgCVEPin struct {
+		Package    string
+		Datasource string
+		Fixed      string
+		Severity   string
+		IsKEV      bool
+		CVEs       map[string]bool
+		Apps       map[string]bool
+	}
+	p0Pins := map[string]*orgCVEPin{}
+	highMedPkgs := map[string]bool{}
+	highMedNotes := []string{}
+	seenHMNote := map[string]bool{}
+
+	for _, v := range vulns {
+		for _, br := range v.BlastRadius {
+			if !teamAllowed(br.Team) {
+				continue
+			}
+			if st, ok := activeVEX[v.ID+"|"+br.AppID]; ok && st.IsSuppressing() {
+				continue
+			}
+			sev := strings.ToUpper(v.Severity)
+			if v.IsKEV || sev == "CRITICAL" {
+				key := br.Ecosystem + "|" + br.PackageName
+				pin := p0Pins[key]
+				if pin == nil {
+					pin = &orgCVEPin{
+						Package:    br.PackageName,
+						Datasource: renovateDatasource(br.Ecosystem),
+						Fixed:      br.FixedVersion,
+						Severity:   sev,
+						IsKEV:      v.IsKEV,
+						CVEs:       map[string]bool{},
+						Apps:       map[string]bool{},
+					}
+					p0Pins[key] = pin
+				}
+				if v.IsKEV {
+					pin.IsKEV = true
+				}
+				if br.FixedVersion != "" && (pin.Fixed == "" || br.FixedVersion > pin.Fixed) {
+					pin.Fixed = br.FixedVersion
+				}
+				pin.CVEs[v.ID] = true
+				pin.Apps[br.AppName] = true
+			} else {
+				highMedPkgs[br.PackageName] = true
+				nk := br.PackageName + "|" + v.ID
+				if !seenHMNote[nk] {
+					seenHMNote[nk] = true
+					highMedNotes = append(highMedNotes, fmt.Sprintf("- `%s` -> `%s` fixes %s (%s)",
+						br.PackageName, firstNonEmpty(br.FixedVersion, "latest"), v.ID, sev))
+				}
+			}
+		}
+	}
+
+	boolFalse := false
+	rules := []RenovatePackageRule{}
+
+	// 1. Fleet-wide P0 CISA KEV & Critical CVE pins (sorted deterministically)
+	p0Keys := make([]string, 0, len(p0Pins))
+	for k := range p0Pins {
+		p0Keys = append(p0Keys, k)
+	}
+	sort.Strings(p0Keys)
+	for _, k := range p0Keys {
+		pin := p0Pins[k]
+		cveList := make([]string, 0, len(pin.CVEs))
+		for id := range pin.CVEs {
+			cveList = append(cveList, id)
+		}
+		sort.Strings(cveList)
+		appList := make([]string, 0, len(pin.Apps))
+		for name := range pin.Apps {
+			appList = append(appList, name)
+		}
+		sort.Strings(appList)
+		labels := []string{"security", "karon-org-p0"}
+		if pin.IsKEV {
+			labels = append(labels, "cisa-kev")
+		}
+		rule := RenovatePackageRule{
+			Description:       fmt.Sprintf("Org P0 Security Pin: %s (%s)", pin.Package, strings.Join(cveList, ", ")),
+			MatchPackageNames: []string{pin.Package},
+			Labels:            labels,
+			PRPriority:        100,
+			Schedule:          []string{"at any time"},
+			Automerge:         &boolFalse,
+			PRBodyNotes: []string{
+				fmt.Sprintf("Karon Live Fleet Alert: %s detected across %d production service(s): %s.",
+					strings.Join(cveList, ", "), len(appList), strings.Join(appList, ", ")),
+			},
+		}
+		if pin.Datasource != "" {
+			rule.MatchDatasources = []string{pin.Datasource}
+		}
+		if pin.Fixed != "" {
+			rule.AllowedVersions = ">=" + pin.Fixed
+		}
+		rules = append(rules, rule)
+	}
+
+	// 2. Grouped High/Medium security fixes across fleet
+	if len(highMedPkgs) > 0 {
+		pkgs := make([]string, 0, len(highMedPkgs))
+		for p := range highMedPkgs {
+			pkgs = append(pkgs, p)
+		}
+		sort.Strings(pkgs)
+		sort.Strings(highMedNotes)
+		if len(highMedNotes) > 25 {
+			highMedNotes = highMedNotes[:25]
+		}
+		rules = append(rules, RenovatePackageRule{
+			Description:       "Karon Fleet Security Upgrades (High/Medium CVEs active in production)",
+			MatchPackageNames: pkgs,
+			GroupName:         "karon-org-security-upgrades",
+			Labels:            []string{"security", "karon-cve"},
+			PRPriority:        50,
+			Schedule:          []string{"before 9am on monday"},
+			PRBodyNotes:       highMedNotes,
+		})
+	}
+
+	// 3. Org-Wide High-Risk License Guardrails (AGPL/BSL/SSPL)
+	if licSummary != nil {
+		seenLicPkg := map[string]bool{}
+		for _, f := range licSummary.Findings {
+			if !teamAllowed(f.Team) || f.Risk != "high" || f.PackageName == "" {
+				continue
+			}
+			key := f.Ecosystem + "|" + f.PackageName
+			if seenLicPkg[key] {
+				continue
+			}
+			seenLicPkg[key] = true
+			rule := RenovatePackageRule{
+				Description:       fmt.Sprintf("Org Legal Guardrail: %s (%s) — replace instead of auto-bumping", f.PackageName, f.License),
+				MatchPackageNames: []string{f.PackageName},
+				Enabled:           &boolFalse,
+				Labels:            []string{"license-risk", "legal-review"},
+				PRBodyNotes: []string{
+					fmt.Sprintf("Blocked org-wide by Karon License Governance (%s). %s", f.License, suggestPermissiveAlternative(f.PackageName, f.License)),
+				},
+			}
+			if ds := renovateDatasource(f.Ecosystem); ds != "" {
+				rule.MatchDatasources = []string{ds}
+			}
+			rules = append(rules, rule)
+		}
+	}
+
+	// 4. Org-Wide EOL Runtime Modernization rule
+	eolSet := map[string]bool{}
+	eolNotes := []string{}
+	for _, p := range legacyProcs {
+		if p.EOLStatus != "eol" {
+			continue
+		}
+		k := p.Runtime + " " + p.RuntimeVersion
+		if eolSet[k] {
+			continue
+		}
+		eolSet[k] = true
+		eolNotes = append(eolNotes, fmt.Sprintf("%s %s (EOL %s) -> upgrade to %s",
+			p.Runtime, p.RuntimeVersion, p.EOLDate, firstNonEmpty(p.LatestCycle, "current LTS")))
+	}
+	if len(eolNotes) > 0 {
+		sort.Strings(eolNotes)
+		rules = append(rules, RenovatePackageRule{
+			Description:      "Karon Org EOL Runtime Modernization — prioritize base images & language toolchains",
+			MatchDatasources: []string{"docker", "java-version", "node-version", "python-version", "dotnet-sdk"},
+			GroupName:        "karon-org-eol-modernization",
+			Labels:           []string{"modernization", "karon-eol"},
+			PRPriority:       80,
+			PRBodyNotes:      eolNotes,
+		})
+	}
+
+	// 5. Routine weekly noise reduction
+	rules = append(rules, RenovatePackageRule{
+		Description: "Batch routine non-security minor/patch updates weekly to minimize PR fatigue",
+		GroupName:   "routine-weekly-dependencies",
+		Schedule:    []string{"on monday before 7am"},
+		PRPriority:  10,
+	})
+
+	scopeDesc := "organization-wide fleet"
+	if teamFilter != "" {
+		scopeDesc = "team " + teamFilter
+	}
+	cfg := RenovateConfig{
+		Schema:              "https://docs.renovatebot.com/renovate-schema.json",
+		Description:         fmt.Sprintf("Karon Live Runtime Mend Renovate Preset (%s) — extend via \"extends\": [\"https://<karon-host>/api/v1/renovate-preset.json\"]", scopeDesc),
+		Extends:             []string{"config:recommended", ":dependencyDashboard"},
+		Labels:              []string{"dependencies", "karon-org-preset"},
+		DependencyDashboard: true,
+		PRConcurrentLimit:   5,
+		VulnerabilityAlerts: map[string]any{
+			"enabled": true,
+			"labels":  []string{"security", "karon-cve"},
+		},
+		PackageRules: rules,
+	}
+	return &cfg, marshalCleanJSON(cfg), nil
 }

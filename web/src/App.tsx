@@ -242,7 +242,7 @@ export default function App() {
 
   const appVersion = (
     overview?.server_version ||
-    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.8.0')
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.9.0')
   ).replace(/^v/, '');
 
   if (view.kind === 'home') {

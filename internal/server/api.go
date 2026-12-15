@@ -69,19 +69,23 @@ func sanitizeDownloadFilename(raw string) string {
 	return out
 }
 
-// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, policy rules, RBAC, and operational integrations.
+// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, policy rules, RBAC, mTLS, SIEM audit logging, and operational integrations.
 type ServerOptions struct {
-	APIKey       string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
-	ReadAPIKey   string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
-	CORSOrigin   string              // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
-	WebDir       string              // Optional directory containing built frontend SPA assets
-	PolicyFile   string              // Optional YAML file overriding built-in runtime governance policy rules
-	RBACFile     string              // Optional YAML file defining Google SSO RBAC roles & team scopes
-	WebhookURL   string              // Optional Slack / MS Teams webhook URL for alerts & executive digests
-	ServiceNow   ServiceNowConfig    // Optional live ServiceNow REST credentials (zero creds required for preview)
-	SyncCooldown time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
-	Advisor      *RemediationAdvisor // Optional remediation & AI modernization advisor
-	Auth         *AuthManager        // Optional Google OAuth2/OIDC SSO manager (nil/disabled preserves demo mode)
+	APIKey           string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
+	ReadAPIKey       string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
+	CORSOrigin       string              // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
+	WebDir           string              // Optional directory containing built frontend SPA assets
+	PolicyFile       string              // Optional YAML file overriding built-in runtime governance policy rules
+	RBACFile         string              // Optional YAML file defining Google SSO RBAC roles & team scopes
+	WebhookURL       string              // Optional Slack / MS Teams webhook URL for alerts & executive digests
+	ServiceNow       ServiceNowConfig    // Optional live ServiceNow REST credentials (zero creds required for preview)
+	AuditLogPath     string              // Optional append-only SHA-256 hash-chained JSONL SIEM audit log file path
+	RequireAgentMTLS bool                // Require a verified mTLS client certificate on agent ingest & CI gate endpoints
+	TLSEnabled       bool                // True when karon-server is serving HTTPS
+	MTLSEnabled      bool                // True when karon-server has a client CA pool configured for mTLS
+	SyncCooldown     time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
+	Advisor          *RemediationAdvisor // Optional remediation & AI modernization advisor
+	Auth             *AuthManager        // Optional Google OAuth2/OIDC SSO manager (nil/disabled preserves demo mode)
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -91,6 +95,7 @@ type Server struct {
 	advisor           *RemediationAdvisor
 	auth              *AuthManager
 	rbac              *RBACEngine
+	audit             *AuditLogger
 	policyRules       []PolicyRule
 	policySource      string
 	webhookURL        string
@@ -100,6 +105,9 @@ type Server struct {
 	corsOrigin        string
 	webDir            string
 	absWebDir         string
+	requireAgentMTLS  bool
+	tlsEnabled        bool
+	mtlsEnabled       bool
 	syncCooldown      time.Duration
 	syncMu            sync.Mutex
 	lastManualSync    time.Time
@@ -115,7 +123,7 @@ func NewServer(store *Store, enricher *CVEEnricher, apiKey, webDir string) *Serv
 	})
 }
 
-// NewServerWithOptions constructs a production-hardened Server with explicit auth, CORS, and rate-limit policies.
+// NewServerWithOptions constructs a production-hardened Server with explicit auth, CORS, mTLS, audit logging, and rate-limit policies.
 func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOptions) *Server {
 	cooldown := opts.SyncCooldown
 	if cooldown == 0 {
@@ -137,26 +145,43 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 	}
 	policyRules, policySource := LoadPolicyRules(opts.PolicyFile)
 	rbacEngine := LoadRBAC(opts.RBACFile)
+	auditLog, err := NewAuditLogger(opts.AuditLogPath)
+	if err != nil {
+		log.Printf("[karon-server] audit log file init warning (%s): %v — falling back to in-memory ring buffer", opts.AuditLogPath, err)
+		auditLog, _ = NewAuditLogger("")
+	}
 	s := &Server{
-		store:        store,
-		enricher:     enricher,
-		advisor:      advisor,
-		auth:         authMgr,
-		rbac:         rbacEngine,
-		policyRules:  policyRules,
-		policySource: policySource,
-		webhookURL:   strings.TrimSpace(opts.WebhookURL),
-		serviceNow:   opts.ServiceNow,
-		apiKey:       opts.APIKey,
-		readAPIKey:   opts.ReadAPIKey,
-		corsOrigin:   strings.TrimSpace(opts.CORSOrigin),
-		webDir:       opts.WebDir,
-		absWebDir:    absWeb,
-		syncCooldown: cooldown,
-		mux:          http.NewServeMux(),
+		store:            store,
+		enricher:         enricher,
+		advisor:          advisor,
+		auth:             authMgr,
+		rbac:             rbacEngine,
+		audit:            auditLog,
+		policyRules:      policyRules,
+		policySource:     policySource,
+		webhookURL:       strings.TrimSpace(opts.WebhookURL),
+		serviceNow:       opts.ServiceNow,
+		apiKey:           opts.APIKey,
+		readAPIKey:       opts.ReadAPIKey,
+		corsOrigin:       strings.TrimSpace(opts.CORSOrigin),
+		webDir:           opts.WebDir,
+		absWebDir:        absWeb,
+		requireAgentMTLS: opts.RequireAgentMTLS,
+		tlsEnabled:       opts.TLSEnabled,
+		mtlsEnabled:      opts.MTLSEnabled,
+		syncCooldown:     cooldown,
+		mux:              http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
+}
+
+// Close releases optional server resources such as the append-only SIEM audit log handle.
+func (s *Server) Close() error {
+	if s.audit != nil {
+		return s.audit.Close()
+	}
+	return nil
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +237,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/backstage", s.withReadAuth(s.handleGetAppBackstage))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/renovate", s.withReadAuth(s.handleGetAppRenovate))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/ai-prompts", s.withReadAuth(s.handleGetAppAIPrompts))
+	s.mux.HandleFunc("GET /api/v1/renovate-preset.json", s.withReadAuth(s.handleOrgRenovatePreset))
+	s.mux.HandleFunc("POST /api/v1/mcp", s.withReadAuth(s.handleMCP))
+	s.mux.HandleFunc("GET /api/v1/audit", s.withReadAuth(s.handleListAudit))
 	s.mux.HandleFunc("GET /api/v1/search", s.withReadAuth(s.handleGlobalSearch))
 	s.mux.HandleFunc("GET /api/v1/licenses", s.withReadAuth(s.handleListLicenses))
 	s.mux.HandleFunc("GET /api/v1/scorecards", s.withReadAuth(s.handleScorecards))
@@ -295,6 +323,19 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+func (s *Server) requestActor(r *http.Request) string {
+	if cn, ok := verifiedClientCertIdentity(r); ok {
+		return "mtls:" + cn
+	}
+	if u := s.auth.CurrentUser(r); u != nil && u.Email != "" {
+		return u.Email
+	}
+	if r != nil && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		return "api-token"
+	}
+	return "demo-user"
+}
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "ok",
@@ -302,6 +343,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"db_backend":         s.store.Dialect(),
 		"sso_enabled":        s.auth.Enabled(),
 		"ai_remediation_llm": s.advisor.Enabled(),
+		"tls_enabled":        s.tlsEnabled,
+		"mtls_enabled":       s.mtlsEnabled,
+		"audit_log_file":     s.audit.FileEnabled(),
+		"mcp_enabled":        true,
 		"time":               time.Now().UTC().Format(time.RFC3339),
 		"cve":                s.enricher.Status(),
 	})
@@ -358,7 +403,28 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
+	certCN, certOK := verifiedClientCertIdentity(r)
+	if s.requireAgentMTLS && !certOK {
+		s.audit.Record(AuditEvent{
+			Action:   "auth.denied",
+			Actor:    "anonymous-agent",
+			SourceIP: requestSourceIP(r),
+			Target:   "POST /api/v1/snapshots",
+			Status:   "denied",
+			Details:  map[string]any{"reason": "missing_or_unverified_mtls_client_cert"},
+		})
+		writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for agent ingestion")
+		return
+	}
 	if !validBearerToken(r.Header.Get("Authorization"), s.apiKey) {
+		s.audit.Record(AuditEvent{
+			Action:   "auth.denied",
+			Actor:    firstNonEmpty(certCN, "anonymous-agent"),
+			SourceIP: requestSourceIP(r),
+			Target:   "POST /api/v1/snapshots",
+			Status:   "denied",
+			Details:  map[string]any{"reason": "invalid_api_key"},
+		})
 		writeError(w, http.StatusUnauthorized, "invalid api key")
 		return
 	}
@@ -410,6 +476,25 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ingestedSnapshots.Add(1)
+	ingestActor := snap.AgentID
+	if certOK {
+		ingestActor = "mtls:" + certCN
+	}
+	s.audit.Record(AuditEvent{
+		Action:   "snapshot.ingested",
+		Actor:    ingestActor,
+		Role:     "agent",
+		SourceIP: requestSourceIP(r),
+		Target:   appID,
+		Status:   "ok",
+		Details: map[string]any{
+			"agent_id":   snap.AgentID,
+			"hostname":   snap.Host.Hostname,
+			"processes":  len(snap.Processes),
+			"components": len(snap.SBOM.Components),
+			"mtls":       certOK,
+		},
+	})
 
 	log.Printf("[karon-server] ingested snapshot agent=%s app=%s host=%s procs=%d components=%d",
 		snap.AgentID, appID, snap.Host.Hostname, len(snap.Processes), len(snap.SBOM.Components))
@@ -613,6 +698,63 @@ func (s *Server) handleGetAppAIPrompts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, kit)
 }
 
+func (s *Server) handleOrgRenovatePreset(w http.ResponseWriter, r *http.Request) {
+	acc := s.accessContext(r)
+	team := strings.TrimSpace(r.URL.Query().Get("team"))
+	if team != "" && !acc.CanAccessTeam(team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits exporting another team's Renovate preset")
+		return
+	}
+	_, rawJSON, err := s.store.GenerateOrgRenovatePreset(r.Context(), team, acc.AllowedTeams)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	if r.URL.Query().Get("download") == "1" {
+		w.Header().Set("Content-Disposition", `attachment; filename="renovate-preset.json"`)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(rawJSON + "\n"))
+}
+
+func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
+	acc := s.accessContext(r)
+	if acc.RBACEnabled && acc.Role != "admin" && acc.Role != "security_auditor" {
+		s.audit.Record(AuditEvent{
+			Action:   "auth.denied",
+			Actor:    s.requestActor(r),
+			Role:     acc.Role,
+			SourceIP: requestSourceIP(r),
+			Target:   "GET /api/v1/audit",
+			Status:   "denied",
+		})
+		writeError(w, http.StatusForbidden, "audit log requires admin or security_auditor RBAC role")
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	actionFilter := q.Get("action")
+	if strings.EqualFold(q.Get("format"), "jsonl") || strings.EqualFold(q.Get("format"), "ndjson") {
+		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		if q.Get("download") == "1" {
+			w.Header().Set("Content-Disposition", `attachment; filename="karon-audit.jsonl"`)
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = s.audit.WriteJSONL(w, actionFilter, limit)
+		return
+	}
+	events := s.audit.List(actionFilter, limit, false)
+	chainOK := VerifyAuditChain(s.audit.List("", defaultAuditRingCapacity, true)) == nil
+	writeJSON(w, http.StatusOK, map[string]any{
+		"file_sink_enabled": s.audit.FileEnabled(),
+		"chain_verified":    chainOK,
+		"total_events":      len(events),
+		"events":            events,
+	})
+}
+
 func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.store.GlobalSearch(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
@@ -672,6 +814,11 @@ func (s *Server) handleEvaluatePolicies(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleEvaluateCandidateSnapshot(w http.ResponseWriter, r *http.Request) {
+	certCN, certOK := verifiedClientCertIdentity(r)
+	if s.requireAgentMTLS && !certOK {
+		writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for CI policy evaluation")
+		return
+	}
 	if s.apiKey != "" && !validBearerToken(r.Header.Get("Authorization"), s.apiKey) &&
 		!(s.readAPIKey != "" && validBearerToken(r.Header.Get("Authorization"), s.readAPIKey)) {
 		writeError(w, http.StatusUnauthorized, "invalid api key")
@@ -691,6 +838,15 @@ func (s *Server) handleEvaluateCandidateSnapshot(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit.Record(AuditEvent{
+		Action:   "policy.ci_gate_evaluated",
+		Actor:    firstNonEmpty(certCN, s.requestActor(r)),
+		Role:     "ci-gate",
+		SourceIP: requestSourceIP(r),
+		Target:   snap.App.Name,
+		Status:   strings.ToLower(rep.OverallStatus),
+		Details:  map[string]any{"violations": rep.TotalViolations, "fail_on": rep.FailOnThreshold},
+	})
 	writeJSON(w, http.StatusOK, rep)
 }
 
@@ -782,6 +938,15 @@ func (s *Server) handleUpsertVEX(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.audit.Record(AuditEvent{
+		Action:   "vex.upserted",
+		Actor:    firstNonEmpty(saved.Author, s.requestActor(r)),
+		Role:     acc.Role,
+		SourceIP: requestSourceIP(r),
+		Target:   saved.CVEID + "@" + saved.AppID,
+		Status:   "ok",
+		Details:  map[string]any{"vex_status": saved.Status, "justification": saved.Justification, "expires_at": saved.ExpiresAt},
+	})
 	writeJSON(w, http.StatusOK, saved)
 }
 
@@ -815,6 +980,14 @@ func (s *Server) handleDeleteVEX(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit.Record(AuditEvent{
+		Action:   "vex.deleted",
+		Actor:    s.requestActor(r),
+		Role:     acc.Role,
+		SourceIP: requestSourceIP(r),
+		Target:   fmt.Sprintf("vex:%d", id),
+		Status:   "ok",
+	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -847,6 +1020,19 @@ func (s *Server) handleSlackDigest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSendSlackDigest(w http.ResponseWriter, r *http.Request) {
 	digest, err := s.store.SendSlackDigest(r.Context(), s.webhookURL)
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	s.audit.Record(AuditEvent{
+		Action:   "slack.digest_sent",
+		Actor:    s.requestActor(r),
+		Role:     s.accessContext(r).Role,
+		SourceIP: requestSourceIP(r),
+		Target:   "slack-webhook",
+		Status:   status,
+		Details:  map[string]any{"sent": digest != nil && digest.Sent},
+	})
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, digest)
 		return
@@ -865,6 +1051,18 @@ func (s *Server) handleServiceNowPreview(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleServiceNowSync(w http.ResponseWriter, r *http.Request) {
 	res, err := s.store.PushServiceNow(r.Context(), s.serviceNow)
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	s.audit.Record(AuditEvent{
+		Action:   "servicenow.synced",
+		Actor:    s.requestActor(r),
+		Role:     s.accessContext(r).Role,
+		SourceIP: requestSourceIP(r),
+		Target:   firstNonEmpty(s.serviceNow.InstanceURL, "servicenow-preview"),
+		Status:   status,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, res)
 		return

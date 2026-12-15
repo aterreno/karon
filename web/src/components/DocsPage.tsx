@@ -30,6 +30,7 @@ const CATEGORIES: DocGuide['category'][] = [
   'Start Here',
   'Deployment Playbooks',
   'Enterprise & Legacy',
+  'Integrations & Automation',
   'Operations & Security',
 ];
 
@@ -145,7 +146,7 @@ export function DocsPage({ slug, version, onSelectGuide, onGoHome, onLaunchDemo 
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter guides (Helm, IIS, SSO...)"
+                placeholder="Filter guides (Helm, DX, Slack, MCP, mTLS...)"
                 className="w-full rounded-lg border border-slate-800 bg-slate-900/90 py-2 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
               />
             </div>

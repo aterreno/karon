@@ -155,6 +155,21 @@ ssh readonly@sles10-host 'KARON_APP_NAME=legacy-erp KARON_ENV=prod sh -s -- --dr
   | curl -fsSL -X POST -H "Content-Type: application/json" --data-binary @- \\
     https://karon.internal:8080/api/v1/snapshots`,
   },
+  {
+    id: 'ai-mcp',
+    label: 'AI / MCP & Renovate',
+    cmd: `# 1. Connect Claude Code directly to Karon's read-only live production MCP server (7 tools, RBAC-scoped):
+claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
+  --header "Authorization: Bearer \${KARON_READ_API_KEY}"
+
+# 2. Extend Karon's Org-Wide Mend Renovate preset from ANY repo's renovate.json:
+#    { "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+#      "extends": ["https://karon.internal:8080/api/v1/renovate-preset.json"] }
+curl -fsS https://karon.internal:8080/api/v1/renovate-preset.json | jq '.packageRules | length'
+
+# 3. Block vulnerable / AGPL / EOL builds in CI before deploy (exits code 2 on violation):
+karon-agent --scan-image="dir:." --server=https://karon.internal:8080 --app=order-api --policy-fail-on=high`,
+  },
 ];
 
 export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
@@ -170,13 +185,14 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
     legacy: 'linux-legacy',
     mainframe: 'enterprise-mainframe',
     enterprise: 'enterprise-mainframe',
+    'ai-mcp': 'integrations-renovate-ai-mcp',
   };
 
   const activeSnippet = QUICKSTART_TABS.find((t) => t.id === qsTab) || QUICKSTART_TABS[0];
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '0.8.0'
+    '0.9.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -218,6 +234,12 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
               className="inline-flex items-center gap-1.5 text-cyan-300 transition hover:text-cyan-200"
             >
               <BookOpen className="h-3.5 w-3.5" /> Engineering Docs
+            </button>
+            <button
+              onClick={() => openDocs('integrations-renovate-ai-mcp')}
+              className="transition hover:text-white"
+            >
+              Integrations &amp; MCP
             </button>
             <a href="#quickstart" className="transition hover:text-white">
               Quick Start
@@ -308,13 +330,13 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
 
               <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500">
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Single static Go binary
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Single static zero-CGO binary
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" /> CycloneDX 1.5 SBOMs
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> CycloneDX 1.5 · OpenVEX · MCP Server
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Syft · Grype · OSV.dev · CISA KEV
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Renovate · Claude · Copilot · Slack · ServiceNow · DX
                 </span>
               </div>
             </div>
@@ -410,16 +432,94 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 text-rose-300">
                   <ShieldAlert className="h-5 w-5" />
                 </div>
-                <h3 className="mt-4 text-base font-semibold text-white">CISA KEV, EPSS &amp; Compliance Packs</h3>
+                <h3 className="mt-4 text-base font-semibold text-white">CISA KEV, Attack Paths &amp; Automated AI Fixes</h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Joins every live component PURL with <strong className="text-slate-200">OSV.dev</strong>,{' '}
+                  Joins live PURLs with <strong className="text-slate-200">OSV.dev</strong>,{' '}
                   <strong className="text-slate-200">Grype</strong>, <strong className="text-rose-300">CISA KEV</strong>,{' '}
                   <strong className="text-slate-200">OpenVEX</strong> &amp; <strong className="text-emerald-300">SPDX License Risk</strong>{' '}
-                  — plus <strong className="text-slate-200">Live Attack-Path Graphs</strong>, Runtime Hardening,{' '}
-                  <strong className="text-slate-200">Mend Renovate &amp; Claude/Copilot Fix Kits</strong>, Slack &amp; ServiceNow sync, RBAC, and{' '}
+                  — then closes the loop via <strong className="text-fuchsia-300">Org-Wide Mend Renovate Presets</strong>,{' '}
+                  <strong className="text-cyan-300">Built-In MCP Server (Claude Code &amp; Copilot)</strong>, Slack, ServiceNow, DX, and{' '}
                   <strong className="text-slate-200">DORA / PCI-DSS 4.0</strong> boardroom packs.
                 </p>
               </div>
+            </div>
+
+            {/* 4-Pillar End-to-End Platform Capabilities */}
+            <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                {
+                  badge: '01 · DISCOVER',
+                  color: 'text-amber-300',
+                  title: 'Live Runtime Archaeology',
+                  items: [
+                    'Top 10 languages + COBOL, CICS, IIS & SPA bundles',
+                    'Exact served folders, artifact age & Shadow IT',
+                    'K8s, Cloud Serverless, VMware, AIX & IBM Z',
+                    'Git commit provenance & listening-port exposure',
+                  ],
+                  tab: 'legacy',
+                },
+                {
+                  badge: '02 · PRIORITIZE',
+                  color: 'text-rose-300',
+                  title: 'Risk & Attack-Path Graph',
+                  items: [
+                    'OSV.dev + Anchore Grype + CISA KEV + EPSS',
+                    'Live Service Topology & Tier-1 attack paths',
+                    'Passive hardening audit (root, JDWP, secrets)',
+                    'TLS cert expiry radar, SPDX licenses & OpenVEX',
+                  ],
+                  tab: 'topology',
+                },
+                {
+                  badge: '03 · FIX FAST',
+                  color: 'text-fuchsia-300',
+                  title: 'Renovate, AI & MCP Server',
+                  items: [
+                    'Org-wide & per-app Mend Renovate presets',
+                    'Read-only MCP server (HTTP + stdio) for IDEs',
+                    'Sanitized Claude Code & GitHub Copilot prompts',
+                    'Pre-deploy CI image gate (karon-agent --scan-image)',
+                  ],
+                  tab: 'integrations',
+                },
+                {
+                  badge: '04 · GOVERN',
+                  color: 'text-emerald-300',
+                  title: 'Enterprise Stack Ready',
+                  items: [
+                    'Slack real-time KEV alerts & weekly digests',
+                    'ServiceNow CMDB (cmdb_ci_appl) & P0 incidents',
+                    'DX (getdx.com) scorecards & Backstage YAML',
+                    'Google SSO + RBAC, mTLS & SHA-256 SIEM audit',
+                  ],
+                  tab: 'scorecards',
+                },
+              ].map((pillar) => (
+                <div
+                  key={pillar.badge}
+                  className="flex flex-col justify-between rounded-2xl border border-slate-800/90 bg-slate-950/70 p-5"
+                >
+                  <div>
+                    <div className={`font-mono text-[11px] font-bold tracking-wider ${pillar.color}`}>{pillar.badge}</div>
+                    <h3 className="mt-2 text-sm font-bold text-white">{pillar.title}</h3>
+                    <ul className="mt-3 space-y-1.5 text-xs text-slate-400">
+                      {pillar.items.map((it) => (
+                        <li key={it} className="flex items-start gap-1.5">
+                          <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-400" />
+                          <span>{it}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <button
+                    onClick={() => onLaunchDemo(pillar.tab)}
+                    className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-indigo-400 transition hover:text-indigo-300"
+                  >
+                    Explore in Live Console <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         </section>
@@ -549,23 +649,23 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
             {[
               {
                 metric: '<10 MiB RAM',
-                label: 'Bounded Production Footprint',
-                detail: '0.00% idle CPU, GOMAXPROCS(1), nice 19, and hardened systemd CPUQuota=10% / MemoryMax=128M.',
+                label: 'Bounded Agent Footprint',
+                detail: '0.00% idle CPU, GOMAXPROCS(1), nice 19, bounded caches, and hardened systemd CPUQuota=10% / MemoryMax=128M.',
+              },
+              {
+                metric: '1,000+ snaps/sec',
+                label: 'Verified Fleet Capacity',
+                detail: 'Benchmarked at ~1,004 parallel snaps/sec on single SQLite node (30k+ hosts @ 5m cadence), PostgreSQL HA & 5 Go fuzz targets.',
+              },
+              {
+                metric: 'mTLS + SIEM Audit',
+                label: 'Zero-Trust & Tamper-Evident',
+                detail: 'X.509 client-cert agent auth, Google SSO + YAML RBAC, CSP/HSTS headers, and SHA-256 hash-chained JSONL SIEM audit stream.',
               },
               {
                 metric: '100% Read-Only',
-                label: 'Secret-Redacted Inspection',
-                detail: 'Never mutates files or signals workloads. Scrubs passwords, tokens & DB URLs before leaving the host.',
-              },
-              {
-                metric: 'Zero-Agent Mode',
-                label: 'ESXi · z/OS · Serverless',
-                detail: 'Agentless read-only APIs for VMware vCenter/ESXi, IBM z/OSMF, AWS Lambda, GCP & Azure Functions.',
-              },
-              {
-                metric: 'Air-Gap Ready',
-                label: 'Enterprise Auth & Metrics',
-                detail: 'Single static binary, mTLS corporate PKI, Prometheus /metrics, CISA KEV & Slack/Teams webhooks.',
+                label: 'Secret-Redacted & MCP-Safe',
+                detail: 'Never mutates files or signals workloads. Scrubs passwords/tokens on-host and strips IPs/cmdlines before MCP or AI prompts.',
               },
             ].map((g) => (
               <div key={g.label} className="rounded-xl border border-slate-800/90 bg-slate-900/50 p-4">
@@ -597,7 +697,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                 onClick={() => openDocs('getting-started')}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-2.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-950/55"
               >
-                Browse All 7 Guides <ArrowRight className="h-3.5 w-3.5" />
+                Browse All {DOC_GUIDES.length} Guides <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
 

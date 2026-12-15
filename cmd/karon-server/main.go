@@ -58,6 +58,12 @@ func main() {
 		webhookURL        = flag.String("webhook-url", os.Getenv("KARON_WEBHOOK_URL"), "Optional Slack/Teams/JSON webhook URL for new CRITICAL & CISA KEV alerts")
 		policyFile        = flag.String("policy-file", os.Getenv("KARON_POLICY_FILE"), "Optional YAML file defining custom runtime governance policy rules")
 		rbacFile          = flag.String("rbac-file", os.Getenv("KARON_RBAC_FILE"), "Optional YAML file mapping Google SSO users/domains to RBAC roles & teams")
+		auditLog          = flag.String("audit-log", os.Getenv("KARON_AUDIT_LOG"), "Optional path for append-only SHA-256 hash-chained JSONL SIEM audit log")
+		tlsCert           = flag.String("tls-cert", os.Getenv("KARON_TLS_CERT"), "Optional server TLS certificate PEM path (enables HTTPS)")
+		tlsKey            = flag.String("tls-key", os.Getenv("KARON_TLS_KEY"), "Optional server TLS private key PEM path (enables HTTPS)")
+		tlsClientCA       = flag.String("tls-client-ca", os.Getenv("KARON_TLS_CLIENT_CA"), "Optional CA certificate PEM path to verify agent mTLS client certificates")
+		mtlsRequireAgent  = flag.Bool("mtls-require-agent", os.Getenv("KARON_MTLS_REQUIRE_AGENT") == "true" || os.Getenv("KARON_MTLS_REQUIRE_AGENT") == "1", "Require a valid mTLS client certificate on agent ingest & CI gate endpoints")
+		mcpStdio          = flag.Bool("mcp-stdio", false, "Run read-only Model Context Protocol (MCP) JSON-RPC server over stdin/stdout and exit")
 		digestInterval    = flag.Duration("digest-interval", envDuration("KARON_DIGEST_INTERVAL", 0), "Optional scheduled Slack executive digest interval (e.g. 168h for weekly; 0 disabled)")
 		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
 		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
@@ -154,14 +160,32 @@ func main() {
 		DemoMode:       *seedDemo,
 	})
 
+	tlsSettings := server.ServerTLSConfig{
+		CertFile:        *tlsCert,
+		KeyFile:         *tlsKey,
+		ClientCAFile:    *tlsClientCA,
+		RequireAgentTLS: *mtlsRequireAgent,
+	}
+	tlsCfg, err := server.BuildServerTLSConfig(tlsSettings)
+	if err != nil {
+		log.Fatalf("karon-server: tls config error: %v", err)
+	}
+	if tlsSettings.RequireAgentTLS && !tlsSettings.MTLSEnabled() {
+		log.Fatalf("karon-server: --mtls-require-agent requires --tls-cert, --tls-key, and --tls-client-ca")
+	}
+
 	srv := server.NewServerWithOptions(store, enricher, server.ServerOptions{
-		APIKey:     *apiKey,
-		ReadAPIKey: *readAPIKey,
-		CORSOrigin: *corsOrigin,
-		WebDir:     *webDir,
-		PolicyFile: *policyFile,
-		RBACFile:   *rbacFile,
-		WebhookURL: *webhookURL,
+		APIKey:           *apiKey,
+		ReadAPIKey:       *readAPIKey,
+		CORSOrigin:       *corsOrigin,
+		WebDir:           *webDir,
+		PolicyFile:       *policyFile,
+		RBACFile:         *rbacFile,
+		WebhookURL:       *webhookURL,
+		AuditLogPath:     *auditLog,
+		RequireAgentMTLS: tlsSettings.RequireAgentTLS,
+		TLSEnabled:       tlsSettings.Enabled(),
+		MTLSEnabled:      tlsSettings.MTLSEnabled(),
 		ServiceNow: server.ServiceNowConfig{
 			InstanceURL: os.Getenv("KARON_SERVICENOW_INSTANCE"),
 			Username:    os.Getenv("KARON_SERVICENOW_USER"),
@@ -170,9 +194,18 @@ func main() {
 		Advisor: advisor,
 		Auth:    authMgr,
 	})
+	defer srv.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// Optional stdio Model Context Protocol (MCP) mode for local/air-gapped Claude Code & Copilot
+	if *mcpStdio {
+		if err := server.RunMCPStdio(ctx, srv, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
+			log.Fatalf("karon-server --mcp-stdio: %v", err)
+		}
+		return
+	}
 
 	// Warm up Anchore Grype vulnerability DB asynchronously on startup (if installed & enabled)
 	enricher.WarmupGrypeDB(ctx)
@@ -250,21 +283,32 @@ func main() {
 	httpServer := &http.Server{
 		Addr:              *addr,
 		Handler:           srv,
+		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
-	displayURL := "http://" + *addr
+	scheme := "http"
+	if tlsSettings.Enabled() {
+		scheme = "https"
+	}
+	displayURL := scheme + "://" + *addr
 	if len(*addr) > 0 && (*addr)[0] == ':' {
-		displayURL = "http://localhost" + *addr
+		displayURL = scheme + "://localhost" + *addr
 	}
 	go func() {
-		log.Printf("[karon-server] v%s listening on %s (backend=%s, web=%q, grype=%v, ai_llm=%v, read_auth=%v, pod_ttl=%s, host_ttl=%s, snap_retention=%s)",
-			version.Normalized(), displayURL, store.Dialect(), *webDir, enricher.Status().GrypeAvailable, advisor.Enabled(), *readAPIKey != "",
+		log.Printf("[karon-server] v%s listening on %s (backend=%s, tls=%v, mtls=%v, audit_log=%v, web=%q, grype=%v, ai_llm=%v, read_auth=%v, pod_ttl=%s, host_ttl=%s, snap_retention=%s)",
+			version.Normalized(), displayURL, store.Dialect(), tlsSettings.Enabled(), tlsSettings.MTLSEnabled(), *auditLog != "", *webDir, enricher.Status().GrypeAvailable, advisor.Enabled(), *readAPIKey != "",
 			podTTL.String(), hostTTL.String(), snapshotRetention.String())
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		var err error
+		if tlsSettings.Enabled() {
+			err = httpServer.ListenAndServeTLS("", "")
+		} else {
+			err = httpServer.ListenAndServe()
+		}
+		if err != nil && err != http.ErrServerClosed {
 			log.Fatalf("karon-server: listen error: %v", err)
 		}
 	}()

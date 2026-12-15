@@ -1,34 +1,49 @@
 import { useEffect, useState } from 'react';
 import {
+  Bot,
   Check,
   Copy,
   Download,
   ExternalLink,
   FileText,
+  GitPullRequest,
   MessageSquare,
   Send,
   ServerCog,
+  ShieldCheck,
   Terminal,
 } from 'lucide-react';
 import { api } from '../api';
-import type { ServiceNowPreviewResponse, SlackDigestResponse } from '../types';
+import type { AuditLogResponse, ServiceNowPreviewResponse, SlackDigestResponse } from '../types';
 
 export function IntegrationsPage() {
   const [slack, setSlack] = useState<SlackDigestResponse | null>(null);
   const [snow, setSnow] = useState<ServiceNowPreviewResponse | null>(null);
+  const [orgPreset, setOrgPreset] = useState<Record<string, unknown> | null>(null);
+  const [auditLog, setAuditLog] = useState<AuditLogResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [slackMsg, setSlackMsg] = useState('');
   const [snowMsg, setSnowMsg] = useState('');
   const [snowTab, setSnowTab] = useState<'incidents' | 'cmdb'>('incidents');
   const [showSlackJSON, setShowSlackJSON] = useState(false);
+  const [showPresetJSON, setShowPresetJSON] = useState(false);
+  const [mcpPreview, setMcpPreview] = useState('');
+  const [mcpMode, setMcpMode] = useState<'claude' | 'copilot' | 'stdio'>('claude');
   const [copiedKey, setCopiedKey] = useState('');
 
   useEffect(() => {
     setLoading(true);
-    Promise.all([api.getSlackDigest(), api.getServiceNowPreview()])
-      .then(([sl, sn]) => {
+    Promise.all([
+      api.getSlackDigest(),
+      api.getServiceNowPreview(),
+      api.getOrgRenovatePreset().catch(() => null),
+      api.getAuditLog(12).catch(() => null),
+    ])
+      .then(([sl, sn, pr, au]) => {
         setSlack(sl);
         setSnow(sn);
+        setOrgPreset(pr);
+        setAuditLog(au);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -45,6 +60,7 @@ export function IntegrationsPage() {
       const res = await api.sendSlackDigest();
       setSlack(res);
       setSlackMsg(res.delivery_note || (res.sent ? 'Delivered to Slack!' : 'Dry-run preview ready.'));
+      api.getAuditLog(12).then(setAuditLog).catch(() => null);
     } catch (e) {
       setSlackMsg(String(e));
     }
@@ -56,8 +72,20 @@ export function IntegrationsPage() {
       const res = await api.syncServiceNow();
       setSnow(res);
       setSnowMsg(res.sync_note || 'Preview ready.');
+      api.getAuditLog(12).then(setAuditLog).catch(() => null);
     } catch (e) {
       setSnowMsg(String(e));
+    }
+  };
+
+  const handleTestMCP = async () => {
+    setMcpPreview('Querying POST /api/v1/mcp (tools/list)...');
+    try {
+      const res = await api.callMCP('tools/list');
+      setMcpPreview(JSON.stringify(res, null, 2));
+      api.getAuditLog(12).then(setAuditLog).catch(() => null);
+    } catch (e) {
+      setMcpPreview(`MCP test error: ${String(e)}`);
     }
   };
 
@@ -67,8 +95,45 @@ karon-agent --scan-image="ghcr.io/your-org/order-api:\${GITHUB_SHA}" \\
   --app="order-api" --env="prod" \\
   --policy-fail-on=high`;
 
+  const orgPresetSnippet = `{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "https://karon.internal:8080/api/v1/renovate-preset.json"
+  ]
+}`;
+
+  const mcpSnippets: Record<'claude' | 'copilot' | 'stdio', string> = {
+    claude: `# Register Karon's read-only live runtime MCP server in Claude Code:
+claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
+  --header "Authorization: Bearer \${KARON_READ_API_KEY}"
+
+# Ask Claude Code directly:
+# "Use karon_search_blast_radius to check CVE-2021-44228 and call karon_get_fix_kit for warehouse-erp-legacy::prod"`,
+    copilot: `// .vscode/mcp.json (GitHub Copilot Agent Mode & VS Code MCP)
+{
+  "servers": {
+    "karon-runtime-atlas": {
+      "type": "http",
+      "url": "https://karon.internal:8080/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer \${input:karon_read_token}"
+      }
+    }
+  }
+}`,
+    stdio: `// Air-gapped / local stdio MCP server (reads directly from SQLite or PostgreSQL, zero open port):
+{
+  "mcpServers": {
+    "karon": {
+      "command": "/usr/local/bin/karon-server",
+      "args": ["--mcp-stdio", "--db=/var/lib/karon/karon.db"]
+    }
+  }
+}`,
+  };
+
   if (loading) {
-    return <div className="py-12 text-center text-sm text-slate-400">Loading Slack, ServiceNow &amp; CI integrations...</div>;
+    return <div className="py-12 text-center text-sm text-slate-400">Loading Slack, ServiceNow, Renovate, MCP &amp; SIEM integrations...</div>;
   }
 
   const slackJSON = JSON.stringify(slack?.slack_payload || {}, null, 2);
@@ -77,6 +142,7 @@ karon-agent --scan-image="ghcr.io/your-org/order-api:\${GITHUB_SHA}" \\
     null,
     2
   );
+  const presetJSON = JSON.stringify(orgPreset || {}, null, 2);
 
   return (
     <div className="space-y-6">
@@ -109,6 +175,134 @@ karon-agent --scan-image="ghcr.io/your-org/order-api:\${GITHUB_SHA}" \\
             <Download className="h-3.5 w-3.5" /> Download HTML
           </a>
         </div>
+      </div>
+
+      {/* Read-Only MCP Server for Claude Code & GitHub Copilot */}
+      <div className="rounded-xl border border-fuchsia-500/35 bg-slate-900/60 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Bot className="mt-0.5 h-5 w-5 shrink-0 text-fuchsia-400" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-white">
+                  Read-Only MCP Server for Claude Code &amp; GitHub Copilot
+                </h3>
+                <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
+                  7 Live Tools · HTTP + Stdio
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                Connect Claude Code, GitHub Copilot (VS Code), or Cursor directly to{' '}
+                <code className="text-slate-300">POST /api/v1/mcp</code> (or air-gapped{' '}
+                <code className="text-slate-300">karon-server --mcp-stdio</code>) so AI coding agents can query live
+                CVE blast radius, EOL runtimes, attack paths, policy violations, and Mend Renovate fix kits — strictly
+                read-only, RBAC-scoped, with zero host IPs or secrets exposed.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => copy('mcp', mcpSnippets[mcpMode])}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              {copiedKey === 'mcp' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedKey === 'mcp' ? 'Copied' : 'Copy Config'}
+            </button>
+            <button
+              onClick={handleTestMCP}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500"
+            >
+              <Send className="h-3.5 w-3.5" /> Test Live tools/list
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {([
+            ['claude', 'Claude Code CLI'],
+            ['copilot', 'GitHub Copilot (.vscode/mcp.json)'],
+            ['stdio', 'Local / Air-Gapped (--mcp-stdio)'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setMcpMode(id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                mcpMode === id ? 'bg-fuchsia-600 text-white' : 'bg-slate-950 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-fuchsia-200">
+          {mcpSnippets[mcpMode]}
+        </pre>
+
+        {mcpPreview && (
+          <pre className="max-h-64 overflow-auto rounded-lg border border-fuchsia-500/30 bg-slate-950 p-3.5 font-mono text-[11px] text-emerald-300">
+            {mcpPreview}
+          </pre>
+        )}
+      </div>
+
+      {/* Org-Wide Shared Mend Renovate Preset */}
+      <div className="rounded-xl border border-indigo-500/35 bg-slate-900/60 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <GitPullRequest className="mt-0.5 h-5 w-5 shrink-0 text-indigo-400" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-white">
+                  Org-Wide Shared Mend Renovate Preset (<code className="text-indigo-300">/api/v1/renovate-preset.json</code>)
+                </h3>
+                <span className="rounded border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-indigo-200">
+                  Zero Per-Repo Maintenance
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                Point every repository&apos;s <code className="text-slate-300">renovate.json</code> at Karon&apos;s live
+                org preset so Renovate automatically inherits fleet-wide P0 CISA KEV pins (<code className="text-slate-300">prPriority: 100</code>),
+                blocks silent AGPL/BSL license bumps (<code className="text-slate-300">enabled: false</code>), skips OpenVEX waivers,
+                and batches routine updates weekly. (Per-app presets + AI prompts remain available on every Application detail page.)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowPresetJSON((v) => !v)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              {showPresetJSON ? 'Hide Live Preset' : 'Preview Live Preset JSON'}
+            </button>
+            <button
+              onClick={() => copy('org-renovate', orgPresetSnippet)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              {copiedKey === 'org-renovate' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedKey === 'org-renovate' ? 'Copied' : 'Copy extends Snippet'}
+            </button>
+            <a
+              href={api.getOrgRenovatePresetUrl(true)}
+              download="renovate-preset.json"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              <Download className="h-3.5 w-3.5" /> Download Preset
+            </a>
+          </div>
+        </div>
+
+        <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-indigo-200">
+          {orgPresetSnippet}
+        </pre>
+
+        {showPresetJSON && (
+          <pre className="max-h-72 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-emerald-300">
+            {presetJSON}
+          </pre>
+        )}
       </div>
 
       {/* Slack Weekly Executive Digest */}
@@ -243,6 +437,97 @@ karon-agent --scan-image="ghcr.io/your-org/order-api:\${GITHUB_SHA}" \\
         </pre>
       </div>
 
+      {/* Immutable SHA-256 SIEM Audit Stream & mTLS Agent Auth */}
+      <div className="rounded-xl border border-emerald-500/30 bg-slate-900/60 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-white">
+                  Tamper-Evident SIEM Audit Stream (JSONL) &amp; mTLS Agent Auth
+                </h3>
+                <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
+                  {auditLog?.chain_verified !== false ? 'SHA-256 Chain Verified' : 'RBAC Restricted'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-400">
+                Every snapshot ingest (including verified <code className="text-slate-300">mTLS CN</code>), VEX triage
+                change, MCP tool call, CI policy evaluation, and RBAC denial is hash-chained into an append-only JSONL
+                stream (<code className="text-slate-300">--audit-log=/var/log/karon/audit.jsonl</code> or{' '}
+                <code className="text-slate-300">GET /api/v1/audit?format=jsonl</code>) ready for Splunk, Datadog,
+                Microsoft Sentinel, or Elastic.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() =>
+                copy(
+                  'siem-curl',
+                  `# Stream hash-chained JSONL audit events into Splunk / Datadog / Elastic:\ncurl -fsS -H "Authorization: Bearer $KARON_READ_API_KEY" \\\n  "$KARON_SERVER_URL/api/v1/audit?format=jsonl&limit=200"`
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              {copiedKey === 'siem-curl' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedKey === 'siem-curl' ? 'Copied' : 'Copy SIEM Curl'}
+            </button>
+            <a
+              href={api.getAuditJsonlUrl(true)}
+              download="karon-audit.jsonl"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              <Download className="h-3.5 w-3.5" /> Download JSONL
+            </a>
+          </div>
+        </div>
+
+        {auditLog && auditLog.events.length > 0 ? (
+          <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/90">
+            <table className="w-full text-left font-mono text-[11px]">
+              <thead className="border-b border-slate-800 text-slate-400">
+                <tr>
+                  <th className="px-3 py-2">#</th>
+                  <th className="px-3 py-2">Action</th>
+                  <th className="px-3 py-2">Actor</th>
+                  <th className="px-3 py-2">Target</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">SHA-256 Hash</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 text-slate-300">
+                {auditLog.events.slice(0, 8).map((ev) => (
+                  <tr key={ev.seq}>
+                    <td className="px-3 py-2 text-slate-500">{ev.seq}</td>
+                    <td className="px-3 py-2 text-cyan-300">{ev.action}</td>
+                    <td className="px-3 py-2">{ev.actor}</td>
+                    <td className="px-3 py-2 text-slate-400">{ev.target || '-'}</td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] uppercase ${
+                          ev.status === 'ok'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-rose-500/15 text-rose-300'
+                        }`}
+                      >
+                        {ev.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-slate-500">{ev.entry_hash.slice(0, 14)}…</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 text-xs text-slate-400">
+            Click <strong>Test Live tools/list</strong>, <strong>Test / Send Digest</strong>, or save a VEX decision to see live SHA-256 hash-chained SIEM events appear here immediately.
+          </div>
+        )}
+      </div>
+
       {/* Pre-Deploy CI Container Image Policy Gate */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -266,42 +551,6 @@ karon-agent --scan-image="ghcr.io/your-org/order-api:\${GITHUB_SHA}" \\
         <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-emerald-300">
           {ciGateSnippet}
         </pre>
-      </div>
-
-      {/* Mend Renovate, Claude Code & GitHub Copilot Automation */}
-      <div className="rounded-xl border border-fuchsia-500/35 bg-slate-900/60 p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-fuchsia-400" />
-            <h3 className="text-sm font-bold text-white">
-              Mend Renovate (`renovate.json`) + Claude Code &amp; GitHub Copilot Fix Prompts
-            </h3>
-          </div>
-          <button
-            onClick={() =>
-              copy(
-                'renovate-api',
-                `# Pull a live production-grounded renovate.json straight into any service repo:\ncurl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/renovate" -o renovate.json\n\n# Or pipe Karon's Claude Code fix prompt directly to Claude CLI:\ncurl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/ai-prompts" | jq -r '.claude_code_prompt'`
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            {copiedKey === 'renovate-api' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-            {copiedKey === 'renovate-api' ? 'Copied' : 'Copy CLI Commands'}
-          </button>
-        </div>
-        <p className="text-xs text-slate-400">
-          Open any application in <strong className="text-slate-200">Applications → Renovate &amp; AI Fix Kit</strong> to
-          export a tailored <code className="text-slate-300">renovate.json</code> (pinning P0 CISA KEVs at{' '}
-          <code className="text-slate-300">prPriority: 100</code>, blocking silent AGPL/BSL bumps, and excluding OpenVEX{' '}
-          <code className="text-slate-300">not_affected</code> CVEs) plus copy-ready prompts for{' '}
-          <strong className="text-fuchsia-300">Claude Code</strong> and <strong className="text-cyan-300">GitHub Copilot</strong>.
-        </p>
-        <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-fuchsia-200">{`# Pull a live production-grounded renovate.json straight into any service repo:
-curl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/renovate" -o renovate.json
-
-# Or pipe Karon's Claude Code fix prompt directly into Claude Code CLI:
-curl -fsS "$KARON_SERVER_URL/api/v1/apps/warehouse-erp-legacy::prod/ai-prompts" | jq -r '.claude_code_prompt'`}</pre>
       </div>
     </div>
   );

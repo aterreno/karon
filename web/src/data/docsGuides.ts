@@ -25,7 +25,12 @@ export interface DocTable {
 
 export interface DocGuide {
   slug: string;
-  category: 'Start Here' | 'Deployment Playbooks' | 'Enterprise & Legacy' | 'Operations & Security';
+  category:
+    | 'Start Here'
+    | 'Deployment Playbooks'
+    | 'Enterprise & Legacy'
+    | 'Integrations & Automation'
+    | 'Operations & Security';
   title: string;
   shortTitle: string;
   subtitle: string;
@@ -681,50 +686,519 @@ chmod +x /usr/local/bin/karon-agent
     demoTab: 'map',
   },
   {
-    slug: 'production-ops',
-    category: 'Operations & Security',
-    title: 'Production Hardening, PostgreSQL, Google SSO, Monitoring & APIs',
-    shortTitle: 'Hardening, SSO & APIs',
+    slug: 'integrations-renovate-ai-mcp',
+    category: 'Integrations & Automation',
+    title: 'Mend Renovate, Claude Code, GitHub Copilot & Karon MCP Server',
+    shortTitle: 'Renovate, Claude & Copilot (MCP)',
     subtitle:
-      'Everything required to pass enterprise InfoSec review: PostgreSQL HA, Google Workspace OIDC SSO (preserving zero-login Demo Mode), mTLS, Prometheus metrics, Slack/Teams alerts, AI Modernization LLM, and DORA/PCI-DSS audit packs.',
+      'Turn live production discoveries directly into prioritized PRs and IDE-grounded fixes — with an Org-Wide Mend Renovate preset, per-app AI Fix Kits, a built-in read-only MCP server (HTTP + stdio), and Pre-Deploy CI Image Policy Gates.',
     readTime: '6 min',
-    audiences: ['InfoSec', 'Platform Architects', 'Compliance / Audit', 'SRE'],
+    audiences: ['Developers', 'Platform Eng', 'AppSec', 'DevEx'],
     table: {
-      title: 'Key karon-server Environment Variables',
-      headers: ['Environment Variable', 'Default', 'Purpose'],
+      title: 'How Karon Connects Production Reality to Coding Automation',
+      headers: ['Tool', 'Endpoint / Flag', 'What It Solves'],
       rows: [
-        ['KARON_DB', 'karon.db', 'SQLite file path OR PostgreSQL DSN (postgres://user:pass@host:5432/karon?sslmode=require).'],
-        ['KARON_API_KEY / KARON_READ_API_KEY', '(none)', 'Constant-time Bearer auth for agent POST /snapshots and optional read/metrics APIs.'],
-        ['KARON_GOOGLE_CLIENT_ID / SECRET', '(demo mode)', 'Enables Google Workspace OIDC SSO (/auth/google/login). Leave unset to keep zero-login Demo Mode.'],
-        ['KARON_GOOGLE_ALLOWED_DOMAINS', '(any)', 'Comma-separated Google Workspace domain allow-list (e.g. example.org).'],
-        ['KARON_WEBHOOK_URL', '(none)', 'Deduplicated Slack / MS Teams / JSON webhook alerts for new CRITICAL & CISA KEV CVEs + weekly digests.'],
-        ['KARON_DIGEST_INTERVAL', '0 (manual)', 'Optional recurring Slack Block Kit executive digest interval (e.g. 168h for weekly).'],
-        ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD', '(preview)', 'Optional live ServiceNow Table API credentials for pushing cmdb_ci_appl & P0 security incidents.'],
-        ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 7 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
-        ['KARON_RBAC_FILE', '(open/admin)', 'Optional YAML file mapping Google SSO users/domains to admin, security_auditor, or team_member roles.'],
-        ['KARON_LLM_PROVIDER / KEY / ENDPOINT', '(offline)', 'Optional gemini, openai, or air-gapped ollama LLM for executive modernization narratives.'],
-        ['KARON_POD_TTL / KARON_HOST_TTL', '2h / 72h', 'Automatic janitor pruning stale terminated K8s/Docker pods and decommissioned VMs.'],
+        [
+          'Mend Renovate (Org Preset)',
+          'GET /api/v1/renovate-preset.json',
+          'Single org-wide URL every repo extends. Pins live P0 CISA KEVs at prPriority: 100, blocks silent AGPL/BSL bumps, skips OpenVEX waivers, and batches weekly noise.',
+        ],
+        [
+          'Mend Renovate (Per-App)',
+          'GET /api/v1/apps/{id}/renovate',
+          'App-scoped renovate.json tuned to exact served directories, lockfiles, and EOL base images running for that service.',
+        ],
+        [
+          'Karon MCP Server (HTTP)',
+          'POST /api/v1/mcp',
+          'Standard JSON-RPC 2.0 MCP endpoint exposing 7 read-only tools + 3 resources directly to Claude Code, GitHub Copilot (VS Code), and Cursor — RBAC-scoped with zero secrets or IPs.',
+        ],
+        [
+          'Karon MCP Server (Stdio)',
+          'karon-server --mcp-stdio',
+          'Air-gapped local stdio MCP server reading directly from SQLite or PostgreSQL without opening an HTTP port.',
+        ],
+        [
+          'Pre-Deploy CI Image Gate',
+          'karon-agent --scan-image=...',
+          'Scans candidate Docker images or local dirs in GitHub Actions / GitLab CI against live Karon policies (exits code 2 on violation without polluting prod inventory).',
+        ],
       ],
     },
     sections: [
       {
-        id: 'postgres-ha',
-        title: '1. PostgreSQL HA Stack (Docker Compose / Kubernetes)',
+        id: 'org-renovate-preset',
+        title: '1. Roll Out Karon’s Shared Org-Wide Mend Renovate Preset',
         summary:
-          'Switch from embedded SQLite to PostgreSQL 15/16 simply by passing a postgres:// DSN in KARON_DB. All schema migrations, SHA-256 SBOM deduplication, drift timelines, and compliance SQL queries run natively via pure-Go pgx/v5.',
+          'Instead of maintaining custom Renovate rules in hundreds of repositories, point every service’s renovate.json at Karon’s live fleet preset. Whenever a new CISA KEV or AGPL license lands in production, Renovate automatically reprioritizes PRs on its next run.',
+        callout: {
+          tone: 'tip',
+          title: 'Zero PR Fatigue + Legal Safety',
+          body: 'Karon automatically sets enabled: false on AGPL/BSL/SSPL packages (preventing silent copyleft upgrades while suggesting permissive replacements like Apache PDFBox) and drops CVEs already triaged via OpenVEX not_affected/risk_accepted.',
+        },
         codeBlocks: [
           {
-            label: 'Run Karon + PostgreSQL 16 locally',
+            label: 'renovate.json (drop into any GitHub / GitLab repo)',
+            language: 'json',
+            code: `{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "https://karon.internal:8080/api/v1/renovate-preset.json"
+  ]
+}`,
+          },
+          {
+            label: 'Team-scoped preset or per-app download via CLI',
             language: 'bash',
-            code: `docker compose -f deploy/docker-compose.postgres.yml up --build`,
+            code: `# Inspect org-wide or team-specific Mend Renovate preset:
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/renovate-preset.json?team=supply-chain" -o renovate.json
+
+# Or pull a single application's tailored renovate.json:
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/renovate?download=1" -o renovate.json`,
+          },
+        ],
+      },
+      {
+        id: 'mcp-claude-copilot',
+        title: '2. Connect Claude Code & GitHub Copilot to Karon’s Read-Only MCP Server',
+        summary:
+          'Karon ships a zero-dependency, read-only Model Context Protocol (MCP) server exposing 7 live tools (karon_overview, karon_search_blast_radius, karon_get_app_context, karon_get_fix_kit, karon_get_attack_paths, karon_list_policy_violations, karon_get_team_scorecards) and 3 JSON resources.',
+        callout: {
+          tone: 'security',
+          title: 'Prompt-Safe & RBAC-Enforced',
+          body: 'MCP responses strip host IP addresses, raw process command lines, and credentials, and enforce the caller’s Google SSO / RBAC team scope + log every tool invocation to Karon’s SHA-256 SIEM audit stream.',
+        },
+        codeBlocks: [
+          {
+            label: 'Claude Code CLI — Add Karon HTTP MCP Server',
+            language: 'bash',
+            code: `claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
+  --header "Authorization: Bearer \${KARON_READ_API_KEY}"
+
+# Example prompt inside Claude Code:
+# "Use karon_get_fix_kit for warehouse-erp-legacy::prod, upgrade the vulnerable Maven artifacts,
+#  replace AGPL itextpdf with Apache PDFBox, and run mvn test."`,
+          },
+          {
+            label: '.vscode/mcp.json — GitHub Copilot Agent Mode (VS Code)',
+            language: 'json',
+            code: `{
+  "inputs": [
+    {
+      "id": "karon_read_token",
+      "type": "promptString",
+      "description": "Karon Read API Bearer Token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "karon-runtime-atlas": {
+      "type": "http",
+      "url": "https://karon.internal:8080/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer \${input:karon_read_token}"
+      }
+    }
+  }
+}`,
+          },
+          {
+            label: 'Local / Air-Gapped Stdio MCP Server (karon-server --mcp-stdio)',
+            language: 'json',
+            code: `{
+  "mcpServers": {
+    "karon": {
+      "command": "/usr/local/bin/karon-server",
+      "args": ["--mcp-stdio", "--db=/var/lib/karon/karon.db"]
+    }
+  }
+}`,
+          },
+        ],
+      },
+      {
+        id: 'ci-policy-gate',
+        title: '3. Enforce Karon Pre-Deploy Policy Gate in GitHub Actions / GitLab CI',
+        summary:
+          'Verify AI-assisted or Renovate PRs before they ever reach production. karon-agent --scan-image evaluates a container image or build folder against your central Karon Runtime Policies and exits code 2 if any HIGH/CRITICAL violation remains.',
+        codeBlocks: [
+          {
+            label: '.github/workflows/karon-policy-gate.yml',
+            language: 'yaml',
+            code: `name: Karon Pre-Deploy Policy Gate
+on: [pull_request]
+jobs:
+  runtime-policy-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install karon-agent
+        run: |
+          curl -fsSL -o /usr/local/bin/karon-agent \\
+            https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-amd64
+          chmod +x /usr/local/bin/karon-agent
+      - name: Evaluate candidate repo / image against Karon Policies
+        env:
+          KARON_API_KEY: \${{ secrets.KARON_API_KEY }}
+        run: |
+          karon-agent --scan-image="dir:." \\
+            --server="\${{ vars.KARON_SERVER_URL }}" \\
+            --app="\${{ github.event.repository.name }}" \\
+            --env="prod" \\
+            --policy-fail-on=high`,
+          },
+        ],
+      },
+    ],
+    verifyChecklist: [
+      'Confirm GET /api/v1/renovate-preset.json returns valid JSON with $schema and >= version pins.',
+      'Open Integrations → Read-Only MCP Server and click Test Live tools/list to verify all 7 tools respond.',
+      'Run karon-agent --scan-image="dir:." --dry-run locally on any repo to inspect the candidate snapshot.',
+    ],
+    demoTab: 'integrations',
+  },
+  {
+    slug: 'integrations-slack-servicenow',
+    category: 'Integrations & Automation',
+    title: 'Integrating Slack, Microsoft Teams & ServiceNow (CMDB + Incidents)',
+    shortTitle: 'Slack, Teams & ServiceNow',
+    subtitle:
+      'Wire Karon into your live incident and ITIL workflows: deduplicated real-time Slack/Teams CISA KEV alerts, scheduled Monday Block Kit executive scorecards, and live ServiceNow cmdb_ci_appl + P0 Security Incident sync.',
+    readTime: '5 min',
+    audiences: ['SRE', 'ITSM / ServiceNow Admins', 'Security Ops', 'Engineering Leadership'],
+    table: {
+      title: 'Operational Messaging & ITSM Touchpoints',
+      headers: ['Integration', 'Trigger / Schedule', 'Endpoints & Env Vars'],
+      rows: [
+        [
+          'Slack / Teams Real-Time Alerts',
+          'On every new CRITICAL or CISA KEV match (deduplicated)',
+          'KARON_WEBHOOK_URL (auto-formats Slack Block Kit or MS Teams Adaptive/MessageCard)',
+        ],
+        [
+          'Slack Weekly Executive Digest',
+          'Recurring (--digest-interval=168h) or manual POST',
+          'GET/POST /api/v1/integrations/slack/digest + KARON_WEBHOOK_URL',
+        ],
+        [
+          'ServiceNow CMDB (cmdb_ci_appl)',
+          'Dry-run preview (zero creds) or Table API push',
+          'GET /api/v1/integrations/servicenow/preview & POST /sync + KARON_SERVICENOW_*',
+        ],
+        [
+          'ServiceNow P0 Incidents',
+          'Auto-models KEVs, expired TLS certs & critical posture',
+          'Maps impact=1, urgency=1, assignment_group=<team>, short_description & remediation notes',
+        ],
+      ],
+    },
+    sections: [
+      {
+        id: 'slack-setup',
+        title: '1. Slack Real-Time Alerts & Weekly CTO Block Kit Digests',
+        summary:
+          'Create an Incoming Webhook in your Slack App (bound to #sec-alerts or #platform-hygiene) and pass it via KARON_WEBHOOK_URL. Karon automatically sends deduplicated alerts when a new CISA KEV or CRITICAL CVE hits production AND delivers a formatted weekly scorecard when KARON_DIGEST_INTERVAL is set.',
+        callout: {
+          tone: 'security',
+          title: 'SSRF-Hardened Outbound Webhooks',
+          body: 'Karon validates http/https schemes on all configured webhook and ServiceNow URLs, enforces strict 10-second outbound timeouts, and logs every delivery attempt into the SHA-256 SIEM audit stream.',
+        },
+        codeBlocks: [
+          {
+            label: 'Enable Slack real-time alerts + weekly Monday digest on karon-server',
+            language: 'bash',
+            code: `export KARON_WEBHOOK_URL="https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXX"
+export KARON_DIGEST_INTERVAL="168h"   # Every 7 days (or trigger anytime via cron/CI)
+
+./bin/karon-server --addr=:8080 --db="$KARON_DB" --web-dir=web/dist
+
+# Preview or trigger an immediate Slack Block Kit digest via API:
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '.summary_text'
+
+curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '{sent, delivery_note}'`,
+          },
+          {
+            label: 'Kubernetes Helm values snippet (Slack secret)',
+            language: 'bash',
+            code: `kubectl -n karon-system create secret generic karon-integrations \\
+  --from-literal=webhook-url="https://hooks.slack.com/services/..."
+
+# Pass KARON_WEBHOOK_URL and KARON_DIGEST_INTERVAL=168h via Deployment envFrom/env`,
+          },
+        ],
+      },
+      {
+        id: 'servicenow-setup',
+        title: '2. ServiceNow CMDB (cmdb_ci_appl) & Security Incident Sync',
+        summary:
+          'Keep your enterprise CMDB automatically aligned with what is genuinely running in production — including exact runtime versions, EOL status, and Git repo provenance — while raising structured P0 incidents for actively exploited KEVs, expired TLS certs, and exposed debug ports.',
+        bullets: [
+          'Create a dedicated least-privilege ServiceNow service account (e.g. svc_karon_sync) with Web Service Access Only enabled.',
+          'Grant write access exclusively to /api/now/table/cmdb_ci_appl and /api/now/table/incident (avoid broad admin roles).',
+          'Always test with GET /api/v1/integrations/servicenow/preview first — works with zero credentials so CAB / ITSM leads can review every exact field before enabling live writes.',
+        ],
+        codeBlocks: [
+          {
+            label: 'Configure live ServiceNow Table API credentials & run sync',
+            language: 'bash',
+            code: `export KARON_SERVICENOW_INSTANCE="https://your-org.service-now.com"
+export KARON_SERVICENOW_USER="svc_karon_sync"
+export KARON_SERVICENOW_PASSWORD="\${SNOW_SERVICE_PASSWORD}"
+
+# 1. Inspect exact CMDB CIs and Incident tickets before writing (zero mutation):
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | \\
+  jq '{live_connected, cmdb_count: (.cmdb_records|length), incident_count: (.incidents|length)}'
+
+# 2. Push CMDB updates & P0 Security Incidents to ServiceNow:
+curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/integrations/servicenow/sync" | jq '{synced_count, sync_note}'`,
+          },
+        ],
+      },
+    ],
+    verifyChecklist: [
+      'Open Integrations in the Karon Console and inspect both the Slack Block Kit JSON and ServiceNow Incident/CMDB tabs.',
+      'Click Test / Send Digest to confirm delivery into your Slack test channel and verify the event appears in /api/v1/audit.',
+      'Confirm ServiceNow preview lists accurate assignment_group (team) mappings before setting KARON_SERVICENOW_* credentials.',
+    ],
+    demoTab: 'integrations',
+  },
+  {
+    slug: 'integrations-dx-backstage-siem',
+    category: 'Integrations & Automation',
+    title: 'Integrating DX (getdx.com), Backstage, Prometheus & SIEM (Splunk / Datadog)',
+    shortTitle: 'DX, Backstage, Metrics & SIEM',
+    subtitle:
+      'Feed live production hygiene grades into DX (getdx.com) scorecards, auto-generate Backstage catalog-info.yaml entities, scrape 20+ Prometheus gauges into Grafana, and stream tamper-evident SHA-256 JSONL audit logs into Splunk, Datadog, or Sentinel.',
+    readTime: '6 min',
+    audiences: ['DevEx / Platform Eng', 'SRE / Observability', 'SOC / SIEM Engineers'],
+    table: {
+      title: 'Engineering Intelligence, Observability & SIEM Feeds',
+      headers: ['Platform', 'Karon Endpoint / Format', 'Key Signals Exported'],
+      rows: [
+        [
+          'DX (getdx.com)',
+          'GET /api/v1/scorecards (dx_catalog_preview) + /export/inventory.csv',
+          'Service owner_team, hygiene score (0-100), grade (A-F), EOL count, KEV count, provenance coverage %, 30-day burn-down.',
+        ],
+        [
+          'Spotify Backstage',
+          'GET /api/v1/apps/{id}/backstage (catalog-info.yaml)',
+          'Standard backstage.io/v1alpha1 Component with owner, lifecycle, karon.io/* annotations, and Git provenance links.',
+        ],
+        [
+          'Prometheus / Grafana',
+          'GET /metrics (OpenMetrics / Prometheus text)',
+          '20+ live gauges: karon_org_hygiene_score, karon_kev_vulnerabilities_total, karon_attack_paths_total, karon_tls_certs_expired_total, karon_high_risk_licenses_total.',
+        ],
+        [
+          'Splunk / Datadog / Elastic',
+          'GET /api/v1/audit?format=jsonl OR --audit-log=<file>',
+          'SHA-256 hash-chained JSONL SIEM events for snapshot ingests (with mTLS CN), VEX decisions, MCP tool calls, CI gates & auth denials.',
+        ],
+      ],
+    },
+    sections: [
+      {
+        id: 'dx-integration',
+        title: '1. Sync Live Runtime Scorecards & Service Catalog into DX (getdx.com)',
+        summary:
+          'DX (getdx.com) combines developer experience surveys with real software catalog and scorecard signals. Karon exposes a native dx_catalog_preview payload inside GET /api/v1/scorecards so a lightweight scheduled GitHub Action or CronJob can keep DX Entities & Custom Metrics continuously grounded in live production reality.',
+        codeBlocks: [
+          {
+            label: 'Push Karon service hygiene & runtime properties to DX Web API',
+            language: 'bash',
+            code: `# 1. Inspect Karon's DX-ready entity & scorecard payload:
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/scorecards" | jq '{org_score, org_grade, sample_entity: .dx_catalog_preview[0]}'
+
+# 2. Example nightly sync script pushing live Karon properties into DX Entities API:
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/scorecards" | \\
+jq -c '.dx_catalog_preview[]' | while read -r entity; do
+  curl -fsS -X POST "https://api.getdx.com/entities.upsert" \\
+    -H "Authorization: Bearer \${DX_WEB_API_TOKEN}" \\
+    -H "Content-Type: application/json" \\
+    -d "$entity"
+done`,
+          },
+        ],
+      },
+      {
+        id: 'backstage-integration',
+        title: '2. Auto-Register Discovered Services in Backstage',
+        summary:
+          'Eliminate stale catalog-info.yaml files for legacy monoliths and forgotten VMs. Export valid Backstage Component descriptors directly from Karon’s live runtime inventory.',
+        codeBlocks: [
+          {
+            label: 'Download Backstage catalog-info.yaml for any live service',
+            language: 'bash',
+            code: `curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/apps/order-fulfilment-api::prod/backstage" -o catalog-info.yaml
+
+cat catalog-info.yaml`,
+          },
+        ],
+      },
+      {
+        id: 'prometheus-grafana',
+        title: '3. Prometheus Scrape & Alertmanager Rules (Grafana Ready)',
+        summary:
+          'Point Prometheus at /metrics (authenticated with your Read API token) to graph 30-day hygiene burn-down and page SRE/AppSec on new KEVs, expired TLS certs, or new Tier-1 attack paths.',
+        codeBlocks: [
+          {
+            label: 'prometheus.yml scrape config + alert rules',
+            language: 'yaml',
+            code: `# prometheus.yml
+scrape_configs:
+  - job_name: karon
+    scrape_interval: 60s
+    metrics_path: /metrics
+    authorization:
+      credentials_file: /etc/prometheus/secrets/karon_read_api_key
+    static_configs:
+      - targets: ['karon-server.karon-system.svc:8080']
+
+# karon-alerts.yml
+groups:
+  - name: karon-runtime-security
+    rules:
+      - alert: KaronActiveCISAKEV
+        expr: karon_kev_vulnerabilities_total > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} CISA KEV vulnerability(ies) running in production"
+      - alert: KaronExpiredTLSCert
+        expr: karon_tls_certs_expired_total > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} live TLS certificate(s) expired in production"
+      - alert: KaronTier1AttackPath
+        expr: karon_attack_paths_total > 0
+        for: 15m
+        labels: { severity: high }
+        annotations:
+          summary: "{{ $value }} blast-radius attack path(s) to Tier-1 services detected"`,
+          },
+        ],
+      },
+      {
+        id: 'siem-audit-stream',
+        title: '4. Stream Hash-Chained JSONL Audit Logs to Splunk / Datadog / Elastic',
+        summary:
+          'Pass --audit-log=/var/log/karon/audit.jsonl on karon-server to write append-only, SHA-256 hash-chained JSONL lines for Fluent Bit, Datadog Agent, or Splunk Universal Forwarder — or pull directly via GET /api/v1/audit?format=jsonl.',
+        codeBlocks: [
+          {
+            label: 'Enable file sink + Fluent Bit / Splunk / Datadog ingestion',
+            language: 'bash',
+            code: `# 1. Run karon-server with immutable JSONL SIEM audit file:
+./bin/karon-server --addr=:8443 --db="$KARON_DB" \\
+  --audit-log="/var/log/karon/audit.jsonl" \\
+  --tls-cert=/etc/karon/tls/server.crt --tls-key=/etc/karon/tls/server.key \\
+  --tls-client-ca=/etc/karon/tls/agent-ca.pem --mtls-require-agent
+
+# 2. Or pull NDJSON directly from API (requires admin or security_auditor RBAC role):
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8443/api/v1/audit?format=jsonl&limit=500"`,
+          },
+        ],
+      },
+    ],
+    verifyChecklist: [
+      'Confirm GET /api/v1/scorecards includes dx_catalog_preview entities matching your engineering teams.',
+      'Confirm Prometheus scrapes karon_org_hygiene_score and karon_attack_paths_total cleanly from /metrics.',
+      'Confirm GET /api/v1/audit returns chain_verified: true and /api/v1/audit?format=jsonl streams valid NDJSON.',
+    ],
+    demoTab: 'scorecards',
+  },
+  {
+    slug: 'production-ops',
+    category: 'Operations & Security',
+    title: 'Production Hardening, mTLS, PostgreSQL, Google SSO, Benchmarks & APIs',
+    shortTitle: 'Hardening, mTLS, SSO & APIs',
+    subtitle:
+      'Everything required to pass enterprise InfoSec review: PostgreSQL HA, Mutual TLS (mTLS) client-cert agent auth, Google Workspace OIDC SSO + YAML RBAC, SHA-256 SIEM audit logging, verified fleet benchmarks, and fuzz-tested parsers.',
+    readTime: '7 min',
+    audiences: ['InfoSec', 'Platform Architects', 'Compliance / Audit', 'SRE'],
+    table: {
+      title: 'Key karon-server Environment Variables & Hardening Flags',
+      headers: ['Environment Variable', 'Default', 'Purpose'],
+      rows: [
+        ['KARON_DB', 'karon.db', 'SQLite file path OR PostgreSQL DSN (postgres://user:pass@host:5432/karon?sslmode=require).'],
+        ['KARON_API_KEY / KARON_READ_API_KEY', '(none)', 'Constant-time Bearer auth for agent POST /snapshots and read APIs, /metrics, /api/v1/mcp & /audit.'],
+        ['KARON_TLS_CERT / KARON_TLS_KEY', '(HTTP)', 'Enables native TLS 1.2+/1.3 HTTPS serving with HSTS, CSP & Permissions-Policy headers.'],
+        ['KARON_TLS_CLIENT_CA / KARON_MTLS_REQUIRE_AGENT', '(off)', 'Verifies X.509 client certificates on agent ingest & CI gate endpoints and audits client CN.'],
+        ['KARON_AUDIT_LOG', '(in-memory)', 'Append-only SHA-256 hash-chained JSONL SIEM audit file (0600) + GET /api/v1/audit?format=jsonl.'],
+        ['KARON_GOOGLE_CLIENT_ID / SECRET', '(demo mode)', 'Enables Google Workspace OIDC SSO (/auth/google/login). Leave unset to keep zero-login Demo Mode.'],
+        ['KARON_GOOGLE_ALLOWED_DOMAINS', '(any)', 'Comma-separated Google Workspace domain allow-list (e.g. example.org).'],
+        ['KARON_WEBHOOK_URL / KARON_DIGEST_INTERVAL', '(none)', 'Slack / MS Teams real-time CRITICAL/KEV alerts + scheduled weekly Block Kit executive digests (e.g. 168h).'],
+        ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD', '(preview)', 'Optional live ServiceNow Table API credentials for pushing cmdb_ci_appl & P0 security incidents.'],
+        ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 7 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
+        ['KARON_RBAC_FILE', '(open/admin)', 'Optional YAML file mapping Google SSO users/domains to admin, security_auditor, or team_member roles.'],
+        ['KARON_LLM_PROVIDER / KEY / ENDPOINT', '(offline)', 'Optional gemini, openai, or air-gapped ollama LLM for executive modernization narratives.'],
+        ['KARON_POD_TTL / KARON_HOST_TTL', '2h / 72h', 'Automatic janitor pruning stale pods, hosts, orphaned service edges, findings, and expired snapshots.'],
+      ],
+    },
+    sections: [
+      {
+        id: 'mtls-agent-auth',
+        title: '1. Zero-Trust Mutual TLS (mTLS) Agent Authentication',
+        summary:
+          'Eliminate static shared API keys on bare-metal and VM fleets by authenticating every karon-agent with an X.509 client certificate signed by your internal corporate PKI. Browsers and /healthz probes still connect cleanly over HTTPS while agent ingestion strictly enforces verified client certs.',
+        codeBlocks: [
+          {
+            label: 'Server-side mTLS + agent-side client certificate setup',
+            language: 'bash',
+            code: `# 1. Start karon-server with TLS + mandatory agent mTLS + SHA-256 SIEM audit log:
+./bin/karon-server --addr=:8443 --db="$KARON_DB" --web-dir=web/dist \\
+  --tls-cert=/etc/karon/tls/server.crt \\
+  --tls-key=/etc/karon/tls/server.key \\
+  --tls-client-ca=/etc/karon/tls/corporate-agent-ca.pem \\
+  --mtls-require-agent \\
+  --audit-log=/var/log/karon/audit.jsonl
+
+# 2. Configure karon-agent on VMs / bare metal with client keypair (or via /etc/karon/agent.yaml tls: block):
+KARON_CA_CERT=/etc/karon/tls/corporate-root-ca.pem \\
+KARON_CLIENT_CERT=/etc/karon/tls/agent-host01.crt \\
+KARON_CLIENT_KEY=/etc/karon/tls/agent-host01.key \\
+karon-agent --server=https://karon.internal:8443 --app=core-erp --env=prod`,
+          },
+        ],
+      },
+      {
+        id: 'postgres-ha',
+        title: '2. PostgreSQL HA Stack & Measured Fleet Capacity',
+        summary:
+          'Switch from embedded SQLite to PostgreSQL 15/16 simply by passing a postgres:// DSN in KARON_DB. All schema migrations, SHA-256 SBOM deduplication, throttled daily metrics rollups, and compliance SQL queries run natively via pure-Go pgx/v5.',
+        callout: {
+          tone: 'tip',
+          title: 'Verified Benchmark Capacity & Fuzz-Tested Parsers',
+          body: 'Measured on Apple Silicon (go test -bench=. ./internal/server): ~1,004 parallel snapshots/sec (0.99 ms/op) on a single zero-CGO SQLite node (comfortably sustaining 30,000+ hosts at 5-min intervals), 4.7 ms overview query on a 100-host/3,000-component fleet, and 0.60 ms org Renovate preset generation. All 5 SBOM/ELF/redaction parsers pass native Go fuzz testing (make fuzz) with zero panics.',
+        },
+        codeBlocks: [
+          {
+            label: 'Run Karon + PostgreSQL 16 locally & verify benchmarks / fuzzers',
+            language: 'bash',
+            code: `docker compose -f deploy/docker-compose.postgres.yml up --build
+
+# Run native Go parser fuzzers & fleet load benchmarks locally:
+make fuzz
+make bench`,
           },
         ],
       },
       {
         id: 'google-sso',
-        title: '2. Enable Google Workspace SSO (OIDC) While Keeping Demo Mode',
+        title: '3. Enable Google Workspace SSO (OIDC) & YAML RBAC',
         summary:
-          'Create an OAuth 2.0 Web Client in Google Cloud Console with authorized redirect URI https://<your-karon-host>/auth/google/callback. Sessions are stored in HMAC-SHA256 signed HttpOnly cookies (zero database session table overhead).',
+          'Create an OAuth 2.0 Web Client in Google Cloud Console with authorized redirect URI https://<your-karon-host>/auth/google/callback. Sessions are stored in HMAC-SHA256 signed HttpOnly cookies (zero database session table overhead), and KARON_RBAC_FILE scopes engineers strictly to their own teams across every REST, VEX, Renovate, and MCP endpoint.',
         callout: {
           tone: 'tip',
           title: 'Demo Mode Stays Instant',
@@ -732,13 +1206,14 @@ chmod +x /usr/local/bin/karon-agent
         },
         codeBlocks: [
           {
-            label: 'Google SSO configuration on karon-server',
+            label: 'Google SSO + RBAC configuration on karon-server',
             language: 'bash',
             code: `export KARON_GOOGLE_CLIENT_ID="123456.apps.googleusercontent.com"
 export KARON_GOOGLE_CLIENT_SECRET="GOCSPX-..."
 export KARON_GOOGLE_REDIRECT_URL="https://karon.example.org/auth/google/callback"
 export KARON_GOOGLE_ALLOWED_DOMAINS="example.org"
 export KARON_SESSION_SECRET="$(openssl rand -hex 32)"
+export KARON_RBAC_FILE="/etc/karon/rbac.yaml"
 
 ./bin/karon-server --addr=:8080 --db="$KARON_DB" --web-dir=web/dist`,
           },
@@ -746,60 +1221,47 @@ export KARON_SESSION_SECRET="$(openssl rand -hex 32)"
       },
       {
         id: 'prometheus-compliance',
-        title: '3. Prometheus Metrics, Compliance Audit Packs & AI Playbooks',
+        title: '4. Complete REST, Compliance, Renovate, MCP & Audit API Reference',
         summary:
-          'Scrape /metrics directly into Prometheus/Grafana and automate DORA, PCI-DSS 4.0, ISO 27001:2022, and NIS2 evidence exports from CI or GRC pipelines.',
+          'Automate DORA, PCI-DSS 4.0, ISO 27001:2022, NIS2 evidence packs, zero-day blast radius briefs, Org Renovate presets, MCP tool queries, and SIEM audit pulls directly from CI or GRC pipelines.',
         codeBlocks: [
           {
-            label: 'Key Prometheus metrics & REST API automation',
+            label: 'Core Production REST & Automation Recipes',
             language: 'bash',
-            code: `# 1. Prometheus scrape metrics (KEV, Exploitable, EOL, Expiring/Expired TLS Certs):
+            code: `# 1. Prometheus metrics & SHA-256 tamper-evident EU DORA / PCI-DSS 4.0 compliance audit packs:
 curl -fsS https://karon.internal:8080/metrics | grep '^karon_'
+curl -fsS "https://karon.internal:8080/api/v1/compliance?framework=dora" | jq '{score_percent, sha256_digest}'
 
-# 2. Download tamper-evident SHA-256 EU DORA or PCI-DSS 4.0 compliance audit pack:
-curl -fsS "https://karon.internal:8080/api/v1/compliance?framework=dora" | jq '{score_percent, sha256_digest, failed_controls}'
-curl -fsS "https://karon.internal:8080/api/v1/compliance?framework=pci-dss" > pci-audit-evidence.json
-
-# 3. Query highest-priority exploitable CVEs (CISA KEV + EPSS >= 10% + reachable):
+# 2. Highest-priority exploitable CVEs (CISA KEV + EPSS >= 10%) & Zero-Day Incident Brief:
 curl -fsS "https://karon.internal:8080/api/v1/vulnerabilities?severity=EXPLOITABLE" | jq '.[].id'
-
-# 4. Generate grounded P0/P1/P2 AI Modernization Brief for an application:
-curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/remediation" | jq -r '.markdown_report'
-
-# 5. Export executive inventory CSV:
-curl -fsS "https://karon.internal:8080/api/v1/export/inventory.csv" -o karon-inventory.csv
-
-# 6. Enforce Runtime Policy-as-Code gate in CI/CD (exits non-zero if any HIGH/CRITICAL rule fails):
-curl -fsS "https://karon.internal:8080/api/v1/policies/evaluate?fail_on=high" | jq -e '.overall_status == "PASS"'
-
-# 7. Query Open-Source License Risk (AGPL / GPL / BSL / SSPL), Team Scorecards & Backstage YAML:
-curl -fsS "https://karon.internal:8080/api/v1/licenses?risk=high" | jq '.findings'
-curl -fsS "https://karon.internal:8080/api/v1/scorecards" | jq '{org_score, org_grade, teams}'
-curl -fsS "https://karon.internal:8080/api/v1/apps/order-fulfilment-api::prod/backstage" > catalog-info.yaml
-
-# 8. Zero-Day Global Blast Radius Search & Instant Markdown Incident Brief:
 curl -fsS "https://karon.internal:8080/api/v1/search?q=CVE-2021-44228" | jq -r '.incident_brief_markdown'
 
-# 9. Pre-Deploy CI Container Image Gate (exits code 2 on KEV / AGPL / EOL / critical posture violation):
+# 3. Runtime Policy-as-Code gate (fleet or pre-deploy CI candidate image):
+curl -fsS "https://karon.internal:8080/api/v1/policies/evaluate?fail_on=high" | jq -e '.overall_status == "PASS"'
 karon-agent --scan-image="ghcr.io/your-org/app:v1.2" --server="https://karon.internal:8080" --policy-fail-on=high
 
-# 10. Export OpenVEX v0.2.0 triage statements, CTO Boardroom HTML Briefing, Slack Digest & ServiceNow Preview:
+# 4. Org-wide & per-app Mend Renovate presets + Claude Code / GitHub Copilot prompts:
+curl -fsS "https://karon.internal:8080/api/v1/renovate-preset.json" -o renovate-preset.json
+curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/ai-prompts" | jq -r '.claude_code_prompt'
+
+# 5. Live MCP JSON-RPC query & SHA-256 hash-chained SIEM audit stream:
+curl -fsS -X POST -H "Content-Type: application/json" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "https://karon.internal:8080/api/v1/mcp" | jq '.result.tools[].name'
+curl -fsS "https://karon.internal:8080/api/v1/audit?format=jsonl&limit=100"
+
+# 6. OpenVEX v0.2.0 export, Boardroom PDF/HTML Briefing, Slack Digest & ServiceNow Preview:
 curl -fsS "https://karon.internal:8080/api/v1/vex?format=openvex" -o karon-openvex.json
 curl -fsS "https://karon.internal:8080/api/v1/briefing?format=html" -o karon-boardroom-briefing.html
 curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '{sent, delivery_note}'
-curl -fsS "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | jq '{cmdb: (.cmdb_records|length), incidents: (.incidents|length)}'
-
-# 11. Pull production-grounded Mend Renovate config & Claude Code / GitHub Copilot fix prompts:
-curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/renovate" -o renovate.json
-curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/ai-prompts" | jq -r '.claude_code_prompt'`,
+curl -fsS "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | jq '{cmdb: (.cmdb_records|length), incidents: (.incidents|length)}'`,
           },
         ],
       },
     ],
     verifyChecklist: [
+      'Confirm /api/v1/health reports tls_enabled: true, mtls_enabled: true, audit_log_file: true, and mcp_enabled: true.',
       'Confirm /api/v1/auth/me returns sso_enabled: true once Google OAuth env vars are configured.',
-      'Verify TLS certificates, high-risk licenses, and org hygiene score export cleanly in /metrics.',
-      'Test /api/v1/policies/evaluate?fail_on=high in CI and download a Signed Evidence (.json) compliance pack.',
+      'Run make fuzz && make bench to verify parser resilience and local throughput before scaling out.',
     ],
     demoTab: 'compliance',
   },

@@ -129,6 +129,9 @@ curl -fsS "http://127.0.0.1:${PORT}/api/v1/search?q=lodash" >"$TMP_DIR/search.js
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/backstage" >"$TMP_DIR/backstage.yaml"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/renovate" >"$TMP_DIR/renovate.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/ai-prompts" >"$TMP_DIR/ai-prompts.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/renovate-preset.json" >"$TMP_DIR/org-renovate-preset.json"
+curl -fsS -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "http://127.0.0.1:${PORT}/api/v1/mcp" >"$TMP_DIR/mcp-tools.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/audit?format=jsonl" >"$TMP_DIR/audit.jsonl"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/topology" >"$TMP_DIR/topology.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/posture" >"$TMP_DIR/posture.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/vex?format=openvex" >"$TMP_DIR/openvex.json"
@@ -159,6 +162,9 @@ const search = JSON.parse(fs.readFileSync(tmpDir + "/search.json", "utf8"));
 const backstage = fs.readFileSync(tmpDir + "/backstage.yaml", "utf8");
 const renovate = JSON.parse(fs.readFileSync(tmpDir + "/renovate.json", "utf8"));
 const aiPrompts = JSON.parse(fs.readFileSync(tmpDir + "/ai-prompts.json", "utf8"));
+const orgPreset = JSON.parse(fs.readFileSync(tmpDir + "/org-renovate-preset.json", "utf8"));
+const mcpTools = JSON.parse(fs.readFileSync(tmpDir + "/mcp-tools.json", "utf8"));
+const auditJsonl = fs.readFileSync(tmpDir + "/audit.jsonl", "utf8");
 const topology = JSON.parse(fs.readFileSync(tmpDir + "/topology.json", "utf8"));
 const posture = JSON.parse(fs.readFileSync(tmpDir + "/posture.json", "utf8"));
 const openvex = JSON.parse(fs.readFileSync(tmpDir + "/openvex.json", "utf8"));
@@ -182,6 +188,9 @@ assert(search.total_hits >= 1 && search.incident_brief_markdown.includes("lodash
 assert(backstage.includes("apiVersion: backstage.io/v1alpha1") && backstage.includes("name: demo-node-api"), "invalid Backstage YAML export");
 assert(renovate["$schema"] && Array.isArray(renovate.packageRules), "invalid renovate.json export");
 assert(aiPrompts.claude_code_prompt && aiPrompts.copilot_prompt && aiPrompts.renovate_json, "invalid ai-prompts export");
+assert(orgPreset["$schema"] && Array.isArray(orgPreset.packageRules), "invalid org renovate-preset.json export");
+assert(mcpTools.result && Array.isArray(mcpTools.result.tools) && mcpTools.result.tools.length === 7, "invalid MCP tools/list response");
+assert(auditJsonl.includes("snapshot.ingested") && auditJsonl.includes("entry_hash"), "invalid SHA-256 SIEM audit JSONL export");
 assert(Array.isArray(topology.nodes) && Array.isArray(topology.attack_paths), "invalid /api/v1/topology response");
 assert(typeof posture.total_findings === "number", "invalid /api/v1/posture response");
 assert(openvex["@context"] === "https://openvex.dev/ns/v0.2.0", "invalid OpenVEX export");

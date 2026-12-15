@@ -67,7 +67,7 @@ const appsList = [
 ];
 
 const overviewPayload = {
-  server_version: '0.8.0',
+  server_version: '0.9.0',
   total_apps: 3,
   total_hosts: 3,
   total_processes: 3,
@@ -617,6 +617,45 @@ beforeEach(() => {
         });
       }
       if (url.includes('/api/v1/overview')) return ok(overviewPayload);
+      if (url.includes('/api/v1/renovate-preset.json')) {
+        return ok({
+          $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+          extends: ['config:recommended'],
+          packageRules: [{ description: 'Org P0 Security Pin', prPriority: 100 }],
+        });
+      }
+      if (url.includes('/api/v1/mcp')) {
+        return ok({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            tools: [
+              { name: 'karon_overview', description: 'Fleet overview' },
+              { name: 'karon_search_blast_radius', description: 'Blast radius search' },
+            ],
+          },
+        });
+      }
+      if (url.includes('/api/v1/audit')) {
+        return ok({
+          file_sink_enabled: true,
+          chain_verified: true,
+          total_events: 1,
+          events: [
+            {
+              seq: 1,
+              timestamp: '2026-12-15T11:00:00Z',
+              action: 'snapshot.ingested',
+              actor: 'mtls:prod-agent-01',
+              role: 'agent',
+              target: 'order-fulfilment-api::prod',
+              status: 'ok',
+              prev_hash: '0000',
+              entry_hash: 'abcdef1234567890abcdef1234567890',
+            },
+          ],
+        });
+      }
       if (url.includes('/ai-prompts')) {
         return ok({
           app_id: 'partner-portal-spa::prod',
@@ -759,7 +798,7 @@ describe('End-to-End Karon UI Flows', () => {
     window.history.pushState({}, '', '/');
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/v0\.8\.0 · Apache-2\.0/)).toBeInTheDocument();
+      expect(screen.getByText(/v0\.9\.0 · Apache-2\.0/)).toBeInTheDocument();
     });
 
     for (const label of [
@@ -1101,6 +1140,35 @@ describe('End-to-End Karon UI Flows', () => {
     fireEvent.change(roleSelect, { target: { value: 'security_auditor' } });
     await waitFor(() => {
       expect((roleSelect as HTMLSelectElement).value).toBe('security_auditor');
+    });
+  });
+
+  it('exercises v0.9.0 MCP Server, Org Renovate Preset, SIEM Audit Log & 3rd-Party Integration Docs Hub', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // 1. Open Integrations tab and test live MCP tools/list + Org Renovate Preset + SIEM Audit table
+    fireEvent.click(screen.getAllByText('Slack & ServiceNow')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Read-Only MCP Server for Claude Code/i)).toBeInTheDocument();
+      expect(screen.getByText(/Org-Wide Shared Mend Renovate Preset/i)).toBeInTheDocument();
+      expect(screen.getByText(/SHA-256 Chain Verified/i)).toBeInTheDocument();
+      expect(screen.getByText('mtls:prod-agent-01')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Test Live tools/list'));
+    await waitFor(() => {
+      expect(screen.getByText(/karon_search_blast_radius/)).toBeInTheDocument();
+    });
+
+    // 2. Navigate to 3rd-Party Integration Guides in Engineering Docs Hub
+    window.history.pushState({}, '', '/docs/integrations-dx-backstage-siem');
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/Integrating DX \(getdx\.com\), Backstage, Prometheus/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Renovate, Claude & Copilot \(MCP\)/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Slack, Teams & ServiceNow/i).length).toBeGreaterThan(0);
     });
   });
 });

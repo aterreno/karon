@@ -114,7 +114,15 @@ flowchart LR
   - **Production-Grounded Mend Renovate Configs** (`GET /api/v1/apps/{id}/renovate`): Generates drop-in `renovate.json` per service pinning P0 CISA KEV fixes at `prPriority: 100`, blocking silent upgrades on unapproved `AGPL`/`BSL` licenses, flagging EOL runtimes, and excluding OpenVEX `not_affected` noise.
   - **Claude Code & GitHub Copilot Fix Prompts** (`GET /api/v1/apps/{id}/ai-prompts`): Zero-secret, zero-IP production-grounded prompts for **Claude Code** (XML-structured `<context>`/`<tasks>`/`<constraints>`/`<verification>`) and **GitHub Copilot** (`@workspace` PR prompt) covering CVEs, EOL runtimes, high-risk license replacements, and runtime hardening fixes.
   - **Enterprise Hardening Sweep**: Full cross-team RBAC isolation across all app sub-resources and `DELETE /vex/{id}`, strict `CSP` / `Permissions-Policy` / conditional `HSTS` headers, snapshot anti-DoS bounds (`413`), SSRF scheme validation, bounded agent caches, throttled post-ingest metrics aggregation, and orphan pruning (`service_edges`, `security_findings`, `change_events`).
-- **Roadmap & Backlog**: See [docs/ROADMAP.md](./docs/ROADMAP.md) for scheduled DX API push, bidirectional ServiceNow auto-close, and SLSA attestation verification.
+- **Org-Wide Renovate Preset, Read-Only MCP Server (Claude/Copilot), mTLS Agent Auth, SHA-256 SIEM Audit Stream & Fuzz/Load Benchmarks (`v0.9.0`)**:
+  - **Org-Wide Mend Renovate Preset** (`GET /api/v1/renovate-preset.json`): Any repo in the org adds `"extends": ["https://karon.internal:8080/api/v1/renovate-preset.json"]` to automatically inherit live fleet-wide P0 CISA KEV pins, legal license blocks, EOL priorities, and OpenVEX exclusions.
+  - **Built-In Read-Only MCP Server** (`POST /api/v1/mcp` & `karon-server --mcp-stdio`): Zero-dependency Model Context Protocol JSON-RPC 2.0 server exposing 7 live tools (`karon_overview`, `karon_search_blast_radius`, `karon_get_app_context`, `karon_get_fix_kit`, `karon_get_attack_paths`, `karon_list_policy_violations`, `karon_get_team_scorecards`) and 3 resources directly to **Claude Code** and **GitHub Copilot**, RBAC-scoped with zero secrets/IPs.
+  - **Server-Side mTLS Agent Auth & Tamper-Evident SIEM Audit Log**: Native TLS 1.2+/1.3 + X.509 client-certificate verification (`--tls-cert`, `--tls-key`, `--tls-client-ca`, `--mtls-require-agent`) and SHA-256 hash-chained JSONL audit streaming (`--audit-log` & `GET /api/v1/audit?format=jsonl`) for Splunk, Datadog, Sentinel, and Elastic.
+  - **Fuzz-Tested Parsers & Measured Fleet Capacity** (`make fuzz`, `make bench`): 5 native Go fuzz targets (package-lock, Maven POM, `go.mod`, secret redaction, ELF/COBOL scanner — 116k+ fuzzed execs, 0 panics) + verified throughput of **`~1,004 parallel snapshots/sec`** on a single zero-CGO SQLite node (**30,000+ hosts @ 5-min cadence**, `4.7 ms` 100-host overview latency).
+- **Documentation & Third-Party Guides**:
+  - [Interactive Engineering & Integration Docs (GitHub Pages — 10 Guides)](https://aterreno.github.io/karon/?docs=getting-started)
+  - [Third-Party Integrations Cookbook (Renovate, Claude/Copilot MCP, Slack, ServiceNow, DX, Backstage, Prometheus, SIEM)](./docs/INTEGRATIONS.md)
+  - [Kubernetes & Helm Guide](./docs/KUBERNETES.md) · [Multi-Cloud & Serverless Guide](./docs/CLOUD_DEPLOYMENT.md) · [Roadmap & Backlog](./docs/ROADMAP.md)
 
 ---
 

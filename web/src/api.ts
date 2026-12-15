@@ -2,6 +2,7 @@ import type {
   AIFixKit,
   AppDetailResponse,
   AppSummary,
+  AuditLogResponse,
   AuthStatus,
   ChangeEvent,
   ComplianceReport,
@@ -9,6 +10,7 @@ import type {
   GlobalSearchResponse,
   HostSummary,
   LicenseSummaryResponse,
+  MCPResponse,
   OverviewResponse,
   PolicyEvaluationReport,
   PostureSummaryResponse,
@@ -123,6 +125,24 @@ export const api = {
 
   getAppAIPrompts: (id: string) =>
     getJSON<AIFixKit>(`/api/v1/apps/${encodeURIComponent(id)}/ai-prompts`),
+
+  getOrgRenovatePresetUrl: (download = false) =>
+    `/api/v1/renovate-preset.json${download ? '?download=1' : ''}`,
+
+  getOrgRenovatePreset: () => getJSON<Record<string, unknown>>('/api/v1/renovate-preset.json'),
+
+  getAuditLog: (limit = 25) => getJSON<AuditLogResponse>(`/api/v1/audit?limit=${limit}`),
+
+  getAuditJsonlUrl: (download = true) =>
+    `/api/v1/audit?format=jsonl${download ? '&download=1' : ''}`,
+
+  callMCP: (method: string, params?: Record<string, unknown>) =>
+    sendJSON<MCPResponse>('/api/v1/mcp', 'POST', {
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method,
+      params,
+    }),
 
   globalSearch: (q: string) =>
     getJSON<GlobalSearchResponse>(`/api/v1/search?q=${encodeURIComponent(q)}`),
