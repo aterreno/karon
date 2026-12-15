@@ -93,12 +93,13 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 			continue
 		}
 
-		// Cross-container fallback (K8s hostPID / Docker sidecar): if interpreter binary isn't
-		// directly executable from our mount namespace, read official container env version vars.
-		if info.RuntimeVersion == "" {
-			if envs, err := p.Environ(); err == nil {
-				applyEnvVersionFallback(info, envs)
-			}
+		// Read process environ once if needed for container runtime fallback or Git/OCI provenance
+		var envs []string
+		if envList, err := p.Environ(); err == nil {
+			envs = envList
+		}
+		if info.RuntimeVersion == "" && len(envs) > 0 {
+			applyEnvVersionFallback(info, envs)
 		}
 
 		if ppid, err := p.Ppid(); err == nil {
@@ -129,6 +130,7 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 		if info.ServedDir == "" && cwd != "" {
 			info.ServedDir = cwd
 		}
+		DetectProcessProvenance(info, c.goInfoCache[info.Exe], envs)
 		appName, matched := c.cfg.ResolveAppMapping(info.ServedDir, info.Cmdline)
 		info.AppName = appName
 		if len(c.cfg.AppMappings) > 0 && !matched {

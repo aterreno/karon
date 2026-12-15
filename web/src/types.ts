@@ -41,6 +41,7 @@ export interface OverviewResponse {
   expiring_certs?: number;
   expired_certs?: number;
   recent_changes?: number;
+  high_risk_licenses?: number;
   severity_counts: Record<string, number>;
   runtime_breakdown: CountItem[];
   os_breakdown: CountItem[];
@@ -87,6 +88,9 @@ export interface ProcessView {
   os_eol_status?: string;
   os_eol_date?: string;
   os_latest_cycle?: string;
+  git_repo?: string;
+  git_commit?: string;
+  image_ref?: string;
   last_seen_at: string;
 }
 
@@ -104,6 +108,8 @@ export interface ComponentView {
   ecosystem: string;
   source_dir: string;
   scanner: string;
+  license?: string;
+  license_risk?: string;
   vuln_count: number;
   max_severity: string;
 }
@@ -299,4 +305,144 @@ export interface RemediationBrief {
   ai_narrative?: string;
   steps: RemediationStep[];
   markdown_report: string;
+}
+
+export interface GlobalSearchHit {
+  category: 'vulnerability' | 'library' | 'application' | 'runtime' | 'certificate' | 'host' | string;
+  id: string;
+  title: string;
+  subtitle: string;
+  badge?: string;
+  severity?: string;
+  app_id?: string;
+  app_name?: string;
+  team?: string;
+  exposure?: string;
+}
+
+export interface GlobalSearchResponse {
+  query: string;
+  total_hits: number;
+  affected_apps_count: number;
+  exposed_apps_count: number;
+  hits: GlobalSearchHit[];
+  incident_brief_markdown: string;
+}
+
+export interface LicenseFinding {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  criticality: string;
+  hostname: string;
+  package_name: string;
+  version: string;
+  ecosystem: string;
+  source_dir: string;
+  license: string;
+  risk: 'high' | 'medium' | 'low' | 'unknown' | string;
+  reason: string;
+}
+
+export interface LicenseSummaryResponse {
+  total_components: number;
+  licensed_components: number;
+  risk_counts: Record<string, number>;
+  top_licenses: CountItem[];
+  findings: LicenseFinding[];
+}
+
+export interface TeamScorecard {
+  team: string;
+  business_unit: string;
+  app_count: number;
+  score: number;
+  grade: string;
+  eol_count: number;
+  kev_count: number;
+  exploitable_cves: number;
+  expiring_certs: number;
+  shadow_count: number;
+  high_risk_licenses: number;
+  provenance_coverage_pct: number;
+}
+
+export interface DailyMetricPoint {
+  date: string;
+  total_apps: number;
+  total_hosts: number;
+  total_processes: number;
+  eol_processes: number;
+  eol_hosts: number;
+  shadow_processes: number;
+  unique_cves: number;
+  kev_count: number;
+  exploitable_cves: number;
+  expired_certs: number;
+  expiring_certs: number;
+  high_risk_licenses: number;
+  avg_hygiene_score: number;
+}
+
+export interface DXCatalogEntity {
+  identifier: string;
+  name: string;
+  type: string;
+  owner_team: string;
+  domain: string;
+  properties: Record<string, unknown>;
+}
+
+export interface ScorecardsResponse {
+  org_score: number;
+  org_grade: string;
+  generated_at: string;
+  teams: TeamScorecard[];
+  trends: DailyMetricPoint[];
+  dx_catalog_preview: DXCatalogEntity[];
+}
+
+export interface PolicyRule {
+  id: string;
+  name: string;
+  severity: string;
+  enabled: boolean;
+  type: string;
+  max_days?: number;
+  environment?: string;
+  criticality?: string;
+  description: string;
+}
+
+export interface PolicyViolation {
+  rule_id: string;
+  rule_name: string;
+  severity: string;
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+  target: string;
+  message: string;
+  remediation: string;
+}
+
+export interface PolicyRuleResult {
+  rule: PolicyRule;
+  status: 'PASS' | 'FAIL' | string;
+  violation_count: number;
+  violations: PolicyViolation[];
+}
+
+export interface PolicyEvaluationReport {
+  overall_status: 'PASS' | 'FAIL' | string;
+  fail_on: string;
+  policy_source: string;
+  evaluated_at: string;
+  total_rules: number;
+  passed_rules: number;
+  failed_rules: number;
+  total_violations: number;
+  results: PolicyRuleResult[];
 }

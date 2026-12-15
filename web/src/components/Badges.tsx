@@ -271,3 +271,44 @@ export function CertStatusBadge({ status, days }: { status?: string; days?: numb
     </span>
   );
 }
+
+export function LicenseRiskBadge({ license, risk }: { license?: string; risk?: string }) {
+  if (!license) {
+    return <span className="font-mono text-[11px] text-slate-600">—</span>;
+  }
+  const r = (risk || 'unknown').toLowerCase();
+  const cls =
+    r === 'high'
+      ? 'border-rose-500/50 bg-rose-500/20 text-rose-200 font-semibold'
+      : r === 'medium'
+      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+      : r === 'low'
+      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+      : 'border-slate-700 bg-slate-800 text-slate-300';
+  return (
+    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] ${cls}`}>
+      {license}
+      {r === 'high' && <span className="text-[9px] uppercase text-rose-300">· HIGH RISK</span>}
+    </span>
+  );
+}
+
+export function GradeBadge({ grade, score }: { grade: string; score?: number }) {
+  const g = (grade || 'C').toUpperCase();
+  const cls =
+    g === 'A'
+      ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+      : g === 'B'
+      ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+      : g === 'C'
+      ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+      : g === 'D'
+      ? 'border-orange-500/50 bg-orange-500/20 text-orange-200'
+      : 'border-rose-500/50 bg-rose-500/20 text-rose-200';
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-xs font-bold ${cls}`}>
+      {g}
+      {score !== undefined && <span className="text-[11px] font-medium opacity-80">{score}</span>}
+    </span>
+  );
+}

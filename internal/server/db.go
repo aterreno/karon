@@ -128,6 +128,11 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS is_unmapped INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS listening_bindings_json TEXT NOT NULL DEFAULT '[]'`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS exposure TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS git_repo TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS git_commit TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS image_ref TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN IF NOT EXISTS license_id TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN IF NOT EXISTS license_risk TEXT NOT NULL DEFAULT 'unknown'`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS sbom_sha256 TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS is_kev INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS epss_score DOUBLE PRECISION NOT NULL DEFAULT 0`)
@@ -137,6 +142,11 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN is_unmapped INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN listening_bindings_json TEXT NOT NULL DEFAULT '[]'`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN exposure TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN git_repo TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN git_commit TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_ref TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_id TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_risk TEXT NOT NULL DEFAULT 'unknown'`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN sbom_sha256 TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN is_kev INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_score REAL NOT NULL DEFAULT 0`)
@@ -295,11 +305,13 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		_, err = s.txExec(ctx, tx, `
 			INSERT INTO processes (app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
 			                       entrypoint, runtime, runtime_version, runtime_detail, framework,
-			                       listening_ports_json, listening_bindings_json, exposure, memory_rss_mb, started_at, artifact_modified_at, is_unmapped, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                       listening_ports_json, listening_bindings_json, exposure, memory_rss_mb, started_at, artifact_modified_at, is_unmapped,
+			                       git_repo, git_commit, image_ref, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
 			p.Entrypoint, p.Runtime, p.RuntimeVersion, p.RuntimeDetail, p.Framework,
-			string(portsJSON), string(bindingsJSON), exp, p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt, nowStr)
+			string(portsJSON), string(bindingsJSON), exp, p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt,
+			p.GitRepo, p.GitCommit, p.ImageRef, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert process: %w", err)
 		}
@@ -310,14 +322,16 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		srcDir := c.GetProperty("karon:source_dir")
 		eco := c.GetProperty("karon:ecosystem")
 		scanner := c.GetProperty("karon:scanner")
+		lic := c.PrimaryLicense()
+		licRisk := ClassifyLicenseRisk(lic).Risk
 		aid := defaultAppID
 		if mapped, ok := dirToAppID[srcDir]; ok {
 			aid = mapped
 		}
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO components (app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, nowStr)
+			INSERT INTO components (app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, lic, licRisk, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert component: %w", err)
 		}
@@ -383,6 +397,7 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
+	_ = s.RecordDailyMetrics(ctx)
 	return defaultAppID, nil
 }
 
@@ -410,6 +425,7 @@ type OverviewResponse struct {
 	ExpiringCerts      int            `json:"expiring_certs"`
 	ExpiredCerts       int            `json:"expired_certs"`
 	RecentChanges      int            `json:"recent_changes"`
+	HighRiskLicenses   int            `json:"high_risk_licenses"`
 	SeverityCounts     map[string]int `json:"severity_counts"`
 	RuntimeBreakdown   []CountItem    `json:"runtime_breakdown"`
 	OSBreakdown        []CountItem    `json:"os_breakdown"`
@@ -471,6 +487,9 @@ type ProcessView struct {
 	ArtifactModifiedAt string   `json:"artifact_modified_at,omitempty"`
 	ArtifactAgeDays    int      `json:"artifact_age_days"`
 	IsUnmapped         bool     `json:"is_unmapped"`
+	GitRepo            string   `json:"git_repo,omitempty"`
+	GitCommit          string   `json:"git_commit,omitempty"`
+	ImageRef           string   `json:"image_ref,omitempty"`
 	EOLStatus          string   `json:"eol_status"`
 	EOLDate            string   `json:"eol_date,omitempty"`
 	LatestCycle        string   `json:"latest_cycle,omitempty"`
@@ -494,6 +513,8 @@ type ComponentView struct {
 	Ecosystem   string `json:"ecosystem"`
 	SourceDir   string `json:"source_dir"`
 	Scanner     string `json:"scanner"`
+	License     string `json:"license,omitempty"`
+	LicenseRisk string `json:"license_risk,omitempty"`
 	VulnCount   int    `json:"vuln_count"`
 	MaxSeverity string `json:"max_severity"`
 }
@@ -635,6 +656,7 @@ func (s *Store) GetOverview(ctx context.Context) (*OverviewResponse, error) {
 	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE is_expired = 1 OR status = 'expired'`).Scan(&ov.ExpiredCerts)
 	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM tls_certs WHERE is_expired = 0 AND status IN ('expiring_soon', 'warning')`).Scan(&ov.ExpiringCerts)
 	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM change_events`).Scan(&ov.RecentChanges)
+	_ = s.queryRow(ctx, `SELECT COUNT(*) FROM components WHERE license_risk = 'high'`).Scan(&ov.HighRiskLicenses)
 
 	ov.RuntimeBreakdown = s.queryCounts(ctx, `
 		SELECT CASE WHEN runtime_version != '' THEN runtime || ' ' || runtime_version ELSE runtime END AS lbl, COUNT(*)
@@ -1020,11 +1042,12 @@ func (s *Store) GetAppSBOM(ctx context.Context, appID string) (*model.CycloneDXB
 	}
 	for _, c := range comps {
 		bom.Components = append(bom.Components, model.CycloneDXComponent{
-			BOMRef:  c.PURL,
-			Type:    c.Type,
-			Name:    c.Name,
-			Version: c.Version,
-			PURL:    c.PURL,
+			BOMRef:   c.PURL,
+			Type:     c.Type,
+			Name:     c.Name,
+			Version:  c.Version,
+			PURL:     c.PURL,
+			Licenses: model.MakeLicenseChoices(c.License),
 			Properties: []model.CycloneDXProperty{
 				{Name: "karon:ecosystem", Value: c.Ecosystem},
 				{Name: "karon:source_dir", Value: c.SourceDir},
@@ -1041,7 +1064,7 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 		       TRIM(h.os_name || ' ' || h.os_version), h.os_distro, h.os_version, p.pid, p.user_name, p.name, p.exe,
 		       p.cmdline, p.cwd, p.served_dir, p.entrypoint, p.runtime, p.runtime_version,
 		       p.runtime_detail, p.framework, p.listening_ports_json, p.listening_bindings_json, p.exposure,
-		       p.memory_rss_mb, p.artifact_modified_at, p.is_unmapped, p.last_seen_at
+		       p.memory_rss_mb, p.artifact_modified_at, p.is_unmapped, p.git_repo, p.git_commit, p.image_ref, p.last_seen_at
 		FROM processes p
 		JOIN apps a ON p.app_id = a.id
 		JOIN hosts h ON p.host_id = h.id
@@ -1064,7 +1087,8 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 			&pv.ID, &pv.AppID, &pv.AppName, &pv.Environment, &pv.Team, &pv.BusinessUnit, &pv.HostID, &pv.Hostname, &pv.Platform,
 			&pv.OSName, &pv.OSDistro, &pv.OSVersion, &pv.PID, &pv.User, &pv.Name, &pv.Exe, &pv.Cmdline, &pv.Cwd, &pv.ServedDir,
 			&pv.Entrypoint, &pv.Runtime, &pv.RuntimeVersion, &pv.RuntimeDetail, &pv.Framework,
-			&portsRaw, &bindingsRaw, &pv.Exposure, &pv.MemoryRSSMB, &pv.ArtifactModifiedAt, &unmappedInt, &pv.LastSeenAt,
+			&portsRaw, &bindingsRaw, &pv.Exposure, &pv.MemoryRSSMB, &pv.ArtifactModifiedAt, &unmappedInt,
+			&pv.GitRepo, &pv.GitCommit, &pv.ImageRef, &pv.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1398,6 +1422,7 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 	q := `
 		SELECT c.id, c.app_id, a.name, a.environment, c.host_id, h.hostname,
 		       c.type, c.name, c.version, c.purl, c.ecosystem, c.source_dir, c.scanner,
+		       c.license_id, c.license_risk,
 		       (SELECT COUNT(*) FROM component_vulnerabilities cv WHERE cv.purl = c.purl AND c.purl != '') AS vuln_count,
 		       COALESCE((SELECT v.severity FROM component_vulnerabilities cv
 		                 JOIN vulnerabilities v ON cv.vuln_id = v.id
@@ -1411,9 +1436,9 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 	`
 	var args []any
 	if search != "" {
-		q += ` AND (LOWER(c.name) LIKE ? OR LOWER(c.purl) LIKE ? OR LOWER(c.source_dir) LIKE ?)`
+		q += ` AND (LOWER(c.name) LIKE ? OR LOWER(c.purl) LIKE ? OR LOWER(c.source_dir) LIKE ? OR LOWER(c.license_id) LIKE ?)`
 		like := "%" + strings.ToLower(search) + "%"
-		args = append(args, like, like, like)
+		args = append(args, like, like, like, like)
 	}
 	if ecosystem != "" {
 		q += ` AND LOWER(c.ecosystem) = LOWER(?)`
@@ -1437,6 +1462,7 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 		var cv ComponentView
 		if err := rows.Scan(&cv.ID, &cv.AppID, &cv.AppName, &cv.Environment, &cv.HostID, &cv.Hostname,
 			&cv.Type, &cv.Name, &cv.Version, &cv.PURL, &cv.Ecosystem, &cv.SourceDir, &cv.Scanner,
+			&cv.License, &cv.LicenseRisk,
 			&cv.VulnCount, &cv.MaxSeverity); err != nil {
 			return nil, err
 		}

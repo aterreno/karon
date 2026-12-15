@@ -430,6 +430,9 @@ func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXCompone
 	// .NET / Windows IIS: *.deps.json, packages.config, *.csproj (NuGet)
 	comps = append(comps, extractNuGetDeps(accessDir, logicalDir)...)
 
+	// Enrich npm components with SPDX licenses from node_modules/*/package.json where missing
+	comps = enrichNpmNodeModulesLicenses(accessDir, comps)
+
 	return comps
 }
 
@@ -441,6 +444,7 @@ func extractPackageLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 	var lock struct {
 		Packages map[string]struct {
 			Version string `json:"version"`
+			License string `json:"license"`
 		} `json:"packages"`
 		Dependencies map[string]struct {
 			Version string `json:"version"`
@@ -453,7 +457,7 @@ func extractPackageLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 	var comps []model.CycloneDXComponent
 	seen := make(map[string]bool)
 
-	addNpm := func(name, ver string) {
+	addNpm := func(name, ver, lic string) {
 		if name == "" || ver == "" {
 			return
 		}
@@ -463,10 +467,11 @@ func extractPackageLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 		}
 		seen[k] = true
 		comps = append(comps, model.CycloneDXComponent{
-			Type:    "library",
-			Name:    name,
-			Version: ver,
-			PURL:    npmPURL(name, ver),
+			Type:     "library",
+			Name:     name,
+			Version:  ver,
+			PURL:     npmPURL(name, ver),
+			Licenses: model.MakeLicenseChoices(normalizeLicenseString(lic)),
 			Properties: []model.CycloneDXProperty{
 				{Name: "karon:source_dir", Value: sourceDir},
 				{Name: "karon:ecosystem", Value: "npm"},
@@ -484,11 +489,11 @@ func extractPackageLock(lockPath, sourceDir string) []model.CycloneDXComponent {
 			continue
 		}
 		name := pathKey[idx+len("node_modules/"):]
-		addNpm(name, pkg.Version)
+		addNpm(name, pkg.Version, pkg.License)
 	}
 	if len(comps) == 0 {
 		for name, dep := range lock.Dependencies {
-			addNpm(name, dep.Version)
+			addNpm(name, dep.Version, "")
 		}
 	}
 	return comps

@@ -99,7 +99,13 @@ flowchart LR
   - **Passive TLS Certificate Expiry & Expanded DB/Middleware**: Inspects Nginx/Apache TLS certificates and PEM files with `crypto/x509` (plus optional fast loopback peek) to flag expired, expiring, self-signed, or weak-algorithm (`SHA1`/`MD5`) certificates (`GET /api/v1/certificates`), alongside live detection of **Oracle**, **MSSQL**, **PostgreSQL**, **RabbitMQ**, **Kafka**, and **ActiveMQ**.
   - **Regulatory Compliance & Audit Evidence Packs**: Evaluates live technical controls for **EU DORA**, **PCI-DSS 4.0**, **ISO 27001:2022**, and **EU NIS2** (`GET /api/v1/compliance?framework=dora`) with tamper-evident SHA-256 digests and one-click Markdown / JSON audit exports.
   - **Official Helm Chart, In-App Onboarding Wizard & Sigstore Cosign**: Deploy via `helm upgrade --install karon ./deploy/helm/karon`, generate ready-to-paste `--dry-run` onboarding commands inside `/app`, and verify GitHub Release checksums (`checksums.txt.sigstore.json`) and GHCR container images with keyless **Sigstore Cosign**.
-- **Roadmap & Backlog**: See [docs/ROADMAP.md](./docs/ROADMAP.md) for upcoming DX (`getdx.com`) Engineering Catalog/Scorecards, ServiceNow/Jira CMDB connectors, and RBAC.
+- **Zero-Day Command Palette (`⌘K`), Code-to-Prod Provenance, Runtime Policy-as-Code, License Risk & Team Scorecards (`v0.6.0`)**:
+  - **`⌘K` Global Zero-Day Search & Incident Brief** (`GET /api/v1/search?q=...`): Instant search across CVEs, SBOM libraries, SPDX licenses, runtimes, Git repos, and TLS certificates with 1-click Slack/Teams Markdown Blast Radius Briefs.
+  - **Code-to-Prod Git Provenance** (`internal/agent/provenance.go`): Secret-scrubbed extraction of `git_repo`, `git_commit`, and `image_ref` from Go `debug/buildinfo`, JVM JAR `git.properties`/`MANIFEST.MF`, `.git/`, `package.json`, `Cargo.toml`, `pyproject.toml`, and OCI env vars.
+  - **Runtime Policy-as-Code Gate** (`GET /api/v1/policies/evaluate`, `KARON_POLICY_FILE`): 6 built-in enterprise governance rules (KEV, prod EOL, expiring TLS, high-risk copyleft/source-available licenses, shadow processes, Git provenance) + copyable CI/CD `PASS`/`FAIL` deployment gates.
+  - **Open-Source License Risk Governance** (`GET /api/v1/licenses`): Standard CycloneDX 1.5 `licenses[]` extraction & SPDX risk classification flagging `AGPL`, `GPL`, `SSPL`, and `BSL` production dependencies alongside weak-copyleft (`LGPL`/`MPL`) and permissive (`MIT`/`Apache-2.0`/`BSD`) libraries.
+  - **Engineering Scorecards, 30-Day Burn-Down Trends & DX / Backstage Export** (`GET /api/v1/scorecards`, `GET /api/v1/apps/{id}/backstage`): Per-team `A`–`F` hygiene grades, daily historical burn-down charts, 1-click Backstage `catalog-info.yaml`, and offline DX (`getdx.com`) catalog JSON payload export.
+- **Roadmap & Backlog**: See [docs/ROADMAP.md](./docs/ROADMAP.md) for scheduled DX API push, ServiceNow/Jira CMDB connectors, and RBAC.
 
 ---
 

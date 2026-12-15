@@ -698,6 +698,7 @@ chmod +x /usr/local/bin/karon-agent
         ['KARON_GOOGLE_CLIENT_ID / SECRET', '(demo mode)', 'Enables Google Workspace OIDC SSO (/auth/google/login). Leave unset to keep zero-login Demo Mode.'],
         ['KARON_GOOGLE_ALLOWED_DOMAINS', '(any)', 'Comma-separated Google Workspace domain allow-list (e.g. example.org).'],
         ['KARON_WEBHOOK_URL', '(none)', 'Deduplicated Slack / MS Teams / JSON webhook alerts for new CRITICAL & CISA KEV CVEs.'],
+        ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 6 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
         ['KARON_LLM_PROVIDER / KEY / ENDPOINT', '(offline)', 'Optional gemini, openai, or air-gapped ollama LLM for executive modernization narratives.'],
         ['KARON_POD_TTL / KARON_HOST_TTL', '2h / 72h', 'Automatic janitor pruning stale terminated K8s/Docker pods and decommissioned VMs.'],
       ],
@@ -763,15 +764,26 @@ curl -fsS "https://karon.internal:8080/api/v1/vulnerabilities?severity=EXPLOITAB
 curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/remediation" | jq -r '.markdown_report'
 
 # 5. Export executive inventory CSV:
-curl -fsS "https://karon.internal:8080/api/v1/export/inventory.csv" -o karon-inventory.csv`,
+curl -fsS "https://karon.internal:8080/api/v1/export/inventory.csv" -o karon-inventory.csv
+
+# 6. Enforce Runtime Policy-as-Code gate in CI/CD (exits non-zero if any HIGH/CRITICAL rule fails):
+curl -fsS "https://karon.internal:8080/api/v1/policies/evaluate?fail_on=high" | jq -e '.overall_status == "PASS"'
+
+# 7. Query Open-Source License Risk (AGPL / GPL / BSL / SSPL), Team Scorecards & Backstage YAML:
+curl -fsS "https://karon.internal:8080/api/v1/licenses?risk=high" | jq '.findings'
+curl -fsS "https://karon.internal:8080/api/v1/scorecards" | jq '{org_score, org_grade, teams}'
+curl -fsS "https://karon.internal:8080/api/v1/apps/order-fulfilment-api::prod/backstage" > catalog-info.yaml
+
+# 8. Zero-Day Global Blast Radius Search & Instant Markdown Incident Brief:
+curl -fsS "https://karon.internal:8080/api/v1/search?q=CVE-2021-44228" | jq -r '.incident_brief_markdown'`,
           },
         ],
       },
     ],
     verifyChecklist: [
       'Confirm /api/v1/auth/me returns sso_enabled: true once Google OAuth env vars are configured.',
-      'Verify TLS certificates expiring within 30 days increment karon_tls_certs_expiring_total in /metrics.',
-      'Download a Signed Evidence (.json) pack from Compliance & Audit and verify its sha256_digest.',
+      'Verify TLS certificates, high-risk licenses, and org hygiene score export cleanly in /metrics.',
+      'Test /api/v1/policies/evaluate?fail_on=high in CI and download a Signed Evidence (.json) compliance pack.',
     ],
     demoTab: 'compliance',
   },

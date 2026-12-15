@@ -548,8 +548,9 @@ func extractComposerLock(lockPath, sourceDir string) []model.CycloneDXComponent 
 	}
 	var lock struct {
 		Packages []struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
+			Name    string   `json:"name"`
+			Version string   `json:"version"`
+			License []string `json:"license"`
 		} `json:"packages"`
 	}
 	if err := json.Unmarshal(data, &lock); err != nil {
@@ -561,11 +562,16 @@ func extractComposerLock(lockPath, sourceDir string) []model.CycloneDXComponent 
 		if p.Name == "" || ver == "" {
 			continue
 		}
+		lic := ""
+		if len(p.License) > 0 {
+			lic = normalizeLicenseString(strings.Join(p.License, " OR "))
+		}
 		comps = append(comps, model.CycloneDXComponent{
-			Type:    "library",
-			Name:    p.Name,
-			Version: ver,
-			PURL:    fmt.Sprintf("pkg:composer/%s@%s", p.Name, ver),
+			Type:     "library",
+			Name:     p.Name,
+			Version:  ver,
+			PURL:     fmt.Sprintf("pkg:composer/%s@%s", p.Name, ver),
+			Licenses: model.MakeLicenseChoices(lic),
 			Properties: []model.CycloneDXProperty{
 				{Name: "karon:source_dir", Value: sourceDir},
 				{Name: "karon:ecosystem", Value: "Packagist"},

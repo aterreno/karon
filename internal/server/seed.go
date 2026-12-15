@@ -67,6 +67,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        1640.5,
 					StartedAt:          now.Add(-72 * time.Hour),
 					ArtifactModifiedAt: daysAgo(14),
+					GitRepo:            "https://github.com/acme-enterprise/order-fulfilment-api",
+					GitCommit:          "9a4f81c2e7b0",
+					ImageRef:           "ghcr.io/acme-enterprise/order-fulfilment-api:3.4.1",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -74,10 +77,10 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "org.springframework:spring-web", "6.1.12", "pkg:maven/org.springframework/spring-web@6.1.12", "Maven", "/srv/fulfilment", "syft"),
-					comp("library", "org.jetbrains.kotlin:kotlin-stdlib", "2.0.21", "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.0.21", "Maven", "/srv/fulfilment", "syft"),
-					comp("library", "io.netty:netty-codec-http2", "4.1.97.Final", "pkg:maven/io.netty/netty-codec-http2@4.1.97.Final", "Maven", "/srv/fulfilment", "syft"),
-					comp("operating-system", "openssl", "3.3.2-r1", "pkg:apk/alpine/openssl@3.3.2-r1", "Alpine", "", "syft"),
+					compLic("library", "org.springframework:spring-web", "6.1.12", "pkg:maven/org.springframework/spring-web@6.1.12", "Maven", "/srv/fulfilment", "syft", "Apache-2.0"),
+					compLic("library", "org.jetbrains.kotlin:kotlin-stdlib", "2.0.21", "pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.0.21", "Maven", "/srv/fulfilment", "syft", "Apache-2.0"),
+					compLic("library", "io.netty:netty-codec-http2", "4.1.97.Final", "pkg:maven/io.netty/netty-codec-http2@4.1.97.Final", "Maven", "/srv/fulfilment", "syft", "Apache-2.0"),
+					compLic("operating-system", "openssl", "3.3.2-r1", "pkg:apk/alpine/openssl@3.3.2-r1", "Alpine", "", "syft", "Apache-2.0"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/srv/fulfilment"}, DurationMS: 420},
@@ -136,9 +139,10 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "org.apache.logging.log4j:log4j-core", "2.14.1", "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", "Maven", "/opt/tomcat-erp/webapps", "syft"),
-					comp("library", "org.springframework:spring-core", "5.3.17", "pkg:maven/org.springframework/spring-core@5.3.17", "Maven", "/opt/tomcat-erp/webapps", "syft"),
-					comp("library", "commons-collections:commons-collections", "3.2.1", "pkg:maven/commons-collections/commons-collections@3.2.1", "Maven", "/opt/tomcat-erp/webapps", "syft"),
+					compLic("library", "org.apache.logging.log4j:log4j-core", "2.14.1", "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", "Maven", "/opt/tomcat-erp/webapps", "syft", "Apache-2.0"),
+					compLic("library", "org.springframework:spring-core", "5.3.17", "pkg:maven/org.springframework/spring-core@5.3.17", "Maven", "/opt/tomcat-erp/webapps", "syft", "Apache-2.0"),
+					compLic("library", "commons-collections:commons-collections", "3.2.1", "pkg:maven/commons-collections/commons-collections@3.2.1", "Maven", "/opt/tomcat-erp/webapps", "syft", "Apache-2.0"),
+					compLic("library", "com.itextpdf:itextpdf", "5.5.13.3", "pkg:maven/com.itextpdf/itextpdf@5.5.13.3", "Maven", "/opt/tomcat-erp/webapps", "syft", "AGPL-3.0-only"),
 					comp("operating-system", "openssl", "1.0.2k-26.el7_9", "pkg:rpm/rhel/openssl@1.0.2k-26.el7_9", "Red Hat", "", "syft"),
 				},
 			},
@@ -213,6 +217,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        412.8,
 					StartedAt:          now.Add(-48 * time.Hour),
 					ArtifactModifiedAt: daysAgo(240),
+					GitRepo:            "https://github.com/acme-enterprise/storefront-web",
+					GitCommit:          "d31b04e9a112",
+					ImageRef:           "ghcr.io/acme-enterprise/storefront-web:2025.04",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -220,10 +227,10 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "next", "13.4.12", "pkg:npm/next@13.4.12", "npm", "/app/storefront", "syft"),
-					comp("library", "axios", "1.5.1", "pkg:npm/axios@1.5.1", "npm", "/app/storefront", "syft"),
-					comp("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/app/storefront", "syft"),
-					comp("library", "express", "4.18.2", "pkg:npm/express@4.18.2", "npm", "/app/storefront", "syft"),
+					compLic("library", "next", "13.4.12", "pkg:npm/next@13.4.12", "npm", "/app/storefront", "syft", "MIT"),
+					compLic("library", "axios", "1.5.1", "pkg:npm/axios@1.5.1", "npm", "/app/storefront", "syft", "MIT"),
+					compLic("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/app/storefront", "syft", "MIT"),
+					compLic("library", "express", "4.18.2", "pkg:npm/express@4.18.2", "npm", "/app/storefront", "syft", "MIT"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/app/storefront"}, DurationMS: 310},
@@ -275,6 +282,8 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        4820.2,
 					StartedAt:          daysAgo(120),
 					ArtifactModifiedAt: daysAgo(940), // ~2.6 years ago
+					GitRepo:            "https://github.com/acme-enterprise/pricing-ml-engine",
+					GitCommit:          "44c910fe2a8b",
 				},
 				{
 					PID:                3105,
@@ -300,10 +309,10 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "fastapi", "0.104.1", "pkg:pypi/fastapi@0.104.1", "PyPI", "/opt/pricing-engine", "syft"),
-					comp("library", "cryptography", "41.0.4", "pkg:pypi/cryptography@41.0.4", "PyPI", "/opt/pricing-engine", "syft"),
-					comp("library", "urllib3", "2.0.4", "pkg:pypi/urllib3@2.0.4", "PyPI", "/opt/pricing-engine", "syft"),
-					comp("library", "jinja2", "3.1.2", "pkg:pypi/jinja2@3.1.2", "PyPI", "/opt/pricing-engine", "syft"),
+					compLic("library", "fastapi", "0.104.1", "pkg:pypi/fastapi@0.104.1", "PyPI", "/opt/pricing-engine", "syft", "MIT"),
+					compLic("library", "cryptography", "41.0.4", "pkg:pypi/cryptography@41.0.4", "PyPI", "/opt/pricing-engine", "syft", "Apache-2.0 OR BSD-3-Clause"),
+					compLic("library", "urllib3", "2.0.4", "pkg:pypi/urllib3@2.0.4", "PyPI", "/opt/pricing-engine", "syft", "MIT"),
+					compLic("library", "jinja2", "3.1.2", "pkg:pypi/jinja2@3.1.2", "PyPI", "/opt/pricing-engine", "syft", "BSD-3-Clause"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/opt/pricing-engine"}, DurationMS: 380},
@@ -359,6 +368,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        88.4,
 					StartedAt:          now.Add(-96 * time.Hour),
 					ArtifactModifiedAt: daysAgo(45),
+					GitRepo:            "https://github.com/acme-enterprise/checkout-gateway",
+					GitCommit:          "7f12e0ab54d1",
+					ImageRef:           "ghcr.io/acme-enterprise/checkout-gateway:v2.18.0",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -366,9 +378,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "google.golang.org/grpc", "1.56.2", "pkg:golang/google.golang.org/grpc@v1.56.2", "Go", "/srv/checkout-gateway", "native-gobuildinfo"),
-					comp("library", "golang.org/x/net", "0.17.0", "pkg:golang/golang.org/x/net@v0.17.0", "Go", "/srv/checkout-gateway", "native-gobuildinfo"),
-					comp("library", "github.com/golang-jwt/jwt/v5", "5.2.0", "pkg:golang/github.com/golang-jwt/jwt/v5@v5.2.0", "Go", "/srv/checkout-gateway", "native-gobuildinfo"),
+					compLic("library", "google.golang.org/grpc", "1.56.2", "pkg:golang/google.golang.org/grpc@v1.56.2", "Go", "/srv/checkout-gateway", "native-gobuildinfo", "Apache-2.0"),
+					compLic("library", "golang.org/x/net", "0.17.0", "pkg:golang/golang.org/x/net@v0.17.0", "Go", "/srv/checkout-gateway", "native-gobuildinfo", "BSD-3-Clause"),
+					compLic("library", "github.com/golang-jwt/jwt/v5", "5.2.0", "pkg:golang/github.com/golang-jwt/jwt/v5@v5.2.0", "Go", "/srv/checkout-gateway", "native-gobuildinfo", "MIT"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/srv/checkout-gateway"}, DurationMS: 140},
@@ -421,6 +433,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        264.1,
 					StartedAt:          now.Add(-14 * time.Hour),
 					ArtifactModifiedAt: daysAgo(5),
+					GitRepo:            "https://github.com/acme-enterprise/loyalty-bff-api",
+					GitCommit:          "b09e33d8c4a0",
+					ImageRef:           "ghcr.io/acme-enterprise/loyalty-bff-api:1.9.2",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -428,9 +443,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "axios", "1.5.1", "pkg:npm/axios@1.5.1", "npm", "/srv/loyalty-bff", "syft"),
-					comp("library", "express", "4.18.2", "pkg:npm/express@4.18.2", "npm", "/srv/loyalty-bff", "syft"),
-					comp("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/srv/loyalty-bff", "syft"),
+					compLic("library", "axios", "1.5.1", "pkg:npm/axios@1.5.1", "npm", "/srv/loyalty-bff", "syft", "MIT"),
+					compLic("library", "express", "4.18.2", "pkg:npm/express@4.18.2", "npm", "/srv/loyalty-bff", "syft", "MIT"),
+					compLic("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/srv/loyalty-bff", "syft", "MIT"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: true, SyftVersion: "1.18.1", ScannedPaths: []string{"/srv/loyalty-bff"}, DurationMS: 215},
@@ -670,7 +685,8 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				Components: []model.CycloneDXComponent{
 					comp("operating-system", "bos.rte.libc", "7.2.5.202", "pkg:generic/aix/bos.rte.libc@7.2.5.202", "IBM-AIX-LPP", "", "native-lslpp"),
 					comp("operating-system", "openssl.base", "3.0.10.1001", "pkg:generic/aix/openssl.base@3.0.10.1001", "IBM-AIX-LPP", "", "native-lslpp"),
-					comp("library", "org.springframework:spring-core", "5.3.17", "pkg:maven/org.springframework/spring-core@5.3.17", "Maven", "/opt/erp-aix", "native-jar"),
+					compLic("library", "org.springframework:spring-core", "5.3.17", "pkg:maven/org.springframework/spring-core@5.3.17", "Maven", "/opt/erp-aix", "native-jar", "Apache-2.0"),
+					compLic("library", "org.hibernate:hibernate-core", "5.6.15.Final", "pkg:maven/org.hibernate/hibernate-core@5.6.15.Final", "Maven", "/opt/erp-aix", "native-jar", "LGPL-2.1-only"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: false, ScannedPaths: []string{"/opt/erp-aix"}, DurationMS: 112},
@@ -963,6 +979,8 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        64.0,
 					StartedAt:          daysAgo(210),
 					ArtifactModifiedAt: daysAgo(1180),
+					GitRepo:            "https://github.com/acme-enterprise/partner-portal-spa",
+					GitCommit:          "5e81f00c2d9a",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -970,11 +988,11 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "jquery", "3.4.1", "pkg:npm/jquery@3.4.1", "npm", "/var/www/partner-portal/dist", "native-frontend-banner"),
-					comp("library", "angular", "1.8.2", "pkg:npm/angular@1.8.2", "npm", "/var/www/partner-portal/dist", "native-frontend-cdn"),
-					comp("library", "bootstrap", "4.5.3", "pkg:npm/bootstrap@4.5.3", "npm", "/var/www/partner-portal/dist", "native-frontend-file"),
-					comp("library", "dompurify", "2.3.8", "pkg:npm/dompurify@2.3.8", "npm", "/var/www/partner-portal/dist", "native-frontend-banner"),
-					comp("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/var/www/partner-portal/dist", "native-frontend-cdn"),
+					compLic("library", "jquery", "3.4.1", "pkg:npm/jquery@3.4.1", "npm", "/var/www/partner-portal/dist", "native-frontend-banner", "MIT"),
+					compLic("library", "angular", "1.8.2", "pkg:npm/angular@1.8.2", "npm", "/var/www/partner-portal/dist", "native-frontend-cdn", "MIT"),
+					compLic("library", "bootstrap", "4.5.3", "pkg:npm/bootstrap@4.5.3", "npm", "/var/www/partner-portal/dist", "native-frontend-file", "MIT"),
+					compLic("library", "dompurify", "2.3.8", "pkg:npm/dompurify@2.3.8", "npm", "/var/www/partner-portal/dist", "native-frontend-banner", "MPL-2.0"),
+					compLic("library", "lodash", "4.17.20", "pkg:npm/lodash@4.17.20", "npm", "/var/www/partner-portal/dist", "native-frontend-cdn", "MIT"),
 				},
 			},
 			TLSCerts: []model.TLSCertInfo{
@@ -1044,6 +1062,8 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 					MemoryRSSMB:        1420.0,
 					StartedAt:          daysAgo(195),
 					ArtifactModifiedAt: daysAgo(1480),
+					GitRepo:            "https://github.com/acme-enterprise/store-pos-gateway",
+					GitCommit:          "1c07aa88f930",
 				},
 			},
 			SBOM: model.CycloneDXBOM{
@@ -1051,8 +1071,9 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 				SpecVersion: "1.5",
 				Version:     1,
 				Components: []model.CycloneDXComponent{
-					comp("library", "System.Text.Encodings.Web", "4.5.0", "pkg:nuget/System.Text.Encodings.Web@4.5.0", "NuGet", `C:\inetpub\wwwroot\pos-gateway`, "native-nuget-packages"),
-					comp("library", "Newtonsoft.Json", "12.0.3", "pkg:nuget/Newtonsoft.Json@12.0.3", "NuGet", `C:\inetpub\wwwroot\pos-gateway`, "native-nuget-packages"),
+					compLic("library", "System.Text.Encodings.Web", "4.5.0", "pkg:nuget/System.Text.Encodings.Web@4.5.0", "NuGet", `C:\inetpub\wwwroot\pos-gateway`, "native-nuget-packages", "MIT"),
+					compLic("library", "Newtonsoft.Json", "12.0.3", "pkg:nuget/Newtonsoft.Json@12.0.3", "NuGet", `C:\inetpub\wwwroot\pos-gateway`, "native-nuget-packages", "MIT"),
+					compLic("library", "Enterprise.PosCache.Server", "2.4.0", "pkg:nuget/Enterprise.PosCache.Server@2.4.0", "NuGet", `C:\inetpub\wwwroot\pos-gateway`, "native-nuget-packages", "BSL-1.1"),
 				},
 			},
 			Scanner: model.ScannerInfo{SyftAvailable: false, ScannedPaths: []string{`C:\inetpub\wwwroot\pos-gateway`}, DurationMS: 68},
@@ -1328,16 +1349,49 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 	for _, ev := range seededEvents {
 		_ = store.RecordChangeEvent(ctx, ev)
 	}
+
+	// Seed 14-day historical daily_metrics burn-down trend (showing steady EOL & CVE remediation)
+	ovNow, _ := store.GetOverview(ctx)
+	for offset := 14; offset >= 1; offset-- {
+		dt := daysAgo(offset).Format("2006-01-02")
+		eolDelta := offset / 3
+		cveDelta := offset / 2
+		kevDelta := offset / 7
+		score := 64 - offset
+		if score < 42 {
+			score = 42
+		}
+		_, _ = store.exec(ctx, `
+			INSERT INTO daily_metrics (
+				metric_date, total_apps, total_hosts, total_processes, eol_processes, eol_hosts,
+				shadow_processes, unique_cves, kev_count, exploitable_cves, expired_certs,
+				expiring_certs, high_risk_licenses, avg_hygiene_score
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(metric_date) DO NOTHING
+		`, dt, ovNow.TotalApps, ovNow.TotalHosts, ovNow.TotalProcesses,
+			ovNow.EOLProcesses+eolDelta, ovNow.EOLHosts+(offset/6),
+			ovNow.ShadowProcesses+(offset/10), ovNow.UniqueCVEs+cveDelta,
+			ovNow.KEVCount+kevDelta, ovNow.ExploitableCVEs+(offset/4),
+			ovNow.ExpiredCerts, ovNow.ExpiringCerts+(offset/5),
+			ovNow.HighRiskLicenses+(offset/7), score)
+	}
+	_ = store.RecordDailyMetrics(ctx)
+
 	return nil
 }
 
 func comp(ctype, name, ver, purl, eco, srcDir, scanner string) model.CycloneDXComponent {
+	return compLic(ctype, name, ver, purl, eco, srcDir, scanner, "")
+}
+
+func compLic(ctype, name, ver, purl, eco, srcDir, scanner, licenseID string) model.CycloneDXComponent {
 	return model.CycloneDXComponent{
-		BOMRef:  purl,
-		Type:    ctype,
-		Name:    name,
-		Version: ver,
-		PURL:    purl,
+		BOMRef:   purl,
+		Type:     ctype,
+		Name:     name,
+		Version:  ver,
+		PURL:     purl,
+		Licenses: model.MakeLicenseChoices(licenseID),
 		Properties: []model.CycloneDXProperty{
 			{Name: "karon:ecosystem", Value: eco},
 			{Name: "karon:source_dir", Value: srcDir},

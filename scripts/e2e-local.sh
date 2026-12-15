@@ -122,6 +122,11 @@ curl -fsS "http://127.0.0.1:${PORT}/api/v1/auth/me" >"$TMP_DIR/auth.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/changes" >"$TMP_DIR/changes.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/certificates" >"$TMP_DIR/certs.json"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/compliance?framework=dora" >"$TMP_DIR/dora.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/scorecards" >"$TMP_DIR/scorecards.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/licenses" >"$TMP_DIR/licenses.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/policies/evaluate" >"$TMP_DIR/policies.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/search?q=lodash" >"$TMP_DIR/search.json"
+curl -fsS "http://127.0.0.1:${PORT}/api/v1/apps/demo-node-api::local-test/backstage" >"$TMP_DIR/backstage.yaml"
 curl -fsS "http://127.0.0.1:${PORT}/metrics" >"$TMP_DIR/metrics.txt"
 
 node -e '
@@ -138,6 +143,11 @@ const auth = JSON.parse(fs.readFileSync(tmpDir + "/auth.json", "utf8"));
 const changes = JSON.parse(fs.readFileSync(tmpDir + "/changes.json", "utf8"));
 const certs = JSON.parse(fs.readFileSync(tmpDir + "/certs.json", "utf8"));
 const dora = JSON.parse(fs.readFileSync(tmpDir + "/dora.json", "utf8"));
+const scorecards = JSON.parse(fs.readFileSync(tmpDir + "/scorecards.json", "utf8"));
+const licenses = JSON.parse(fs.readFileSync(tmpDir + "/licenses.json", "utf8"));
+const policies = JSON.parse(fs.readFileSync(tmpDir + "/policies.json", "utf8"));
+const search = JSON.parse(fs.readFileSync(tmpDir + "/search.json", "utf8"));
+const backstage = fs.readFileSync(tmpDir + "/backstage.yaml", "utf8");
 const metrics = fs.readFileSync(tmpDir + "/metrics.txt", "utf8");
 
 const appNames = new Set(apps.map(a => a.name));
@@ -147,7 +157,12 @@ assert(auth.authenticated === true && auth.sso_enabled === false, "unexpected au
 assert(Array.isArray(changes), "expected array from /api/v1/changes");
 assert(Array.isArray(certs), "expected array from /api/v1/certificates");
 assert(dora.framework === "dora" && dora.sha256_digest && dora.controls.length >= 4, "invalid DORA compliance pack");
-assert(metrics.includes("karon_apps_total") && metrics.includes("karon_tls_certs_expired_total"), "missing Prometheus metrics");
+assert(scorecards.org_grade && Array.isArray(scorecards.teams) && scorecards.teams.length >= 1, "invalid /api/v1/scorecards response");
+assert(licenses.risk_counts && typeof licenses.total_components === "number", "invalid /api/v1/licenses response");
+assert(policies.total_rules === 6 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
+assert(search.total_hits >= 1 && search.incident_brief_markdown.includes("lodash"), "invalid /api/v1/search?q=lodash response");
+assert(backstage.includes("apiVersion: backstage.io/v1alpha1") && backstage.includes("name: demo-node-api"), "invalid Backstage YAML export");
+assert(metrics.includes("karon_apps_total") && metrics.includes("karon_tls_certs_expired_total") && metrics.includes("karon_org_hygiene_score"), "missing Prometheus metrics");
 
 assert(appNames.has("demo-node-api"), "demo-node-api not discovered: " + [...appNames]);
 assert(appNames.has("demo-go-svc"), "demo-go-svc not discovered: " + [...appNames]);

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import { api } from '../api';
 import type { ComponentView } from '../types';
-import { EnvBadge, SeverityBadge } from './Badges';
+import { EnvBadge, LicenseRiskBadge, SeverityBadge } from './Badges';
 
 interface Props {
   onSelectApp: (appId: string) => void;
@@ -53,7 +53,7 @@ export function ComponentsPage({ onSelectApp }: Props) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search any library, PURL, or served folder across the org (e.g. log4j, openssl, grpc)..."
+            placeholder="Search any library, SPDX license, PURL, or served folder (e.g. log4j, openssl, AGPL-3.0-only)..."
             className="w-full rounded-lg border border-slate-800 bg-slate-900 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
           />
         </div>
@@ -78,6 +78,7 @@ export function ComponentsPage({ onSelectApp }: Props) {
                 <th className="px-4 py-3">Component</th>
                 <th className="px-4 py-3">Version</th>
                 <th className="px-4 py-3">Ecosystem</th>
+                <th className="px-4 py-3">License</th>
                 <th className="px-4 py-3">Application</th>
                 <th className="px-4 py-3">Host / Folder</th>
                 <th className="px-4 py-3">Risk</th>
@@ -86,13 +87,13 @@ export function ComponentsPage({ onSelectApp }: Props) {
             <tbody className="divide-y divide-slate-800/70">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     Searching SBOM inventory...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     No matching components found.
                   </td>
                 </tr>
@@ -108,6 +109,9 @@ export function ComponentsPage({ onSelectApp }: Props) {
                       <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
                         {c.ecosystem || c.type}
                       </span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <LicenseRiskBadge license={c.license} risk={c.license_risk} />
                     </td>
                     <td className="px-4 py-2.5">
                       <button

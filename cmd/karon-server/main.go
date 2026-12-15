@@ -56,6 +56,7 @@ func main() {
 		readAPIKey        = flag.String("read-api-key", os.Getenv("KARON_READ_API_KEY"), "Optional Bearer token required for read APIs, /metrics, and manual CVE sync")
 		corsOrigin        = flag.String("cors-origin", os.Getenv("KARON_CORS_ORIGIN"), "Optional Access-Control-Allow-Origin value (empty disables cross-origin CORS)")
 		webhookURL        = flag.String("webhook-url", os.Getenv("KARON_WEBHOOK_URL"), "Optional Slack/Teams/JSON webhook URL for new CRITICAL & CISA KEV alerts")
+		policyFile        = flag.String("policy-file", os.Getenv("KARON_POLICY_FILE"), "Optional YAML file defining custom runtime governance policy rules")
 		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
 		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
 		enableGrype       = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
@@ -156,6 +157,7 @@ func main() {
 		ReadAPIKey: *readAPIKey,
 		CORSOrigin: *corsOrigin,
 		WebDir:     *webDir,
+		PolicyFile: *policyFile,
 		Advisor:    advisor,
 		Auth:       authMgr,
 	})

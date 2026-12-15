@@ -109,6 +109,21 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 	if compRep, err := store.EvaluateCompliance(ctx, "dora"); err != nil || len(compRep.Controls) != 6 {
 		t.Fatalf("postgres EvaluateCompliance: err=%v", err)
 	}
+	if licRep, err := store.GetLicenseSummary(ctx, "high"); err != nil || len(licRep.Findings) < 2 {
+		t.Fatalf("postgres GetLicenseSummary: %+v (err=%v)", licRep, err)
+	}
+	if scRep, err := store.GetScorecards(ctx); err != nil || len(scRep.Teams) < 5 || len(scRep.Trends) < 15 {
+		t.Fatalf("postgres GetScorecards: teams=%d trends=%d err=%v", len(scRep.Teams), len(scRep.Trends), err)
+	}
+	if polRep, err := store.EvaluatePolicies(ctx, DefaultPolicyRules(), "defaults", "", "high"); err != nil || polRep.TotalRules != 6 || polRep.OverallStatus != "FAIL" {
+		t.Fatalf("postgres EvaluatePolicies: %+v (err=%v)", polRep, err)
+	}
+	if srchRep, err := store.GlobalSearch(ctx, "log4j"); err != nil || srchRep.TotalHits < 2 {
+		t.Fatalf("postgres GlobalSearch: %+v (err=%v)", srchRep, err)
+	}
+	if bsYAML, err := store.RenderBackstageCatalogYAML(ctx, "order-fulfilment-api::prod"); err != nil || !strings.Contains(bsYAML, "backstage.io/v1alpha1") {
+		t.Fatalf("postgres RenderBackstageCatalogYAML: err=%v", err)
+	}
 	var csvOut strings.Builder
 	if err := store.ExportInventoryCSV(ctx, &csvOut); err != nil || !strings.Contains(csvOut.String(), "store-pos-gateway-iis") {
 		t.Fatalf("postgres ExportInventoryCSV: err=%v", err)

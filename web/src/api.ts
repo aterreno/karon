@@ -5,11 +5,15 @@ import type {
   ChangeEvent,
   ComplianceReport,
   ComponentView,
+  GlobalSearchResponse,
   HostSummary,
+  LicenseSummaryResponse,
   OverviewResponse,
+  PolicyEvaluationReport,
   ProcessView,
   RemediationBrief,
   RuntimeMatrixRow,
+  ScorecardsResponse,
   SyncStatus,
   TLSCertView,
   VulnerabilitySummary,
@@ -64,6 +68,27 @@ export const api = {
 
   getAppSBOMUrl: (id: string) =>
     `/api/v1/apps/${encodeURIComponent(id)}/sbom`,
+
+  getBackstageUrl: (id: string) =>
+    `/api/v1/apps/${encodeURIComponent(id)}/backstage`,
+
+  globalSearch: (q: string) =>
+    getJSON<GlobalSearchResponse>(`/api/v1/search?q=${encodeURIComponent(q)}`),
+
+  getLicenses: (risk?: string) =>
+    getJSON<LicenseSummaryResponse>(
+      `/api/v1/licenses${risk ? '?risk=' + encodeURIComponent(risk) : ''}`
+    ),
+
+  getScorecards: () => getJSON<ScorecardsResponse>('/api/v1/scorecards'),
+
+  evaluatePolicies: (params?: { app_id?: string; fail_on?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.app_id) sp.set('app_id', params.app_id);
+    if (params?.fail_on) sp.set('fail_on', params.fail_on);
+    const qs = sp.toString();
+    return getJSON<PolicyEvaluationReport>(`/api/v1/policies/evaluate${qs ? '?' + qs : ''}`);
+  },
 
   listRuntimes: (runtime?: string) =>
     getJSON<RuntimeMatrixRow[]>(

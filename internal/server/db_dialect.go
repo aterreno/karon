@@ -130,6 +130,9 @@ func schemaStatements(dialect dbDialect) []string {
 			started_at TEXT NOT NULL DEFAULT '',
 			artifact_modified_at TEXT NOT NULL DEFAULT '',
 			is_unmapped INTEGER NOT NULL DEFAULT 0,
+			git_repo TEXT NOT NULL DEFAULT '',
+			git_commit TEXT NOT NULL DEFAULT '',
+			image_ref TEXT NOT NULL DEFAULT '',
 			last_seen_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS components (
@@ -144,6 +147,8 @@ func schemaStatements(dialect dbDialect) []string {
 			ecosystem TEXT NOT NULL DEFAULT '',
 			source_dir TEXT NOT NULL DEFAULT '',
 			scanner TEXT NOT NULL DEFAULT '',
+			license_id TEXT NOT NULL DEFAULT '',
+			license_risk TEXT NOT NULL DEFAULT 'unknown',
 			last_seen_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS vulnerabilities (
@@ -202,6 +207,22 @@ func schemaStatements(dialect dbDialect) []string {
 			fixed_version TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (purl, vuln_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS daily_metrics (
+			metric_date TEXT PRIMARY KEY,
+			total_apps INTEGER NOT NULL DEFAULT 0,
+			total_hosts INTEGER NOT NULL DEFAULT 0,
+			total_processes INTEGER NOT NULL DEFAULT 0,
+			eol_processes INTEGER NOT NULL DEFAULT 0,
+			eol_hosts INTEGER NOT NULL DEFAULT 0,
+			shadow_processes INTEGER NOT NULL DEFAULT 0,
+			unique_cves INTEGER NOT NULL DEFAULT 0,
+			kev_count INTEGER NOT NULL DEFAULT 0,
+			exploitable_cves INTEGER NOT NULL DEFAULT 0,
+			expired_certs INTEGER NOT NULL DEFAULT 0,
+			expiring_certs INTEGER NOT NULL DEFAULT 0,
+			high_risk_licenses INTEGER NOT NULL DEFAULT 0,
+			avg_hygiene_score INTEGER NOT NULL DEFAULT 100
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(runtime, runtime_version)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(host_id)`,
@@ -209,6 +230,7 @@ func schemaStatements(dialect dbDialect) []string {
 		`CREATE INDEX IF NOT EXISTS idx_components_host ON components(host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_purl ON components(purl)`,
 		`CREATE INDEX IF NOT EXISTS idx_components_name ON components(name)`,
+		`CREATE INDEX IF NOT EXISTS idx_components_license_risk ON components(license_risk)`,
 		`CREATE INDEX IF NOT EXISTS idx_comp_vulns_vuln ON component_vulnerabilities(vuln_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshots_app_host ON snapshots(app_id, host_id, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshots_collected ON snapshots(collected_at)`,

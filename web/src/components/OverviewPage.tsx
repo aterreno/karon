@@ -171,6 +171,12 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
                     TLS certs expired / expiring
                   </span>
                 )}
+                {(data.high_risk_licenses || 0) > 0 && (
+                  <span>
+                    <strong className="font-mono text-rose-300">{data.high_risk_licenses}</strong> high-risk OSS
+                    licenses
+                  </span>
+                )}
               </div>
             </div>
           </div>

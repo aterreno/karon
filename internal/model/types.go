@@ -70,6 +70,9 @@ type ProcessInfo struct {
 	StartedAt          time.Time `json:"started_at,omitempty"`
 	ArtifactModifiedAt time.Time `json:"artifact_modified_at,omitempty"` // Last-modified time of served JAR/package/binary ("when was this deployed?")
 	IsUnmapped         bool      `json:"is_unmapped,omitempty"`          // True if host has app_mappings and this process matched none (shadow/unowned)
+	GitRepo            string    `json:"git_repo,omitempty"`             // Passively discovered source repository URL (sanitized, zero credentials)
+	GitCommit          string    `json:"git_commit,omitempty"`           // Passively discovered Git commit SHA (from Go buildinfo, JAR git.properties, .git/HEAD, env)
+	ImageRef           string    `json:"image_ref,omitempty"`            // Optional container image reference / digest when available
 }
 
 // TLSCertInfo captures an observed TLS/X.509 certificate from disk config or local TLS handshake.
@@ -121,15 +124,52 @@ type CycloneDXTool struct {
 	Version string `json:"version,omitempty"`
 }
 
+type CycloneDXLicense struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
+type CycloneDXLicenseChoice struct {
+	License    *CycloneDXLicense `json:"license,omitempty"`
+	Expression string            `json:"expression,omitempty"`
+}
+
 type CycloneDXComponent struct {
-	BOMRef     string              `json:"bom-ref,omitempty"`
-	Type       string              `json:"type"` // library, framework, operating-system, application, platform
-	Group      string              `json:"group,omitempty"`
-	Name       string              `json:"name"`
-	Version    string              `json:"version"`
-	PURL       string              `json:"purl,omitempty"`
-	Scope      string              `json:"scope,omitempty"`
-	Properties []CycloneDXProperty `json:"properties,omitempty"`
+	BOMRef     string                   `json:"bom-ref,omitempty"`
+	Type       string                   `json:"type"` // library, framework, operating-system, application, platform
+	Group      string                   `json:"group,omitempty"`
+	Name       string                   `json:"name"`
+	Version    string                   `json:"version"`
+	PURL       string                   `json:"purl,omitempty"`
+	Scope      string                   `json:"scope,omitempty"`
+	Licenses   []CycloneDXLicenseChoice `json:"licenses,omitempty"`
+	Properties []CycloneDXProperty      `json:"properties,omitempty"`
+}
+
+// PrimaryLicense returns the first SPDX license ID, expression, or name present on the component.
+func (c CycloneDXComponent) PrimaryLicense() string {
+	for _, lc := range c.Licenses {
+		if lc.Expression != "" {
+			return lc.Expression
+		}
+		if lc.License != nil {
+			if lc.License.ID != "" {
+				return lc.License.ID
+			}
+			if lc.License.Name != "" {
+				return lc.License.Name
+			}
+		}
+	}
+	return c.GetProperty("karon:license")
+}
+
+// MakeLicenseChoices constructs a standard CycloneDX 1.5 licenses[] array from an SPDX string.
+func MakeLicenseChoices(raw string) []CycloneDXLicenseChoice {
+	if raw == "" {
+		return nil
+	}
+	return []CycloneDXLicenseChoice{{License: &CycloneDXLicense{ID: raw}}}
 }
 
 type CycloneDXProperty struct {

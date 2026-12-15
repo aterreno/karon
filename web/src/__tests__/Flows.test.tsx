@@ -66,7 +66,7 @@ const appsList = [
 ];
 
 const overviewPayload = {
-  server_version: '0.5.1',
+  server_version: '0.6.0',
   total_apps: 3,
   total_hosts: 3,
   total_processes: 3,
@@ -78,6 +78,7 @@ const overviewPayload = {
   eol_hosts: 1,
   shadow_processes: 0,
   legacy_processes: 2,
+  high_risk_licenses: 2,
   severity_counts: { CRITICAL: 1, HIGH: 1, MEDIUM: 0, LOW: 0, UNKNOWN: 0 },
   runtime_breakdown: [
     { label: 'kotlin 21.0.5', count: 1 },
@@ -153,6 +154,8 @@ const componentsPayload = [
     ecosystem: 'npm',
     source_dir: '/var/www/partner-portal/dist',
     scanner: 'native-frontend',
+    license: 'MIT',
+    license_risk: 'low',
     vuln_count: 1,
     max_severity: 'MEDIUM',
   },
@@ -315,6 +318,185 @@ beforeEach(() => {
           markdown_report: '# Audit Report',
         });
       }
+      if (url.includes('/api/v1/search')) {
+        return ok({
+          query: 'log4j',
+          total_hits: 2,
+          affected_apps_count: 1,
+          exposed_apps_count: 1,
+          hits: [
+            {
+              category: 'vulnerability',
+              id: 'CVE-2021-44228',
+              title: 'CVE-2021-44228',
+              subtitle: 'Apache Log4j2 JNDI RCE · 1 app(s) affected',
+              badge: 'CISA KEV',
+              severity: 'CRITICAL',
+              exposure: 'internet-exposed',
+            },
+            {
+              category: 'library',
+              id: 'comp-1',
+              title: 'org.apache.logging.log4j:log4j-core@2.14.1',
+              subtitle: 'order-fulfilment-api (order-fulfilment-pod) · /opt/fulfilment',
+              badge: 'Maven · Apache-2.0',
+              severity: 'CRITICAL',
+              app_id: 'order-fulfilment-api::prod',
+              app_name: 'order-fulfilment-api',
+            },
+          ],
+          incident_brief_markdown:
+            '## Karon Zero-Day Blast Radius Brief: `log4j`\n- **order-fulfilment-api** (team: `fulfilment-eng`) **[INTERNET-EXPOSED]**',
+        });
+      }
+      if (url.includes('/api/v1/scorecards')) {
+        return ok({
+          org_score: 74,
+          org_grade: 'C',
+          generated_at: '2026-12-14T12:00:00Z',
+          teams: [
+            {
+              team: 'fulfilment-eng',
+              business_unit: 'Commerce Platform',
+              app_count: 2,
+              score: 82,
+              grade: 'B',
+              eol_count: 0,
+              kev_count: 1,
+              exploitable_cves: 1,
+              expiring_certs: 0,
+              shadow_count: 0,
+              high_risk_licenses: 0,
+              provenance_coverage_pct: 100,
+            },
+          ],
+          trends: [
+            {
+              date: '2026-12-01',
+              total_apps: 3,
+              total_hosts: 3,
+              total_processes: 3,
+              eol_processes: 4,
+              eol_hosts: 2,
+              shadow_processes: 1,
+              unique_cves: 5,
+              kev_count: 2,
+              exploitable_cves: 2,
+              expired_certs: 1,
+              expiring_certs: 1,
+              high_risk_licenses: 2,
+              avg_hygiene_score: 58,
+            },
+            {
+              date: '2026-12-14',
+              total_apps: 3,
+              total_hosts: 3,
+              total_processes: 3,
+              eol_processes: 2,
+              eol_hosts: 1,
+              shadow_processes: 0,
+              unique_cves: 2,
+              kev_count: 1,
+              exploitable_cves: 1,
+              expired_certs: 0,
+              expiring_certs: 1,
+              high_risk_licenses: 2,
+              avg_hygiene_score: 74,
+            },
+          ],
+          dx_catalog_preview: [
+            {
+              identifier: 'order-fulfilment-api',
+              name: 'order-fulfilment-api',
+              type: 'service',
+              owner_team: 'fulfilment-eng',
+              domain: 'Commerce Platform',
+              properties: { karon_hygiene_score: 85, karon_git_repo: 'https://github.com/acme-enterprise/order-fulfilment-api' },
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/policies/evaluate')) {
+        return ok({
+          overall_status: 'FAIL',
+          fail_on: 'high',
+          policy_source: 'built-in-enterprise-defaults',
+          evaluated_at: '2026-12-14T12:00:00Z',
+          total_rules: 2,
+          passed_rules: 1,
+          failed_rules: 1,
+          total_violations: 1,
+          results: [
+            {
+              rule: {
+                id: 'no-high-risk-licenses-tier1',
+                name: 'No Strong Copyleft / Source-Available Licenses in Production',
+                severity: 'high',
+                enabled: true,
+                type: 'no_high_risk_license',
+                description: 'Flag AGPL/GPL/BSL/SSPL libraries in production.',
+              },
+              status: 'FAIL',
+              violation_count: 1,
+              violations: [
+                {
+                  rule_id: 'no-high-risk-licenses-tier1',
+                  rule_name: 'No Strong Copyleft / Source-Available Licenses in Production',
+                  severity: 'high',
+                  app_id: 'order-fulfilment-api::prod',
+                  app_name: 'order-fulfilment-api',
+                  environment: 'prod',
+                  team: 'fulfilment-eng',
+                  target: 'com.itextpdf:itextpdf@5.5.13.3 (Maven)',
+                  message: 'High-risk license AGPL-3.0-only — Strong network copyleft',
+                  remediation: 'Replace with permissive alternative (MIT/Apache-2.0)',
+                },
+              ],
+            },
+            {
+              rule: {
+                id: 'no-shadow-unmapped',
+                name: 'Zero Unmapped Shadow Processes',
+                severity: 'medium',
+                enabled: true,
+                type: 'no_shadow_procs',
+                description: 'Every process must map to an app.',
+              },
+              status: 'PASS',
+              violation_count: 0,
+              violations: [],
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/licenses')) {
+        return ok({
+          total_components: 10,
+          licensed_components: 8,
+          risk_counts: { high: 2, medium: 1, low: 5, unknown: 2 },
+          top_licenses: [
+            { label: 'MIT', count: 4 },
+            { label: 'AGPL-3.0-only', count: 1 },
+          ],
+          findings: [
+            {
+              app_id: 'order-fulfilment-api::prod',
+              app_name: 'order-fulfilment-api',
+              environment: 'prod',
+              team: 'fulfilment-eng',
+              criticality: 'tier-1',
+              hostname: 'order-fulfilment-pod',
+              package_name: 'com.itextpdf:itextpdf',
+              version: '5.5.13.3',
+              ecosystem: 'Maven',
+              source_dir: '/opt/fulfilment',
+              license: 'AGPL-3.0-only',
+              risk: 'high',
+              reason: 'Strong network copyleft (AGPL) — triggers source disclosure for SaaS/networked apps',
+            },
+          ],
+        });
+      }
       if (url.includes('/api/v1/overview')) return ok(overviewPayload);
       if (url.includes('/remediation')) {
         return ok({
@@ -389,7 +571,36 @@ beforeEach(() => {
         return ok({
           app: appsList[0],
           hosts: [hostsPayload[0]],
-          processes: [],
+          processes: [
+            {
+              id: 1,
+              app_id: 'order-fulfilment-api::prod',
+              app_name: 'order-fulfilment-api',
+              environment: 'prod',
+              host_id: 'k8s-pod-1',
+              hostname: 'order-fulfilment-pod',
+              platform: 'kubernetes',
+              os_name: 'Alpine Linux 3.21.2',
+              pid: 18,
+              user: 'appuser',
+              name: 'java',
+              exe: '/opt/java/bin/java',
+              cmdline: 'java -jar /srv/fulfilment/app.jar',
+              cwd: '/srv/fulfilment',
+              served_dir: '/srv/fulfilment',
+              entrypoint: 'app.jar',
+              runtime: 'kotlin',
+              runtime_version: '21.0.5',
+              runtime_detail: 'Kotlin 2.0.21',
+              framework: 'Spring Boot 3.3.4',
+              listening_ports: [8080],
+              memory_rss_mb: 512,
+              git_repo: 'https://github.com/acme-enterprise/order-fulfilment-api',
+              git_commit: '9a4f81c2e7b0',
+              image_ref: 'ghcr.io/acme-enterprise/order-fulfilment-api:3.4.1',
+              last_seen_at: '2026-12-14T12:00:00Z',
+            },
+          ],
           components: componentsPayload,
           vulnerabilities: vulnsPayload,
         });
@@ -413,7 +624,7 @@ describe('End-to-End Karon UI Flows', () => {
     window.history.pushState({}, '', '/');
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/v0\.5\.1 · Apache-2\.0/)).toBeInTheDocument();
+      expect(screen.getByText(/v0\.6\.0 · Apache-2\.0/)).toBeInTheDocument();
     });
 
     for (const label of [
@@ -634,6 +845,60 @@ describe('End-to-End Karon UI Flows', () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe('/');
       expect(screen.getByText(/Built for real engineers/i)).toBeInTheDocument();
+    });
+  });
+
+  it('exercises Cmd+K Zero-Day Search, Scorecards & DX Export, Runtime Policies, License Risk, and Git Provenance', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // 1. Open Cmd+K Global Zero-Day Search via keyboard shortcut & search "log4j"
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    const searchInput = await screen.findByPlaceholderText(/Zero-Day Search/i);
+    fireEvent.change(searchInput, { target: { value: 'log4j' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('CVE-2021-44228')).toBeInTheDocument();
+      expect(screen.getByText('Copy Zero-Day Incident Brief (.md)')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Preview Brief'));
+    await waitFor(() => {
+      expect(screen.getByText(/Karon Zero-Day Blast Radius Brief/i)).toBeInTheDocument();
+    });
+    // Click library hit to jump straight to AppDetailPage and verify Git Provenance + Backstage YAML link
+    fireEvent.click(screen.getByText('org.apache.logging.log4j:log4j-core@2.14.1'));
+    await waitFor(() => {
+      expect(screen.getByText('Code-to-Prod Provenance')).toBeInTheDocument();
+      expect(screen.getByText('https://github.com/acme-enterprise/order-fulfilment-api')).toBeInTheDocument();
+      expect(screen.getByText(/commit 9a4f81c2e7b0/)).toBeInTheDocument();
+      expect(screen.getByText('Backstage YAML')).toBeInTheDocument();
+    });
+
+    // 2. Scorecards & Trends tab + DX (getdx.com) catalog JSON preview
+    fireEvent.click(screen.getAllByText('Scorecards & Trends')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('74/100')).toBeInTheDocument();
+      expect(screen.getByText('fulfilment-eng')).toBeInTheDocument();
+      expect(screen.getByText('30-Day Risk Burn-Down & Hygiene Trend')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Preview DX Payload'));
+    await waitFor(() => {
+      expect(screen.getByText(/dx\.catalog\.v1/)).toBeInTheDocument();
+    });
+
+    // 3. Runtime Policies tab
+    fireEvent.click(screen.getAllByText('Runtime Policies')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('POLICY GATE: FAIL')).toBeInTheDocument();
+      expect(screen.getByText(/High-risk license AGPL-3\.0-only/)).toBeInTheDocument();
+    });
+
+    // 4. License Risk tab
+    fireEvent.click(screen.getAllByText('License Risk')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('com.itextpdf:itextpdf@5.5.13.3')).toBeInTheDocument();
+      expect(screen.getByText(/Strong network copyleft \(AGPL\)/)).toBeInTheDocument();
     });
   });
 });

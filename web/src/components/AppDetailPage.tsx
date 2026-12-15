@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, Download, FolderOpen, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, ExternalLink, FileCode2, FolderOpen, GitBranch, Package, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
 import { api } from '../api';
 import type { AppDetailResponse, RemediationBrief } from '../types';
 import {
   CertStatusBadge,
   EnvBadge,
   KEVBadge,
+  LicenseRiskBadge,
   PlatformBadge,
   ReachabilityBadge,
   RuntimeBadge,
@@ -126,6 +127,13 @@ export function AppDetailPage({ appId, onBack }: Props) {
             <Sparkles className="h-3.5 w-3.5" /> Modernization Brief
           </button>
           <a
+            href={api.getBackstageUrl(app.id)}
+            download="catalog-info.yaml"
+            className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-600/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-600/25"
+          >
+            <FileCode2 className="h-3.5 w-3.5" /> Backstage YAML
+          </a>
+          <a
             href={api.getAppSBOMUrl(app.id)}
             download
             className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-600/30"
@@ -214,6 +222,36 @@ export function AppDetailPage({ appId, onBack }: Props) {
                   </div>
                   <div className="mt-1 break-all font-mono text-[11px] text-slate-400">{p.cmdline}</div>
                 </div>
+                {(p.git_repo || p.git_commit || p.image_ref) && (
+                  <div className="md:col-span-2 border-t border-slate-800/80 pt-2.5">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-400">
+                      <GitBranch className="h-3.5 w-3.5" /> Code-to-Prod Provenance
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {p.git_repo && (
+                        <a
+                          href={p.git_repo.startsWith('http') ? p.git_repo : undefined}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-200 hover:bg-emerald-500/20"
+                        >
+                          {p.git_repo}
+                          {p.git_repo.startsWith('http') && <ExternalLink className="h-3 w-3" />}
+                        </a>
+                      )}
+                      {p.git_commit && (
+                        <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
+                          commit {p.git_commit.slice(0, 12)}
+                        </span>
+                      )}
+                      {p.image_ref && (
+                        <span className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[11px] text-indigo-200">
+                          <Package className="h-3 w-3" /> {p.image_ref}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -279,6 +317,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
                   <th className="px-4 py-3">Component</th>
                   <th className="px-4 py-3">Version</th>
                   <th className="px-4 py-3">Ecosystem</th>
+                  <th className="px-4 py-3">License</th>
                   <th className="px-4 py-3">Source Folder</th>
                   <th className="px-4 py-3">Scanner</th>
                   <th className="px-4 py-3">CVEs</th>
@@ -290,6 +329,9 @@ export function AppDetailPage({ appId, onBack }: Props) {
                     <td className="px-4 py-2.5 font-mono text-slate-100">{c.name}</td>
                     <td className="px-4 py-2.5 font-mono text-slate-300">{c.version}</td>
                     <td className="px-4 py-2.5 text-slate-400">{c.ecosystem || c.type}</td>
+                    <td className="px-4 py-2.5">
+                      <LicenseRiskBadge license={c.license} risk={c.license_risk} />
+                    </td>
                     <td className="px-4 py-2.5 font-mono text-slate-400">{c.source_dir || '—'}</td>
                     <td className="px-4 py-2.5 font-mono text-slate-500">{c.scanner || '—'}</td>
                     <td className="px-4 py-2.5">

@@ -176,7 +176,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '0.5.1'
+    '0.6.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -414,8 +414,9 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">
                   Joins every live component PURL with <strong className="text-slate-200">OSV.dev</strong>,{' '}
                   <strong className="text-slate-200">Grype</strong>, <strong className="text-rose-300">CISA KEV</strong>,{' '}
-                  <strong className="text-slate-200">FIRST.org EPSS</strong> &amp; TCP exposure — plus passive TLS cert
-                  expiry, drift timelines, Google SSO, and <strong className="text-slate-200">DORA / PCI-DSS 4.0 / ISO 27001 / NIS2</strong> audit packs.
+                  <strong className="text-slate-200">EPSS</strong> &amp; <strong className="text-emerald-300">SPDX License Risk</strong>{' '}
+                  — plus <strong className="text-slate-200">⌘K Zero-Day Search</strong>, Git provenance, Runtime Policy gates,
+                  Team Scorecards (DX &amp; Backstage), TLS cert expiry, and <strong className="text-slate-200">DORA / PCI-DSS 4.0</strong> audit packs.
                 </p>
               </div>
             </div>

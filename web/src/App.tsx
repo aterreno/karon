@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  Award,
   BookOpen,
   Boxes,
   Clock,
@@ -16,8 +17,11 @@ import {
   PlusCircle,
   Radar,
   RefreshCw,
+  Scale,
+  Search,
   Server,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import { api } from './api';
 import type {
@@ -44,6 +48,10 @@ import { ComponentsPage } from './components/ComponentsPage';
 import { HostsPage } from './components/HostsPage';
 import { ChangesPage } from './components/ChangesPage';
 import { CompliancePage } from './components/CompliancePage';
+import { ScorecardsPage } from './components/ScorecardsPage';
+import { PoliciesPage } from './components/PoliciesPage';
+import { LicensesPage } from './components/LicensesPage';
+import { CommandPalette } from './components/CommandPalette';
 import { OnboardModal } from './components/OnboardModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
@@ -56,6 +64,9 @@ import {
 
 type Tab =
   | 'overview'
+  | 'scorecards'
+  | 'policies'
+  | 'licenses'
   | 'map'
   | 'legacy'
   | 'changes'
@@ -68,6 +79,9 @@ type Tab =
 
 const VALID_TABS = new Set<string>([
   'overview',
+  'scorecards',
+  'policies',
+  'licenses',
   'map',
   'legacy',
   'changes',
@@ -94,6 +108,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>(() => readInitialTab());
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [onboardOpen, setOnboardOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -161,6 +176,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (view.kind !== 'app') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [view.kind]);
+
+  useEffect(() => {
     if (IS_STATIC_SITE && view.kind === 'app') {
       window.location.assign(buildExternalDemoUrl(tab));
     }
@@ -204,7 +231,7 @@ export default function App() {
 
   const appVersion = (
     overview?.server_version ||
-    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.5.1')
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.6.0')
   ).replace(/^v/, '');
 
   if (view.kind === 'home') {
@@ -295,6 +322,9 @@ export default function App() {
 
   const navItems: { id: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
     { id: 'overview', label: 'Landscape Overview', icon: Activity },
+    { id: 'scorecards', label: 'Scorecards & Trends', icon: Award },
+    { id: 'policies', label: 'Runtime Policies', icon: ShieldCheck },
+    { id: 'licenses', label: 'License Risk', icon: Scale, badge: overview?.high_risk_licenses },
     { id: 'map', label: 'Org Topology Map', icon: Network },
     { id: 'legacy', label: 'Legacy & EOL Radar', icon: Clock, badge: legacyItems.length },
     { id: 'changes', label: 'Change Timeline', icon: GitCommitHorizontal, badge: changes.length },
@@ -392,7 +422,7 @@ export default function App() {
           <div className="mt-1 flex items-center justify-between">
             <span>Version</span>
             <span className="font-mono text-slate-300">
-              v{(overview?.server_version || (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.5.1')).replace(/^v/, '')}
+              v{appVersion}
             </span>
           </div>
         </div>
@@ -411,6 +441,16 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-950/35 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-950/60"
+            >
+              <Search className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Zero-Day Search</span>
+              <kbd className="rounded border border-indigo-500/35 bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+                ⌘K
+              </kbd>
+            </button>
             <button
               onClick={() => openDocs('getting-started')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-950/25 px-3 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-950/50"
@@ -496,6 +536,12 @@ export default function App() {
               />
             )}
 
+            {tab === 'scorecards' && <ScorecardsPage />}
+
+            {tab === 'policies' && <PoliciesPage onSelectApp={openApp} />}
+
+            {tab === 'licenses' && <LicensesPage onSelectApp={openApp} />}
+
             {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
 
             {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
@@ -525,6 +571,17 @@ export default function App() {
       </div>
 
       <OnboardModal open={onboardOpen} onClose={() => setOnboardOpen(false)} />
+      <CommandPalette
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelectApp={openApp}
+        onNavigate={(t) => {
+          if (VALID_TABS.has(t)) {
+            setTab(t as Tab);
+            setSelectedAppId(null);
+          }
+        }}
+      />
     </div>
   );
 }

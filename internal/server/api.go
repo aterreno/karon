@@ -30,12 +30,13 @@ const (
 	defaultSyncCooldown         = 15 * time.Second
 )
 
-// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, and operational rate limits.
+// ServerOptions configures HTTP security, CORS, static UI serving, AI advisor, Google SSO, policy rules, and operational rate limits.
 type ServerOptions struct {
 	APIKey       string              // Optional Bearer token required for agent ingestion (POST /api/v1/snapshots)
 	ReadAPIKey   string              // Optional Bearer token required for read APIs, /metrics, and manual CVE sync
 	CORSOrigin   string              // Allowed Access-Control-Allow-Origin (empty disables CORS headers)
 	WebDir       string              // Optional directory containing built frontend SPA assets
+	PolicyFile   string              // Optional YAML file overriding built-in runtime governance policy rules
 	SyncCooldown time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
 	Advisor      *RemediationAdvisor // Optional remediation & AI modernization advisor
 	Auth         *AuthManager        // Optional Google OAuth2/OIDC SSO manager (nil/disabled preserves demo mode)
@@ -47,6 +48,8 @@ type Server struct {
 	enricher          *CVEEnricher
 	advisor           *RemediationAdvisor
 	auth              *AuthManager
+	policyRules       []PolicyRule
+	policySource      string
 	apiKey            string
 	readAPIKey        string
 	corsOrigin        string
@@ -87,11 +90,14 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 			absWeb = resolved
 		}
 	}
+	policyRules, policySource := LoadPolicyRules(opts.PolicyFile)
 	s := &Server{
 		store:        store,
 		enricher:     enricher,
 		advisor:      advisor,
 		auth:         authMgr,
+		policyRules:  policyRules,
+		policySource: policySource,
 		apiKey:       opts.APIKey,
 		readAPIKey:   opts.ReadAPIKey,
 		corsOrigin:   strings.TrimSpace(opts.CORSOrigin),
@@ -149,6 +155,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.withReadAuth(s.handleGetApp))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.withReadAuth(s.handleGetAppSBOM))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/remediation", s.withReadAuth(s.handleGetAppRemediation))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}/backstage", s.withReadAuth(s.handleGetAppBackstage))
+	s.mux.HandleFunc("GET /api/v1/search", s.withReadAuth(s.handleGlobalSearch))
+	s.mux.HandleFunc("GET /api/v1/licenses", s.withReadAuth(s.handleListLicenses))
+	s.mux.HandleFunc("GET /api/v1/scorecards", s.withReadAuth(s.handleScorecards))
+	s.mux.HandleFunc("GET /api/v1/policies/evaluate", s.withReadAuth(s.handleEvaluatePolicies))
 	s.mux.HandleFunc("GET /api/v1/runtimes", s.withReadAuth(s.handleListRuntimes))
 	s.mux.HandleFunc("GET /api/v1/legacy", s.withReadAuth(s.handleListLegacyRadar))
 	s.mux.HandleFunc("GET /api/v1/changes", s.withReadAuth(s.handleListChanges))
@@ -243,6 +254,14 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeGauge("karon_exploitable_cves_total", "High-likelihood exploitable CVEs (CISA KEV or EPSS >= 10%)", int64(ov.ExploitableCVEs))
 	writeGauge("karon_tls_certs_expiring_total", "Discovered TLS certificates expiring within 30 days", int64(ov.ExpiringCerts))
 	writeGauge("karon_tls_certs_expired_total", "Discovered TLS certificates already expired", int64(ov.ExpiredCerts))
+	writeGauge("karon_high_risk_licenses_total", "Deployed SBOM components carrying high-risk copyleft or source-available licenses", int64(ov.HighRiskLicenses))
+
+	if sc, err := s.store.GetScorecards(r.Context()); err == nil && sc != nil {
+		writeGauge("karon_org_hygiene_score", "Organization-wide runtime hygiene score (0-100)", int64(sc.OrgScore))
+	}
+	if pol, err := s.store.EvaluatePolicies(r.Context(), s.policyRules, s.policySource, "", "high"); err == nil && pol != nil {
+		writeGauge("karon_policy_violations_total", "Active runtime governance policy violations across the estate", int64(pol.TotalViolations))
+	}
 
 	fmt.Fprintf(&b, "# HELP karon_vulnerabilities_total Vulnerability instances grouped by severity\n# TYPE karon_vulnerabilities_total gauge\n")
 	for _, sev := range []string{"CRITICAL", "HIGH", "MEDIUM", "LOW"} {
@@ -396,6 +415,64 @@ func (s *Server) handleGetAppRemediation(w http.ResponseWriter, r *http.Request)
 	}
 	brief := s.advisor.Generate(r.Context(), detail)
 	writeJSON(w, http.StatusOK, brief)
+}
+
+func (s *Server) handleGetAppBackstage(w http.ResponseWriter, r *http.Request) {
+	rawID := r.PathValue("id")
+	appID, err := url.PathUnescape(rawID)
+	if err != nil {
+		appID = rawID
+	}
+	doc, err := s.store.RenderBackstageCatalogYAML(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="catalog-info.yaml"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(doc))
+}
+
+func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.store.GlobalSearch(r.Context(), r.URL.Query().Get("q"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleListLicenses(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.store.GetLicenseSummary(r.Context(), r.URL.Query().Get("risk"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleScorecards(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.store.GetScorecards(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleEvaluatePolicies(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	resp, err := s.store.EvaluatePolicies(r.Context(), s.policyRules, s.policySource, q.Get("app_id"), q.Get("fail_on"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
