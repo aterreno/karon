@@ -32,7 +32,12 @@
 ```
 
 [![CI](https://github.com/aterreno/karon/actions/workflows/ci.yml/badge.svg)](https://github.com/aterreno/karon/actions/workflows/ci.yml)
+[![Docs & Homepage](https://img.shields.io/badge/Docs_%26_Homepage-GitHub_Pages-06b6d4.svg)](https://aterreno.github.io/karon/)
+[![Live Demo](https://img.shields.io/badge/Live_Console-Render-6366f1.svg)](https://karon-demo.onrender.com/app)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-indigo.svg)](./LICENSE)
+
+- **Instant Homepage & Engineering How-To Docs (GitHub Pages — zero cold start)**: [https://aterreno.github.io/karon/](https://aterreno.github.io/karon/)
+- **Interactive Live Landscape Console (Render)**: [https://karon-demo.onrender.com/app](https://karon-demo.onrender.com/app)
 
 **Karon** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central inventory & CVE server (`karon-server`), and web dashboard that maps **what is actually running in production** — even software deployed years ago — across **Kubernetes, Docker, VMware, cloud VMs, bare metal, IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe), and macOS**, joined automatically with open vulnerability data (**OSV.dev** & **Anchore Grype**) and End-of-Life (EOL) intelligence.
 

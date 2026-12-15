@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Boxes,
   Clock,
   Cpu,
@@ -31,6 +32,7 @@ import type {
   VulnerabilitySummary,
 } from './types';
 import { LandingPage } from './components/LandingPage';
+import { DocsPage } from './components/DocsPage';
 import { OverviewPage } from './components/OverviewPage';
 import { AppsPage } from './components/AppsPage';
 import { AppDetailPage } from './components/AppDetailPage';
@@ -44,6 +46,13 @@ import { ChangesPage } from './components/ChangesPage';
 import { CompliancePage } from './components/CompliancePage';
 import { OnboardModal } from './components/OnboardModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import {
+  buildExternalDemoUrl,
+  IS_STATIC_SITE,
+  parseRoute,
+  withBase,
+  type AppView,
+} from './routes';
 
 type Tab =
   | 'overview'
@@ -57,13 +66,32 @@ type Tab =
   | 'components'
   | 'hosts';
 
-function isAppRoute(pathname: string): boolean {
-  return pathname === '/app' || pathname.startsWith('/app/');
+const VALID_TABS = new Set<string>([
+  'overview',
+  'map',
+  'legacy',
+  'changes',
+  'compliance',
+  'apps',
+  'runtimes',
+  'vulnerabilities',
+  'components',
+  'hosts',
+]);
+
+function readInitialTab(): Tab {
+  try {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t && VALID_TABS.has(t)) return t as Tab;
+  } catch {
+    // ignore
+  }
+  return 'overview';
 }
 
 export default function App() {
-  const [inApp, setInApp] = useState<boolean>(() => isAppRoute(window.location.pathname));
-  const [tab, setTab] = useState<Tab>('overview');
+  const [view, setView] = useState<AppView>(() => parseRoute(window.location.pathname));
+  const [tab, setTab] = useState<Tab>(() => readInitialTab());
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [onboardOpen, setOnboardOpen] = useState(false);
 
@@ -81,6 +109,9 @@ export default function App() {
   const [error, setError] = useState('');
 
   const loadAll = useCallback(async () => {
+    if (IS_STATIC_SITE) {
+      return;
+    }
     try {
       const auth = await api
         .getAuthMe()
@@ -121,33 +152,75 @@ export default function App() {
   }, [loadAll]);
 
   useEffect(() => {
-    const onPopState = () => setInApp(isAppRoute(window.location.pathname));
+    const onPopState = () => {
+      setView(parseRoute(window.location.pathname));
+      setTab(readInitialTab());
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  useEffect(() => {
+    if (IS_STATIC_SITE && view.kind === 'app') {
+      window.location.assign(buildExternalDemoUrl(tab));
+    }
+  }, [view.kind, tab]);
+
   const launchDemo = (initialTab?: string) => {
-    if (initialTab) {
+    if (IS_STATIC_SITE) {
+      window.location.assign(buildExternalDemoUrl(initialTab));
+      return;
+    }
+    if (initialTab && VALID_TABS.has(initialTab)) {
       setTab(initialTab as Tab);
       setSelectedAppId(null);
     }
-    setInApp(true);
-    if (!isAppRoute(window.location.pathname)) {
-      window.history.pushState({}, '', '/app');
+    setView({ kind: 'app' });
+    const appPath = withBase('/app');
+    if (window.location.pathname !== appPath) {
+      window.history.pushState({}, '', appPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const openDocs = (slug = 'getting-started') => {
+    const cleanSlug = slug.trim() || 'getting-started';
+    setView({ kind: 'docs', slug: cleanSlug });
+    const docsPath = withBase(`/docs/${cleanSlug}`);
+    if (window.location.pathname !== docsPath) {
+      window.history.pushState({}, '', docsPath);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
   const goHome = () => {
-    setInApp(false);
-    if (window.location.pathname !== '/') {
-      window.history.pushState({}, '', '/');
+    setView({ kind: 'home' });
+    const homePath = withBase('/');
+    if (window.location.pathname !== homePath) {
+      window.history.pushState({}, '', homePath);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
-  if (!inApp) {
-    return <LandingPage overview={overview} onLaunchDemo={launchDemo} />;
+  const appVersion = (
+    overview?.server_version ||
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.5.1')
+  ).replace(/^v/, '');
+
+  if (view.kind === 'home') {
+    return <LandingPage overview={overview} onLaunchDemo={launchDemo} onOpenDocs={openDocs} />;
+  }
+
+  if (view.kind === 'docs') {
+    return (
+      <DocsPage
+        slug={view.slug}
+        version={appVersion}
+        onSelectGuide={openDocs}
+        onGoHome={goHome}
+        onLaunchDemo={launchDemo}
+      />
+    );
   }
 
   if (authStatus?.sso_enabled && !authStatus.authenticated) {
@@ -338,6 +411,12 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => openDocs('getting-started')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-950/25 px-3 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-950/50"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-cyan-400" /> Docs
+            </button>
             <button
               onClick={() => setOnboardOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-600/25"

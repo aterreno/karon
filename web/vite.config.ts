@@ -23,9 +23,11 @@ function resolveKaronVersion(): string {
 }
 
 export default defineConfig({
+  base: process.env.VITE_BASE_PATH || '/',
   plugins: [react(), tailwindcss()],
   define: {
     __KARON_VERSION__: JSON.stringify(resolveKaronVersion()),
+    __KARON_DEMO_URL__: JSON.stringify((process.env.VITE_DEMO_URL || '').trim().replace(/\/+$/, '')),
   },
   server: {
     port: 5173,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Boxes,
   Check,
   Copy,
@@ -14,10 +15,13 @@ import {
   Terminal,
 } from 'lucide-react';
 import type { OverviewResponse } from '../types';
+import { DOC_GUIDES } from '../data/docsGuides';
+import { IS_STATIC_SITE } from '../routes';
 
 interface Props {
   overview: OverviewResponse | null;
   onLaunchDemo: (initialTab?: string) => void;
+  onOpenDocs?: (slug?: string) => void;
 }
 
 const GITHUB_URL = 'https://github.com/aterreno/karon';
@@ -153,9 +157,20 @@ ssh readonly@sles10-host 'KARON_APP_NAME=legacy-erp KARON_ENV=prod sh -s -- --dr
   },
 ];
 
-export function LandingPage({ overview, onLaunchDemo }: Props) {
+export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const [qsTab, setQsTab] = useState('local');
   const [copied, setCopied] = useState(false);
+
+  const openDocs = (slug?: string) => onOpenDocs?.(slug || 'getting-started');
+  const qsGuideMap: Record<string, string> = {
+    local: 'getting-started',
+    docker: 'getting-started',
+    k8s: 'kubernetes',
+    cloud: 'cloud-serverless',
+    legacy: 'linux-legacy',
+    mainframe: 'enterprise-mainframe',
+    enterprise: 'enterprise-mainframe',
+  };
 
   const activeSnippet = QUICKSTART_TABS.find((t) => t.id === qsTab) || QUICKSTART_TABS[0];
   const appVersion = (
@@ -198,6 +213,12 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
             <a href="#how-it-works" className="transition hover:text-white">
               How It Works
             </a>
+            <button
+              onClick={() => openDocs('getting-started')}
+              className="inline-flex items-center gap-1.5 text-cyan-300 transition hover:text-cyan-200"
+            >
+              <BookOpen className="h-3.5 w-3.5" /> Engineering Docs
+            </button>
             <a href="#quickstart" className="transition hover:text-white">
               Quick Start
             </a>
@@ -232,6 +253,8 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                     Live Demo Active · {overview.total_apps} Apps · {overview.total_processes} Live Runtimes ·{' '}
                     {overview.unique_cves} CVEs
                   </span>
+                ) : IS_STATIC_SITE ? (
+                  <span>Instant Global Docs · Interactive Live Sandbox on Render</span>
                 ) : (
                   <span>Open-Source Runtime Landscape &amp; CVE Intelligence</span>
                 )}
@@ -264,18 +287,24 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
                   Launch Interactive Demo <ArrowRight className="h-4 w-4" />
                 </button>
                 <button
+                  onClick={() => openDocs('getting-started')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-3 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-950/55"
+                >
+                  <BookOpen className="h-4 w-4 text-cyan-400" /> Engineering How-Tos
+                </button>
+                <button
                   onClick={() => onLaunchDemo('legacy')}
                   className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-sm font-semibold text-amber-200 transition hover:bg-amber-950/50"
                 >
                   Legacy &amp; EOL Radar
                 </button>
-                <button
-                  onClick={() => onLaunchDemo('vulnerabilities')}
-                  className="inline-flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-sm font-semibold text-rose-200 transition hover:bg-rose-950/50"
-                >
-                  <ShieldAlert className="h-4 w-4 text-rose-400" /> CVE Blast Radius
-                </button>
               </div>
+              {IS_STATIC_SITE && (
+                <p className="mt-3 text-xs text-slate-500">
+                  Docs &amp; homepage load instantaneously from GitHub Pages. Interactive live console runs on Render
+                  (free tier may take ~20s on first cold boot).
+                </p>
+              )}
 
               <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500">
                 <span className="inline-flex items-center gap-1.5">
@@ -546,6 +575,54 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
           </div>
         </section>
 
+        {/* Engineering How-To Guides Hub Preview */}
+        <section id="guides" className="border-t border-slate-800/70 bg-slate-950 py-20">
+          <div className="mx-auto max-w-6xl px-6">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="max-w-2xl">
+                <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                  <BookOpen className="h-3.5 w-3.5" /> Engineering How-Tos &amp; Runbooks
+                </div>
+                <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
+                  Built for real engineers — copy-paste guides for every platform
+                </h2>
+                <p className="mt-2 text-sm text-slate-400">
+                  Keep the executive summary on the home page and dive into deep, step-by-step rollouts with exact
+                  YAML, Helm, PowerShell, Ansible, Cosign verification, and compliance curl recipes.
+                </p>
+              </div>
+              <button
+                onClick={() => openDocs('getting-started')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-2.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-950/55"
+              >
+                Browse All 7 Guides <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {DOC_GUIDES.map((g) => (
+                <button
+                  key={g.slug}
+                  onClick={() => openDocs(g.slug)}
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/50 p-5 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/90"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="rounded bg-slate-950 px-2 py-0.5 font-mono text-indigo-300">{g.category}</span>
+                      <span className="font-mono text-slate-500">{g.readTime}</span>
+                    </div>
+                    <h3 className="mt-3 text-sm font-bold text-white group-hover:text-cyan-200">{g.shortTitle}</h3>
+                    <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-400">{g.subtitle}</p>
+                  </div>
+                  <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-cyan-400 group-hover:text-cyan-300">
+                    Read Engineering Guide <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* Quick Start */}
         <section id="quickstart" className="border-t border-slate-800/70 bg-slate-900/30 py-20">
           <div className="mx-auto max-w-4xl px-6">
@@ -585,21 +662,40 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
               <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-emerald-300">
                 {activeSnippet.cmd}
               </pre>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 bg-slate-900/50 px-4 py-2.5 text-xs">
+                <span className="text-slate-400">
+                  Need IAM policies, Helm values, Ansible inventory, or troubleshooting steps?
+                </span>
+                <button
+                  onClick={() => openDocs(qsGuideMap[qsTab] || 'getting-started')}
+                  className="inline-flex items-center gap-1 font-semibold text-cyan-300 hover:text-cyan-200"
+                >
+                  Open full {activeSnippet.label} guide <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Final CTA */}
             <div className="mt-14 rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/40 p-8 text-center">
               <h3 className="text-xl font-bold text-white">Explore the Live Karon Console</h3>
               <p className="mt-2 text-sm text-slate-300">
-                Inspect sample Kubernetes, VMware, Docker, bare-metal, and IBM Z mainframe workloads, search libraries
-                across the org, export CycloneDX SBOMs, and sync live OSV.dev CVEs.
+                Inspect sample Kubernetes, VMware, Docker, bare-metal, Windows IIS, and IBM Z mainframe workloads,
+                search libraries across the org, export CycloneDX SBOMs, and generate DORA / PCI-DSS audit packs.
               </p>
-              <button
-                onClick={() => onLaunchDemo('overview')}
-                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500"
-              >
-                Open Live Landscape Dashboard <ArrowRight className="h-4 w-4" />
-              </button>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={() => onLaunchDemo('overview')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500"
+                >
+                  Open Live Landscape Dashboard <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => openDocs('production-ops')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:bg-slate-800"
+                >
+                  <BookOpen className="h-4 w-4 text-cyan-400" /> Production Hardening Guide
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -613,6 +709,9 @@ export function LandingPage({ overview, onLaunchDemo }: Props) {
             <span>· Apache-2.0 · © 2026 Antonio Terreno</span>
           </div>
           <div className="flex items-center gap-5">
+            <button onClick={() => openDocs('getting-started')} className="hover:text-slate-300">
+              Engineering Docs
+            </button>
             <button onClick={() => onLaunchDemo('overview')} className="hover:text-slate-300">
               Live Demo
             </button>

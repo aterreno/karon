@@ -603,4 +603,37 @@ describe('End-to-End Karon UI Flows', () => {
       expect(screen.getByText('Google Workspace SSO Required')).toBeInTheDocument();
     });
   });
+
+  it('navigates from shiny Home Page into Engineering Docs, filters guides, switches pages, and returns Home', async () => {
+    window.history.pushState({}, '', '/');
+    render(<App />);
+    await waitFor(() => screen.getByText('Engineering How-Tos'));
+
+    fireEvent.click(screen.getByText('Engineering How-Tos'));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/docs/getting-started');
+      expect(screen.getByText('Quick Start, Dry-Run & Local Multi-Runtime Labs')).toBeInTheDocument();
+    });
+
+    // Switch to Kubernetes & Helm guide
+    fireEvent.click(screen.getAllByText('Kubernetes & Helm')[0]);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/docs/kubernetes');
+      expect(screen.getAllByText(/Official Helm Chart/).length).toBeGreaterThan(0);
+    });
+
+    // Switch to Windows Server & IIS guide
+    fireEvent.click(screen.getAllByText('Windows Server & IIS')[0]);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/docs/windows-iis');
+      expect(screen.getAllByText(/applicationHost\.config/).length).toBeGreaterThan(0);
+    });
+
+    // Return cleanly to Home Page
+    fireEvent.click(screen.getByText('Home'));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/');
+      expect(screen.getByText(/Built for real engineers/i)).toBeInTheDocument();
+    });
+  });
 });
