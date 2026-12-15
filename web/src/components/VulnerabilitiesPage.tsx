@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, Download, ExternalLink, FolderOpen, Search, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, Download, ExternalLink, FolderOpen, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api } from '../api';
-import type { VulnerabilitySummary } from '../types';
+import type { VEXStatement, VulnerabilitySummary } from '../types';
 import { EnvBadge, EPSSBadge, KEVBadge, PlatformBadge, ReachabilityBadge, SeverityBadge } from './Badges';
 
 interface Props {
@@ -50,16 +50,63 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
   const [search, setSearch] = useState('');
   const [sevFilter, setSevFilter] = useState('ALL');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [vexTarget, setVexTarget] = useState<{ cveId: string; appId: string; appName: string } | null>(null);
+  const [vexStatements, setVexStatements] = useState<VEXStatement[]>([]);
+  const [vexTarget, setVexTarget] = useState<{ cveId: string; appId: string; appName: string; existingId?: number } | null>(null);
   const [vexStatus, setVexStatus] = useState('risk_accepted');
   const [vexJustification, setVexJustification] = useState(VEX_JUSTIFICATIONS[1]);
   const [vexImpact, setVexImpact] = useState('');
-  const [vexExpires, setVexExpires] = useState(() => {
-    const d = new Date(Date.now() + 30 * 86400 * 1000);
-    return d.toISOString().slice(0, 10);
-  });
+  const defaultExpiry = () => new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
+  const [vexExpires, setVexExpires] = useState(defaultExpiry);
   const [vexError, setVexError] = useState('');
   const [vexSaving, setVexSaving] = useState(false);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listVEX()
+      .then((list) => {
+        if (!cancelled) setVexStatements(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled) setVexStatements([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [vulns]);
+
+  const vexByKey = new Map<string, VEXStatement>();
+  for (const st of vexStatements) {
+    vexByKey.set(`${st.cve_id}::${st.app_id}`, st);
+  }
+
+  const openVEXModal = (cveId: string, appId: string, appName: string) => {
+    const existing = vexByKey.get(`${cveId}::${appId}`);
+    setVexError('');
+    setVexStatus(existing?.status || 'risk_accepted');
+    setVexJustification(existing?.justification || VEX_JUSTIFICATIONS[1]);
+    setVexImpact(existing?.impact_statement || '');
+    setVexExpires(existing?.expires_at ? existing.expires_at.slice(0, 10) : defaultExpiry());
+    setVexTarget({ cveId, appId, appName, existingId: existing?.id });
+  };
+
+  const handleRevokeVEX = async (id: number) => {
+    setRevokingId(id);
+    setVexError('');
+    try {
+      await api.deleteVEX(id);
+      setVexStatements((prev) => prev.filter((st) => st.id !== id));
+      if (vexTarget?.existingId === id) {
+        setVexTarget(null);
+      }
+      onVEXUpdated?.();
+    } catch (e) {
+      setVexError(String(e));
+    } finally {
+      setRevokingId(null);
+    }
+  };
 
   const kevCount = vulns.filter((v) => v.is_kev).length;
   const exploitableCount = vulns.filter((v) => v.is_kev || (v.epss_score || 0) >= 0.1).length;
@@ -69,20 +116,20 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
       if (!v.is_kev) return false;
     } else if (sevFilter === 'EXPLOITABLE') {
       if (!v.is_kev && (v.epss_score || 0) < 0.1) return false;
-    } else if (sevFilter !== 'ALL' && v.severity.toUpperCase() !== sevFilter) {
+    } else if (sevFilter !== 'ALL' && (v.severity || '').toUpperCase() !== sevFilter) {
       return false;
     }
     if (search.trim()) {
       const q = search.toLowerCase();
       return (
-        v.id.toLowerCase().includes(q) ||
-        v.summary.toLowerCase().includes(q) ||
-        (v.aliases || []).some((a) => a.toLowerCase().includes(q)) ||
+        (v.id || '').toLowerCase().includes(q) ||
+        (v.summary || '').toLowerCase().includes(q) ||
+        (v.aliases || []).some((a) => (a || '').toLowerCase().includes(q)) ||
         (v.blast_radius || []).some(
           (b) =>
-            b.package_name.toLowerCase().includes(q) ||
-            b.app_name.toLowerCase().includes(q) ||
-            b.hostname.toLowerCase().includes(q)
+            (b.package_name || '').toLowerCase().includes(q) ||
+            (b.app_name || '').toLowerCase().includes(q) ||
+            (b.hostname || '').toLowerCase().includes(q)
         )
       );
     }
@@ -273,21 +320,38 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
                                 )}
                               </td>
                               <td className="px-3 py-2.5">
-                                <div className="flex flex-col items-start gap-1">
-                                  {b.vex_status && <VEXBadge status={b.vex_status} />}
-                                  {canWriteVEX ? (
-                                    <button
-                                      onClick={() =>
-                                        setVexTarget({ cveId: v.id, appId: b.app_id, appName: b.app_name })
-                                      }
-                                      className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-600/15 px-2 py-0.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-600/30"
-                                    >
-                                      <ShieldCheck className="h-3 w-3" /> Triage / VEX
-                                    </button>
-                                  ) : (
-                                    <span className="text-[10px] text-slate-500">Read-only role</span>
-                                  )}
-                                </div>
+                                {(() => {
+                                  const existingVex = vexByKey.get(`${v.id}::${b.app_id}`);
+                                  return (
+                                    <div className="flex flex-col items-start gap-1">
+                                      {(b.vex_status || existingVex?.status) && (
+                                        <VEXBadge status={b.vex_status || existingVex?.status} expiresAt={existingVex?.expires_at} />
+                                      )}
+                                      {canWriteVEX ? (
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          <button
+                                            onClick={() => openVEXModal(v.id, b.app_id, b.app_name)}
+                                            className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-600/15 px-2 py-0.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-600/30"
+                                          >
+                                            <ShieldCheck className="h-3 w-3" /> {existingVex ? 'Edit VEX' : 'Triage / VEX'}
+                                          </button>
+                                          {existingVex?.id !== undefined && (
+                                            <button
+                                              onClick={() => handleRevokeVEX(existingVex.id!)}
+                                              disabled={revokingId === existingVex.id}
+                                              title="Revoke OpenVEX statement"
+                                              className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-600/15 px-2 py-0.5 text-[11px] font-medium text-rose-200 hover:bg-rose-600/30 disabled:opacity-50"
+                                            >
+                                              <Trash2 className="h-3 w-3" /> {revokingId === existingVex.id ? 'Revoking...' : 'Revoke'}
+                                            </button>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="text-[10px] text-slate-500">Read-only role</span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
                             </tr>
                           ))}
@@ -415,20 +479,34 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
               )}
             </div>
 
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                onClick={() => setVexTarget(null)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveVEX}
-                disabled={vexSaving}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-              >
-                {vexSaving ? 'Saving...' : 'Save VEX Decision'}
-              </button>
+            <div className="mt-5 flex items-center justify-between gap-2">
+              <div>
+                {vexTarget.existingId !== undefined && (
+                  <button
+                    onClick={() => handleRevokeVEX(vexTarget.existingId!)}
+                    disabled={revokingId === vexTarget.existingId || vexSaving}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/45 bg-rose-600/15 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-600/30 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {revokingId === vexTarget.existingId ? 'Revoking...' : 'Revoke VEX'}
+                  </button>
+                )}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setVexTarget(null)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveVEX}
+                  disabled={vexSaving}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {vexSaving ? 'Saving...' : 'Save VEX Decision'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

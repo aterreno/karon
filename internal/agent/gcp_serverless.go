@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -133,11 +134,27 @@ func collectGCPServerlessWithClient(ctx context.Context, target GCPServerlessTar
 		})
 	}
 
-	// 1. Poll Google Cloud Functions v2
-	var fnResp gcpFunctionsListResp
-	fnURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/functions", fnBase, project, region)
-	fnErr := doGet(fnURL, &fnResp)
-	for i, fn := range fnResp.Functions {
+	// 1. Poll Google Cloud Functions v2 (with pagination via nextPageToken)
+	var allFuncs []gcpFunction
+	var fnErr error
+	fnPageTok := ""
+	for page := 0; page < 20; page++ {
+		var fnResp gcpFunctionsListResp
+		fnURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/functions", fnBase, project, region)
+		if fnPageTok != "" {
+			fnURL += "?pageToken=" + url.QueryEscape(fnPageTok)
+		}
+		if err := doGet(fnURL, &fnResp); err != nil {
+			fnErr = err
+			break
+		}
+		allFuncs = append(allFuncs, fnResp.Functions...)
+		if fnResp.NextPageToken == "" || fnResp.NextPageToken == fnPageTok {
+			break
+		}
+		fnPageTok = fnResp.NextPageToken
+	}
+	for i, fn := range allFuncs {
 		shortName := path.Base(fn.Name)
 		rt, rtVer := parseGCPRuntime(fn.BuildConfig.Runtime)
 		modTime := parseLambdaTimestamp(fn.UpdateTime)
@@ -167,11 +184,27 @@ func collectGCPServerlessWithClient(ctx context.Context, target GCPServerlessTar
 		}
 	}
 
-	// 2. Poll Google Cloud Run v2 services
-	var runResp gcpCloudRunListResp
-	runURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/services", runBase, project, region)
-	runErr := doGet(runURL, &runResp)
-	for i, svc := range runResp.Services {
+	// 2. Poll Google Cloud Run v2 services (with pagination via nextPageToken)
+	var allRunSvcs []gcpCloudRunService
+	var runErr error
+	runPageTok := ""
+	for page := 0; page < 20; page++ {
+		var runResp gcpCloudRunListResp
+		runURL := fmt.Sprintf("%s/v2/projects/%s/locations/%s/services", runBase, project, region)
+		if runPageTok != "" {
+			runURL += "?pageToken=" + url.QueryEscape(runPageTok)
+		}
+		if err := doGet(runURL, &runResp); err != nil {
+			runErr = err
+			break
+		}
+		allRunSvcs = append(allRunSvcs, runResp.Services...)
+		if runResp.NextPageToken == "" || runResp.NextPageToken == runPageTok {
+			break
+		}
+		runPageTok = runResp.NextPageToken
+	}
+	for i, svc := range allRunSvcs {
 		shortName := path.Base(svc.Name)
 		modTime := parseLambdaTimestamp(svc.UpdateTime)
 		img := ""
@@ -181,8 +214,14 @@ func collectGCPServerlessWithClient(ctx context.Context, target GCPServerlessTar
 		served := firstNonEmpty(svc.URI, svc.Name)
 		scannedPaths = append(scannedPaths, served)
 
+		// Properly parse digest-pinned images (repo/svc@sha256:abc) vs tag-pinned (repo/svc:v1)
+		imgRepo := img
 		imgVer := "latest"
-		if idx := strings.LastIndex(img, ":"); idx > strings.LastIndex(img, "/") {
+		if atIdx := strings.Index(img, "@"); atIdx > 0 {
+			imgRepo = img[:atIdx]
+			imgVer = img[atIdx+1:]
+		} else if idx := strings.LastIndex(img, ":"); idx > strings.LastIndex(img, "/") {
+			imgRepo = img[:idx]
 			imgVer = img[idx+1:]
 		}
 		procs = append(procs, model.ProcessInfo{
@@ -204,7 +243,7 @@ func collectGCPServerlessWithClient(ctx context.Context, target GCPServerlessTar
 			AppName:            shortName,
 		})
 		if img != "" {
-			purl := fmt.Sprintf("pkg:oci/%s@%s", strings.ToLower(path.Base(strings.Split(img, ":")[0])), imgVer)
+			purl := fmt.Sprintf("pkg:oci/%s@%s", strings.ToLower(path.Base(imgRepo)), url.PathEscape(imgVer))
 			addComp("container", img, imgVer, purl, "GCP-Cloud-Run", served)
 		}
 	}

@@ -535,7 +535,7 @@ func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComp
 		if err != nil {
 			return 0, fmt.Errorf("osv querybatch: %w", err)
 		}
-		respBytes, _ := io.ReadAll(resp.Body)
+		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
@@ -636,7 +636,7 @@ func (e *CVEEnricher) fetchOSVVuln(ctx context.Context, id string) (*osvVulnDeta
 		return nil, fmt.Errorf("osv vuln %s status %d", id, resp.StatusCode)
 	}
 	var detail osvVulnDetail
-	if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&detail); err != nil {
 		return nil, err
 	}
 	return &detail, nil

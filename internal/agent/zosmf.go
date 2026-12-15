@@ -64,13 +64,19 @@ type zosmfProduct struct {
 // CollectZOSMF performs agentless read-only discovery against an IBM z/OSMF or Zowe REST API endpoint
 // and returns a standard Karon Snapshot with Platform="ibm-zos" and Arch="s390x".
 func CollectZOSMF(ctx context.Context, target ZOSMFTarget, agentVersion string) (*model.Snapshot, error) {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	tr.TLSClientConfig = &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: target.InsecureSkipVerify, //nolint:gosec // operator-configured for internal self-signed z/OSMF certs
+	}
 	httpClient := &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: target.InsecureSkipVerify, //nolint:gosec // operator-configured for internal self-signed z/OSMF certs
-			},
-		},
+		Timeout:   20 * time.Second,
+		Transport: tr,
 	}
 	return collectZOSMFWithClient(ctx, target, agentVersion, httpClient)
 }

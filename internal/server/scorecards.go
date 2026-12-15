@@ -388,7 +388,7 @@ func (s *Store) RenderBackstageCatalogYAML(ctx context.Context, appID string) (s
 	b.WriteString("metadata:\n")
 	fmt.Fprintf(&b, "  name: %s\n", yamlSafe(a.Name))
 	fmt.Fprintf(&b, "  description: \"Discovered live by Karon (%s) across %d host(s) and %d process(es)\"\n",
-		a.Environment, len(detail.Hosts), len(detail.Processes))
+		escapeYAMLDoubleQuoted(a.Environment), len(detail.Hosts), len(detail.Processes))
 	b.WriteString("  annotations:\n")
 	fmt.Fprintf(&b, "    karon.io/app-id: %q\n", a.ID)
 	fmt.Fprintf(&b, "    karon.io/environment: %q\n", a.Environment)

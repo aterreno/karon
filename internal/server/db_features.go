@@ -281,7 +281,7 @@ func (s *Store) ListTLSCerts(ctx context.Context, appID string) ([]TLSCertView, 
 
 // ListAllCVEIDs returns all distinct stored CVE-* IDs for EPSS probability enrichment.
 func (s *Store) ListAllCVEIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.query(ctx, `SELECT id FROM vulnerabilities WHERE id LIKE 'CVE-%'`)
+	rows, err := s.query(ctx, `SELECT id FROM vulnerabilities WHERE UPPER(id) LIKE 'CVE-%'`)
 	if err != nil {
 		return nil, err
 	}

@@ -57,26 +57,35 @@ type RBACEngine struct {
 	cfg     RBACConfig
 }
 
-// LoadRBAC loads optional YAML RBAC rules from path. When path is empty, Karon runs with open admin access
-// (and supports safe demo role previews when SSO is disabled).
-func LoadRBAC(path string) *RBACEngine {
+// LoadRBACStrict loads YAML RBAC rules from path and returns an error if an explicit path cannot be read or parsed.
+func LoadRBACStrict(path string) (*RBACEngine, error) {
 	e := &RBACEngine{cfg: RBACConfig{DefaultRole: "security_auditor"}}
-	if strings.TrimSpace(path) == "" {
-		return e
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return e, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(trimmed)
 	if err != nil {
-		return e
+		return nil, err
 	}
 	var cfg RBACConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return e
+		return nil, err
 	}
 	if cfg.DefaultRole == "" {
 		cfg.DefaultRole = "security_auditor"
 	}
 	e.cfg = cfg
 	e.enabled = true
+	return e, nil
+}
+
+// LoadRBAC loads optional YAML RBAC rules from path.
+func LoadRBAC(path string) *RBACEngine {
+	e, err := LoadRBACStrict(path)
+	if err != nil {
+		return &RBACEngine{cfg: RBACConfig{DefaultRole: "security_auditor"}}
+	}
 	return e
 }
 

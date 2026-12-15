@@ -43,7 +43,8 @@ server:
     existingSecret: ""
     certKey: "tls.crt"
     keyKey: "tls.key"
-    clientCaKey: "ca.crt"
+    # Set clientCaKey to "ca.crt" when enabling mTLS client certificate verification (leave empty for standard kubernetes.io/tls secrets)
+    clientCaKey: ""
     requireAgentMtls: false
   auditLog:
     # Optional append-only SHA-256 hash-chained SIEM JSONL audit log

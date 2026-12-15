@@ -138,17 +138,19 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
         </button>
       </div>
 
-      {/* Legacy, EOL & Shadow Software Alert Banner */}
-      {((data.eol_processes || 0) > 0 || (data.eol_hosts || 0) > 0 || (data.shadow_processes || 0) > 0 || (data.legacy_processes || 0) > 0) && (
-        <button
-          onClick={() => onNavigate('legacy')}
-          className="flex w-full flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/35 via-rose-950/20 to-fuchsia-950/25 px-5 py-3.5 text-left transition hover:border-amber-400/60"
-        >
+      {/* Legacy, EOL, TLS, License & Shadow Software Alert Banner */}
+      {((data.eol_processes || 0) > 0 ||
+        (data.eol_hosts || 0) > 0 ||
+        (data.shadow_processes || 0) > 0 ||
+        (data.legacy_processes || 0) > 0 ||
+        (data.expired_certs || 0) + (data.expiring_certs || 0) > 0 ||
+        (data.high_risk_licenses || 0) > 0) && (
+        <div className="flex w-full flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-500/35 bg-gradient-to-r from-amber-950/35 via-rose-950/20 to-fuchsia-950/25 px-5 py-3.5 text-left">
           <div className="flex items-center gap-3">
             <Clock className="h-5 w-5 shrink-0 text-amber-400" />
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-amber-200">
-                Legacy, End-of-Life &amp; Shadow Software Radar
+                Legacy, End-of-Life &amp; Risk Radar
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
                 <span>
@@ -164,24 +166,53 @@ export function OverviewPage({ data, onSelectApp, onNavigate }: Props) {
                   <strong className="font-mono text-fuchsia-300">{data.shadow_processes || 0}</strong> shadow / unmapped
                 </span>
                 {((data.expired_certs || 0) > 0 || (data.expiring_certs || 0) > 0) && (
-                  <span>
+                  <button
+                    onClick={() => onNavigate('compliance')}
+                    className="underline decoration-rose-400/50 underline-offset-2 hover:text-rose-200"
+                  >
                     <strong className="font-mono text-rose-300">
                       {(data.expired_certs || 0) + (data.expiring_certs || 0)}
                     </strong>{' '}
                     TLS certs expired / expiring
-                  </span>
+                  </button>
                 )}
                 {(data.high_risk_licenses || 0) > 0 && (
-                  <span>
+                  <button
+                    onClick={() => onNavigate('licenses')}
+                    className="underline decoration-rose-400/50 underline-offset-2 hover:text-rose-200"
+                  >
                     <strong className="font-mono text-rose-300">{data.high_risk_licenses}</strong> high-risk OSS
                     licenses
-                  </span>
+                  </button>
                 )}
               </div>
             </div>
           </div>
-          <span className="text-xs font-semibold text-amber-300">Open Legacy Radar →</span>
-        </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {((data.expired_certs || 0) > 0 || (data.expiring_certs || 0) > 0) && (
+              <button
+                onClick={() => onNavigate('compliance')}
+                className="rounded-lg border border-rose-500/35 bg-rose-950/30 px-2.5 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-950/60"
+              >
+                TLS &amp; Compliance →
+              </button>
+            )}
+            {(data.high_risk_licenses || 0) > 0 && (
+              <button
+                onClick={() => onNavigate('licenses')}
+                className="rounded-lg border border-amber-500/35 bg-amber-950/30 px-2.5 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-950/60"
+              >
+                License Risk →
+              </button>
+            )}
+            <button
+              onClick={() => onNavigate('legacy')}
+              className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+            >
+              Open Legacy Radar →
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Landscape Breakdown Charts */}

@@ -205,18 +205,31 @@ func computeAuditHash(ev AuditEvent) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func isTrustedProxyIP(ipStr string) bool {
+	ip := net.ParseIP(strings.TrimSpace(ipStr))
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
 func requestSourceIP(r *http.Request) string {
 	if r == nil {
 		return ""
 	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if parts := strings.Split(xff, ","); len(parts) > 0 {
-			return strings.TrimSpace(parts[0])
+	peerHost, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || peerHost == "" {
+		peerHost = strings.TrimSpace(r.RemoteAddr)
+	}
+	// Only trust X-Forwarded-For when the immediate TCP peer is a trusted loopback/private reverse proxy.
+	if isTrustedProxyIP(peerHost) {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			if parts := strings.Split(xff, ","); len(parts) > 0 {
+				if candidate := strings.TrimSpace(parts[0]); net.ParseIP(candidate) != nil {
+					return candidate
+				}
+			}
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
+	return peerHost
 }

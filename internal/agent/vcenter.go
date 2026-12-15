@@ -58,13 +58,19 @@ type vcVMSummary struct {
 // CollectVCenter performs agentless read-only discovery against a VMware vCenter REST API (vSphere 6.5/6.7/7.0/8.0+)
 // and emits standard Karon snapshots for the vCenter Server and every managed ESXi hypervisor host.
 func CollectVCenter(ctx context.Context, target VCenterTarget, agentVersion string) ([]*model.Snapshot, error) {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	tr.TLSClientConfig = &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: target.InsecureSkipVerify, //nolint:gosec // operator-configured for internal vCenter certs
+	}
 	httpClient := &http.Client{
-		Timeout: 25 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: target.InsecureSkipVerify, //nolint:gosec // operator-configured for internal vCenter certs
-			},
-		},
+		Timeout:   25 * time.Second,
+		Transport: tr,
 	}
 	return collectVCenterWithClient(ctx, target, agentVersion, httpClient)
 }
@@ -81,7 +87,11 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 	if err != nil {
 		return nil, fmt.Errorf("vcenter login (%s): %w", baseURL, err)
 	}
-	defer vcLogout(context.Background(), httpClient, baseURL, sessionID, legacyAPI)
+	defer func() {
+		logoutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		vcLogout(logoutCtx, httpClient, baseURL, sessionID, legacyAPI)
+	}()
 
 	vcGet := func(modernPath, legacyPath string) ([]byte, error) {
 		p := modernPath
@@ -270,7 +280,7 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 			App:           baseApp,
 			Host: model.HostInfo{
 				Hostname:      hName,
-				MachineID:     "esxi-" + strings.ToLower(firstNonEmpty(h.Host, hName)),
+				MachineID:     "esxi-" + strings.ToLower(vcHostname) + "-" + strings.ToLower(firstNonEmpty(h.Host, hName)),
 				OS:            "esxi",
 				OSName:        "VMware ESXi",
 				OSVersion:     esxiVer,

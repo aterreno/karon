@@ -34,7 +34,23 @@ CRIT_VAL="${KARON_CRITICALITY:-tier-2}"
 MAX_PKGS="${KARON_MAX_PKGS:-400}"
 
 json_escape() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r\t' '   '
+  # Append trailing newline for IBM AIX sed compatibility, then flatten whitespace
+  printf '%s\n' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\r\t' '   ' | sed 's/ $//'
+}
+
+redact_cmd() {
+  printf '%s\n' "$1" | sed \
+    -e 's|\([a-zA-Z][a-zA-Z0-9+.-]*://[^/ :@]*:\)[^/ @]*@|\1REDACTED@|g' \
+    -e 's|\([pP][aA][sS][sS][wW][oO][rR][dD]=[ ]*\)[^ ]*|\1REDACTED|g' \
+    -e 's|\([tT][oO][kK][eE][nN]=[ ]*\)[^ ]*|\1REDACTED|g' \
+    -e 's|\([sS][eE][cC][rR][eE][tT]=[ ]*\)[^ ]*|\1REDACTED|g' \
+    -e 's|\([aA][pP][iI][_-]*[kK][eE][yY]=[ ]*\)[^ ]*|\1REDACTED|g' \
+    -e 's|\(--[a-zA-Z0-9_-]*\(password\|secret\|token\|api-key\) \)[^ ]*|\1REDACTED|g' \
+    -e 's|\(Authorization: *[Bb][ea][ar][er][er]* \)[^ ]*|\1REDACTED|g' | tr -d '\n'
+}
+
+purl_encode_ver() {
+  printf '%s\n' "$1" | sed 's/:/%3A/g; s/+/%2B/g' | tr -d '\n'
 }
 
 OS_RAW="$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]' || echo unix)"
@@ -55,7 +71,7 @@ if [ "$OS_RAW" = "aix" ]; then
   if command -v oslevel >/dev/null 2>&1; then
     LVL="$(oslevel -s 2>/dev/null || oslevel 2>/dev/null || echo '')"
     KERNEL_VER="$LVL"
-    OS_VER="$(printf '%s' "$LVL" | awk '{ if ($0 ~ /^[0-9]{4}/) printf "%s.%s", substr($0,1,1), substr($0,2,1); else print $0 }')"
+    OS_VER="$(printf '%s\n' "$LVL" | awk '{ if ($0 ~ /^[0-9][0-9][0-9][0-9]/) printf "%s.%s", substr($0,1,1), substr($0,2,1); else print $0 }')"
   fi
 elif [ "$OS_RAW" = "linux" ]; then
   case "$ARCH_RAW" in
@@ -95,34 +111,34 @@ elif [ "$OS_RAW" = "linux" ]; then
   fi
 fi
 
-# Collect running application processes via POSIX ps (or /proc fallback on minimal Linux)
+# Collect running application processes via POSIX ps -eo (immune to 2-token STIME column shifts on >24h processes)
 PROCS_JSON=""
 PROC_SEP=""
 TMP_PS="$(mktemp 2>/dev/null || echo "/tmp/karon-ps-$$")"
-trap 'rm -f "$TMP_PS"' EXIT
+TMP_PKGS=""
+trap 'rm -f "$TMP_PS" "$TMP_PKGS"' EXIT
 
 if command -v ps >/dev/null 2>&1; then
-  ps -ef 2>/dev/null > "$TMP_PS" || true
+  ps -eo user=,pid=,ppid=,args= 2>/dev/null > "$TMP_PS" || ps -ef 2>/dev/null | awk 'NR>1 {cmd=""; for(i=8;i<=NF;i++) cmd=cmd (i>8?" ":"") $i; print $1, $2, $3, cmd}' > "$TMP_PS" || true
 elif [ "$OS_RAW" = "linux" ] && [ -d /proc ]; then
   for pdir in /proc/[0-9]*; do
     [ -r "$pdir/cmdline" ] || continue
     pid_num="${pdir#/proc/}"
     cmd_str="$(tr '\000' ' ' < "$pdir/cmdline" 2>/dev/null | sed 's/ *$//' || true)"
     [ -n "$cmd_str" ] || continue
-    printf 'root %s 1 0 00:00 ? 00:00:00 %s\n' "$pid_num" "$cmd_str" >> "$TMP_PS"
+    printf 'root %s 1 %s\n' "$pid_num" "$cmd_str" >> "$TMP_PS"
   done
 fi
 
 while IFS= read -r line; do
   # Skip header and self
   case "$line" in
-    UID*|*karon-legacy-probe*) continue ;;
+    UID*|USER*|*karon-legacy-probe*) continue ;;
   esac
-  P_USER="$(printf '%s' "$line" | awk '{print $1}')"
-  P_PID="$(printf '%s' "$line" | awk '{print $2}')"
-  P_PPID="$(printf '%s' "$line" | awk '{print $3}')"
-  # Command starts around column 8 on POSIX ps -ef
-  P_CMD="$(printf '%s' "$line" | awk '{for(i=8;i<=NF;i++) printf "%s%s",$i,(i<NF?" ":"")}')"
+  P_USER="$(printf '%s\n' "$line" | awk '{print $1}')"
+  P_PID="$(printf '%s\n' "$line" | awk '{print $2}')"
+  P_PPID="$(printf '%s\n' "$line" | awk '{print $3}')"
+  P_CMD="$(printf '%s\n' "$line" | awk '{for(i=4;i<=NF;i++) printf "%s%s",$i,(i<NF?" ":"")}')"
   case "$P_PID" in
     ''|*[!0-9]*) continue ;;
   esac
@@ -142,7 +158,7 @@ while IFS= read -r line; do
     *mysqld*) RT="mysql" ;;
     *cobrun*|*rts64*|*rts32*|*casstart*|*cobcrun*) RT="cobol"; FW="COBOL Runtime" ;;
     *db2sysc*) RT="db2"; FW="IBM Db2" ;;
-    *tnslsnr*|*ora_pmon*) RT="oracle"; FW="Oracle Database" ;;
+    *tnslsnr*|*ora_pmon*) RT="oracle-db"; FW="Oracle Database" ;;
     *) continue ;;
   esac
 
@@ -153,23 +169,31 @@ while IFS= read -r line; do
     CWD_VAL="$(procwdx "$P_PID" 2>/dev/null | awk '{print $2}' | sed 's:/*$::')"
   fi
 
-  P_EXE="$(printf '%s' "$P_CMD" | awk '{print $1}')"
-  P_NAME="$(printf '%s' "$P_EXE" | sed 's:.*/::')"
+  P_EXE="$(printf '%s\n' "$P_CMD" | awk '{print $1}')"
+  P_NAME="$(printf '%s\n' "$P_EXE" | sed 's:.*/::')"
   RT_VER=""
-  if [ -n "$P_EXE" ] && command -v "$P_EXE" >/dev/null 2>&1; then
-    case "$RT" in
-      python) RT_VER="$("$P_EXE" --version 2>&1 | sed -n 's/^Python \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
-      nodejs) RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/^v\([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
-      java)   RT_VER="$("$P_EXE" -version 2>&1 | sed -n 's/.*version "\([^"]*\)".*/\1/p' | head -n 1 || true)" ;;
-      php)    RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/^PHP \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
-      ruby)   RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/^ruby \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
-      nginx)  RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/.*nginx\/\([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
-    esac
+  # Only execute version probes for binaries in immutable trusted system directories (prevents local privilege escalation)
+  RESOLVED_EXE=""
+  if [ -n "$P_EXE" ]; then
+    RESOLVED_EXE="$(command -v "$P_EXE" 2>/dev/null || true)"
   fi
+  case "$RESOLVED_EXE" in
+    /usr/bin/*|/bin/*|/usr/sbin/*|/usr/local/bin/*|/usr/opt/*|/opt/freeware/*|/usr/java*)
+      case "$RT" in
+        python) RT_VER="$("$RESOLVED_EXE" --version 2>&1 | sed -n 's/^Python \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+        nodejs) RT_VER="$("$RESOLVED_EXE" -v 2>&1 | sed -n 's/^v\([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+        java)   RT_VER="$("$RESOLVED_EXE" -version 2>&1 | sed -n 's/.*version "\([^"]*\)".*/\1/p' | head -n 1 || true)" ;;
+        php)    RT_VER="$("$RESOLVED_EXE" -v 2>&1 | sed -n 's/^PHP \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+        ruby)   RT_VER="$("$RESOLVED_EXE" -v 2>&1 | sed -n 's/^ruby \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+        nginx)  RT_VER="$("$RESOLVED_EXE" -v 2>&1 | sed -n 's/.*nginx\/\([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+      esac
+      ;;
+  esac
 
+  SAFE_CMD="$(redact_cmd "$(printf '%s' "$P_CMD" | cut -c1-400)")"
   E_USER="$(json_escape "$P_USER")"
   E_NAME="$(json_escape "$P_NAME")"
-  E_CMD="$(json_escape "$(printf '%s' "$P_CMD" | cut -c1-400)")"
+  E_CMD="$(json_escape "$SAFE_CMD")"
   E_CWD="$(json_escape "$CWD_VAL")"
   E_FW="$(json_escape "$FW")"
   E_RTVER="$(json_escape "$RT_VER")"
@@ -203,7 +227,7 @@ elif command -v rpm >/dev/null 2>&1; then
     [ -z "$P_N" ] && continue
     E_N="$(json_escape "$P_N")"
     E_V="$(json_escape "$P_V")"
-    PURL="pkg:rpm/${OS_DISTRO}/${E_N}@${E_V}"
+    PURL="pkg:rpm/${OS_DISTRO}/${E_N}@$(purl_encode_ver "$E_V")"
     COMPS_JSON="${COMPS_JSON}${COMP_SEP}{\"bom-ref\":\"${PURL}\",\"type\":\"operating-system\",\"name\":\"${E_N}\",\"version\":\"${E_V}\",\"purl\":\"${PURL}\",\"properties\":[{\"name\":\"karon:ecosystem\",\"value\":\"RPM\"},{\"name\":\"karon:scanner\",\"value\":\"legacy-probe-rpm\"}]}"
     COMP_SEP=","
     PKG_COUNT=$((PKG_COUNT + 1))
@@ -216,7 +240,7 @@ elif command -v dpkg-query >/dev/null 2>&1; then
     [ -z "$P_N" ] && continue
     E_N="$(json_escape "$P_N")"
     E_V="$(json_escape "$P_V")"
-    PURL="pkg:deb/${OS_DISTRO}/${E_N}@${E_V}"
+    PURL="pkg:deb/${OS_DISTRO}/${E_N}@$(purl_encode_ver "$E_V")"
     COMPS_JSON="${COMPS_JSON}${COMP_SEP}{\"bom-ref\":\"${PURL}\",\"type\":\"operating-system\",\"name\":\"${E_N}\",\"version\":\"${E_V}\",\"purl\":\"${PURL}\",\"properties\":[{\"name\":\"karon:ecosystem\",\"value\":\"Debian\"},{\"name\":\"karon:scanner\",\"value\":\"legacy-probe-dpkg\"}]}"
     COMP_SEP=","
     PKG_COUNT=$((PKG_COUNT + 1))
@@ -228,7 +252,7 @@ PAYLOAD="$(cat <<EOF
 {
   "schema_version": "1.0",
   "agent_id": "karon-legacy-$(json_escape "$HOSTNAME_VAL")",
-  "agent_version": "1.0.1-posix",
+  "agent_version": "1.1.0-posix",
   "collected_at": "${COLLECTED_AT}",
   "app": {
     "name": "$(json_escape "$APP_NAME")",

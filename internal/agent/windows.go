@@ -23,7 +23,7 @@ type IISSiteInfo struct {
 
 var (
 	reWinServerYear = regexp.MustCompile(`(?i)windows\s+server\s+(20\d{2}(?:\s*r2)?)`)
-	reIISBinding    = regexp.MustCompile(`^[^:]*:(\d+):`)
+	reIISBinding    = regexp.MustCompile(`^(?:\[[^\]]*\]|[^:]*):(\d+):`)
 	reWebConfigTFM  = regexp.MustCompile(`(?i)targetFramework\s*=\s*"([^"]+)"`)
 	reCsprojPkgRef  = regexp.MustCompile(`(?i)<PackageReference\s+[^>]*Include\s*=\s*"([^"]+)"[^>]*Version\s*=\s*"([^"]+)"`)
 )

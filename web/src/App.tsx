@@ -135,8 +135,9 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState('');
   const [error, setError] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (bumpChildren = false) => {
     if (IS_STATIC_SITE) {
       return;
     }
@@ -147,6 +148,13 @@ export default function App() {
       setAuthStatus(auth);
 
       if (auth.sso_enabled && !auth.authenticated) {
+        setOverview(null);
+        setApps([]);
+        setRuntimes([]);
+        setLegacyItems([]);
+        setHosts([]);
+        setVulns([]);
+        setChanges([]);
         setError('');
         return;
       }
@@ -170,6 +178,9 @@ export default function App() {
       setSyncStatus(st);
       setChanges(ch || []);
       setError('');
+      if (bumpChildren) {
+        setRefreshTick((n) => n + 1);
+      }
     } catch (e) {
       setError(String(e));
     }
@@ -244,7 +255,7 @@ export default function App() {
 
   const appVersion = (
     overview?.server_version ||
-    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '1.0.1')
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '1.1.0')
   ).replace(/^v/, '');
 
   const pageFallback = (
@@ -337,7 +348,16 @@ export default function App() {
 
   const handleLogout = async () => {
     await api.logout().catch(() => {});
-    await loadAll();
+    setOverview(null);
+    setApps([]);
+    setRuntimes([]);
+    setLegacyItems([]);
+    setChanges([]);
+    setHosts([]);
+    setVulns([]);
+    setSelectedAppId(null);
+    setSyncMsg('');
+    await loadAll(true);
   };
 
   const handleSyncCVEs = async () => {
@@ -350,7 +370,7 @@ export default function App() {
           ? `Sync finished with note: ${res.warning}`
           : `Synced OSV.dev CVEs (${res.matched} matches)`
       );
-      await loadAll();
+      await loadAll(true);
     } catch (e) {
       setSyncMsg(`Sync error: ${String(e)}`);
     } finally {
@@ -400,6 +420,7 @@ export default function App() {
   const roleRenderKey = authStatus?.sso_enabled
     ? `${authStatus.role || 'anon'}::${(authStatus.allowed_teams || []).join(',')}`
     : demoRole || 'admin';
+  const contentKey = `${roleRenderKey}::${refreshTick}`;
 
   const navItems: { id: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
     { id: 'overview', label: 'Landscape Overview', icon: Activity },
@@ -589,7 +610,7 @@ export default function App() {
               <Download className="h-3.5 w-3.5" /> Export CSV
             </a>
             <button
-              onClick={loadAll}
+              onClick={() => loadAll(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
@@ -633,22 +654,57 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Nav */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-slate-800 px-4 py-2 md:hidden">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => {
-                setTab(item.id);
-                setSelectedAppId(null);
-              }}
-              className={`shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium ${
-                tab === item.id ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        {/* Mobile Nav & RBAC/Account Controls */}
+        <div className="border-b border-slate-800 md:hidden">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-800/70 px-4 py-2">
+            {authStatus?.user ? (
+              <div className="flex w-full items-center justify-between gap-2 text-xs">
+                <span className="truncate font-mono text-slate-300">{authStatus.user.email}</span>
+                <button
+                  onClick={handleLogout}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  <LogOut className="h-3 w-3" /> Sign out
+                </button>
+              </div>
+            ) : !authStatus?.sso_enabled ? (
+              <div className="flex w-full items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <UserCheck className="h-3 w-3 text-indigo-400" /> RBAC
+                </span>
+                <select
+                  aria-label="Mobile RBAC Role Preview"
+                  value={demoRole}
+                  onChange={(e) => handleRoleChange(e.target.value)}
+                  className="flex-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">Admin (Full Estate)</option>
+                  <option value="security_auditor">Security Auditor (Read-Only)</option>
+                  {previewTeams.map((teamName) => (
+                    <option key={teamName} value={`team:${teamName}`}>
+                      Team: {teamName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto px-4 py-2">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setTab(item.id);
+                  setSelectedAppId(null);
+                }}
+                className={`shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium ${
+                  tab === item.id ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <main className="flex-1 p-6">
@@ -683,53 +739,60 @@ export default function App() {
             )}
 
             <Suspense fallback={pageFallback}>
-              {tab === 'scorecards' && <ScorecardsPage key={`scorecards-${roleRenderKey}`} />}
+              {tab === 'scorecards' && <ScorecardsPage key={`scorecards-${contentKey}`} />}
 
-              {tab === 'policies' && <PoliciesPage key={`policies-${roleRenderKey}`} onSelectApp={openApp} />}
+              {tab === 'policies' && <PoliciesPage key={`policies-${contentKey}`} onSelectApp={openApp} />}
 
-              {tab === 'posture' && <PosturePage key={`posture-${roleRenderKey}`} onSelectApp={openApp} />}
+              {tab === 'posture' && <PosturePage key={`posture-${contentKey}`} onSelectApp={openApp} />}
 
-              {tab === 'licenses' && <LicensesPage key={`licenses-${roleRenderKey}`} onSelectApp={openApp} />}
+              {tab === 'licenses' && <LicensesPage key={`licenses-${contentKey}`} onSelectApp={openApp} />}
 
               {tab === 'integrations' && (
-                <IntegrationsPage key={`integrations-${roleRenderKey}`} canAdmin={canAdmin} role={effectiveRole} />
+                <IntegrationsPage key={`integrations-${contentKey}`} canAdmin={canAdmin} role={effectiveRole} />
               )}
 
               {tab === 'map' && (
-                <LandscapeMapPage key={`map-${roleRenderKey}`} apps={apps} onSelectApp={openApp} />
+                <LandscapeMapPage key={`map-${contentKey}`} apps={apps} onSelectApp={openApp} />
               )}
 
-              {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
+              {tab === 'legacy' && (
+                <LegacyRadarPage key={`legacy-${roleRenderKey}`} items={legacyItems} onSelectApp={openApp} />
+              )}
 
-              {tab === 'changes' && <ChangesPage events={changes} onSelectApp={openApp} />}
+              {tab === 'changes' && (
+                <ChangesPage key={`changes-${roleRenderKey}`} events={changes} onSelectApp={openApp} />
+              )}
 
-              {tab === 'compliance' && <CompliancePage key={`compliance-${roleRenderKey}`} />}
+              {tab === 'compliance' && <CompliancePage key={`compliance-${contentKey}`} />}
 
               {tab === 'apps' &&
                 (selectedAppId ? (
                   <AppDetailPage
-                    key={`appdetail-${selectedAppId}-${roleRenderKey}`}
+                    key={`appdetail-${selectedAppId}-${contentKey}`}
                     appId={selectedAppId}
                     onBack={() => setSelectedAppId(null)}
                   />
                 ) : (
-                  <AppsPage apps={apps} onSelectApp={openApp} />
+                  <AppsPage key={`apps-${roleRenderKey}`} apps={apps} onSelectApp={openApp} />
                 ))}
 
-              {tab === 'runtimes' && <RuntimesPage rows={runtimes} onSelectApp={openApp} />}
+              {tab === 'runtimes' && (
+                <RuntimesPage key={`runtimes-${roleRenderKey}`} rows={runtimes} onSelectApp={openApp} />
+              )}
 
               {tab === 'vulnerabilities' && (
                 <VulnerabilitiesPage
+                  key={`vulns-${contentKey}`}
                   vulns={vulns}
                   onSelectApp={openApp}
                   canWriteVEX={canWriteVEX}
-                  onVEXUpdated={loadAll}
+                  onVEXUpdated={() => loadAll(true)}
                 />
               )}
 
-              {tab === 'components' && <ComponentsPage key={`components-${roleRenderKey}`} onSelectApp={openApp} />}
+              {tab === 'components' && <ComponentsPage key={`components-${contentKey}`} onSelectApp={openApp} />}
 
-              {tab === 'hosts' && <HostsPage key={`hosts-${roleRenderKey}`} hosts={hosts} />}
+              {tab === 'hosts' && <HostsPage key={`hosts-${contentKey}`} hosts={hosts} />}
             </Suspense>
           </ErrorBoundary>
         </main>

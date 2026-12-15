@@ -19,6 +19,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
+StateDirectory=karon
 
 # Strict resource ceilings so karon-agent can never contend with production workloads
 Nice=19

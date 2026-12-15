@@ -138,9 +138,11 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 			info.StartedAt = time.UnixMilli(ct).UTC()
 		}
 		if pb, ok := portMap[p.Pid]; ok {
-			info.ListeningPorts = pb.ports
-			info.ListeningBindings = pb.bindings
-			info.Exposure = pb.exposure
+			if len(pb.ports) > 0 {
+				info.ListeningPorts = pb.ports
+				info.ListeningBindings = pb.bindings
+				info.Exposure = pb.exposure
+			}
 			info.OutboundConns = pb.outbound
 		}
 		if _, secretCount := RedactCmdlineWithCount(cmdline); secretCount > 0 {
@@ -345,13 +347,20 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		return pi
 	}
 
-	// 9. Inspect compiled native binaries: Go, Rust, Swift, COBOL, and C/C++
+	// 9. Inspect compiled native binaries: Go, Rust, Swift, COBOL, and C/C++ (read-only; supports cross-ns /proc/<pid>/exe on Linux)
 	if exe != "" && !isSystemNoiseBinary(exe) {
-		if bi := c.readGoBuildInfo(exe); bi != nil {
+		inspectExe := exe
+		if runtime.GOOS == "linux" && pid > 0 && !fileExists(inspectExe) {
+			procExe := fmt.Sprintf("/proc/%d/exe", pid)
+			if fileExists(procExe) {
+				inspectExe = procExe
+			}
+		}
+		if bi := c.readGoBuildInfo(inspectExe); bi != nil {
 			c.inspectGoBinary(pi, bi)
 			return pi
 		}
-		if det := c.detectCompiledRust(exe, cwd); det != nil {
+		if det := c.detectCompiledRust(inspectExe, cwd); det != nil {
 			pi.Runtime = det.runtime
 			pi.RuntimeVersion = det.version
 			pi.RuntimeDetail = det.detail
@@ -360,7 +369,7 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 			pi.Entrypoint = filepath.Base(exe)
 			return pi
 		}
-		if det := c.detectCompiledSwift(exe, cwd); det != nil {
+		if det := c.detectCompiledSwift(inspectExe, cwd); det != nil {
 			pi.Runtime = det.runtime
 			pi.RuntimeVersion = det.version
 			pi.RuntimeDetail = det.detail
@@ -373,7 +382,7 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 			c.inspectCompiledCobol(pi, det)
 			return pi
 		}
-		if det := c.detectCompiledCCPP(exe, cwd); det != nil {
+		if det := c.detectCompiledCCPP(inspectExe, cwd); det != nil {
 			pi.Runtime = det.runtime
 			pi.RuntimeVersion = det.version
 			pi.RuntimeDetail = det.detail
@@ -767,14 +776,16 @@ var (
 
 func (c *ProcessCrawler) inspectSimpleService(pi *model.ProcessInfo, rt, flag string, args []string) {
 	pi.Runtime = rt
-	vr := c.execVersion(pi.Exe, flag)
-	if vr.version == "" && runtime.GOOS == "linux" && pi.PID > 0 {
-		procExe := fmt.Sprintf("/proc/%d/exe", pi.PID)
-		if vr2 := c.execVersion(procExe, flag); vr2.version != "" {
-			vr = vr2
-		} else if vr3 := c.scanBinaryServiceVersion(procExe, rt); vr3.version != "" {
-			vr = vr3
-		}
+	// Prefer passive read-only binary inspection first (zero process execution, safe across container mount namespaces).
+	var vr versionResult
+	if runtime.GOOS == "linux" && pi.PID > 0 {
+		vr = c.scanBinaryServiceVersion(fmt.Sprintf("/proc/%d/exe", pi.PID), rt)
+	}
+	if vr.version == "" && pi.Exe != "" {
+		vr = c.scanBinaryServiceVersion(pi.Exe, rt)
+	}
+	if vr.version == "" {
+		vr = c.execVersion(pi.Exe, flag)
 	}
 	pi.RuntimeVersion = vr.version
 	pi.RuntimeDetail = vr.detail
@@ -865,7 +876,16 @@ func (c *ProcessCrawler) execVersion(exe string, arg string) versionResult {
 	if exe == "" {
 		return versionResult{}
 	}
-	key := exe + "|" + arg
+	// Fast-path cache lookup (also supports pre-seeded offline unit tests).
+	if cached, ok := c.versionCache[exe+"|"+arg]; ok {
+		return cached
+	}
+	// Strict privilege-escalation guard: NEVER execute untrusted user-writable binaries or cross-namespace /proc/<pid>/exe!
+	realPath, statKey, trusted := isTrustedExecutable(exe)
+	if !trusted {
+		return versionResult{}
+	}
+	key := statKey + "|" + arg
 	if cached, ok := c.versionCache[key]; ok {
 		return cached
 	}
@@ -873,7 +893,7 @@ func (c *ProcessCrawler) execVersion(exe string, arg string) versionResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, exe, arg)
+	cmd := exec.CommandContext(ctx, realPath, arg)
 	out, _ := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 
@@ -908,6 +928,7 @@ func collectListeningPorts() map[int32]pidPortBinding {
 	seenPort := make(map[int32]map[uint32]bool)
 	seenBind := make(map[int32]map[string]bool)
 	seenOut := make(map[int32]map[string]bool)
+	// Pass 1: collect all LISTEN sockets first so Pass 2 accurately distinguishes inbound vs outbound connections.
 	for _, conn := range conns {
 		if conn.Pid <= 0 {
 			continue
@@ -936,17 +957,25 @@ func collectListeningPorts() map[int32]pidPortBinding {
 				entry.exposure = exp
 			}
 			out[conn.Pid] = entry
+		}
+	}
+
+	// Pass 2: passively capture established outbound TCP dependencies (including DB2 :50000 & gRPC :50051).
+	for _, conn := range conns {
+		if conn.Pid <= 0 || conn.Status != "ESTABLISHED" || conn.Raddr.Port == 0 {
 			continue
 		}
-
-		// Passively capture established outbound TCP dependencies (skip ephemeral client return ports >= 32768)
-		if conn.Status == "ESTABLISHED" && conn.Raddr.Port > 0 && conn.Raddr.Port < 32768 {
+		// Skip incoming connections terminating on a port this PID is listening on.
+		if seenPort[conn.Pid] != nil && seenPort[conn.Pid][conn.Laddr.Port] {
+			continue
+		}
+		// Allow well-known/registered service ports (< 32768) plus explicit high service ports (DB2 50000, gRPC 50051).
+		if conn.Raddr.Port >= 32768 && conn.Raddr.Port != 50000 && conn.Raddr.Port != 50051 {
+			continue
+		}
+		{
 			rip := strings.TrimSpace(conn.Raddr.IP)
 			if rip == "" || rip == "0.0.0.0" || rip == "::" {
-				continue
-			}
-			// Skip incoming client connections handled on our own listening port
-			if conn.Laddr.Port > 0 && conn.Laddr.Port < 32768 && conn.Raddr.Port >= 32768 {
 				continue
 			}
 			if seenOut[conn.Pid] == nil {
@@ -1073,7 +1102,8 @@ func findUpwards(startDir, filename string, maxDepth int) string {
 
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
+	// Require IsRegular() so named pipes (FIFOs) or device nodes inside served directories never hang os.Open.
+	return err == nil && st.Mode().IsRegular()
 }
 
 func dirExists(p string) bool {

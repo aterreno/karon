@@ -60,18 +60,27 @@ export function CommandPalette({ open, onClose, onSelectApp, onNavigate }: Props
       setLoading(false);
       return;
     }
+    let cancelled = false;
     const timer = setTimeout(() => {
       setLoading(true);
       api
         .globalSearch(trimmed)
         .then((res) => {
+          if (cancelled) return;
           setResult(res);
           setError('');
         })
-        .catch((e) => setError(String(e)))
-        .finally(() => setLoading(false));
+        .catch((e) => {
+          if (!cancelled) setError(String(e));
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
     }, 160);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [query, open]);
 
   if (!open) return null;
@@ -95,6 +104,8 @@ export function CommandPalette({ open, onClose, onSelectApp, onNavigate }: Props
       onNavigate('components');
     } else if (hit.category === 'certificate') {
       onNavigate('compliance');
+    } else if (hit.category === 'host') {
+      onNavigate('hosts');
     } else {
       onNavigate('runtimes');
     }
@@ -249,14 +260,14 @@ export function CommandPalette({ open, onClose, onSelectApp, onNavigate }: Props
               )}
 
               {/* Categorized Results */}
-              {result.hits.length === 0 ? (
+              {(result.hits || []).length === 0 ? (
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-6 text-center text-xs text-emerald-300">
                   <FileWarning className="mx-auto mb-2 h-5 w-5 text-emerald-400" />
                   Zero active production workloads matched &ldquo;{result.query}&rdquo;.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-950/50">
-                  {result.hits.map((hit) => (
+                  {(result.hits || []).map((hit) => (
                     <button
                       key={`${hit.category}-${hit.id}`}
                       onClick={() => handleHitClick(hit)}

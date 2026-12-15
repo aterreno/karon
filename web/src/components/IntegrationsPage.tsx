@@ -29,6 +29,7 @@ export function IntegrationsPage({
   const [orgPreset, setOrgPreset] = useState<Record<string, unknown> | null>(null);
   const [auditLog, setAuditLog] = useState<AuditLogResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [slackMsg, setSlackMsg] = useState('');
   const [snowMsg, setSnowMsg] = useState('');
   const [dxMsg, setDxMsg] = useState('');
@@ -40,7 +41,9 @@ export function IntegrationsPage({
   const [copiedKey, setCopiedKey] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
+    setLoadError('');
     Promise.all([
       api.getSlackDigest(),
       api.getServiceNowPreview(),
@@ -48,12 +51,21 @@ export function IntegrationsPage({
       canReadAudit ? api.getAuditLog(12).catch(() => null) : Promise.resolve(null),
     ])
       .then(([sl, sn, pr, au]) => {
+        if (cancelled) return;
         setSlack(sl);
         setSnow(sn);
         setOrgPreset(pr);
         setAuditLog(au);
       })
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (!cancelled) setLoadError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [canReadAudit]);
 
   const copy = (key: string, text: string) => {
@@ -62,13 +74,19 @@ export function IntegrationsPage({
     setTimeout(() => setCopiedKey(''), 1800);
   };
 
+  const refreshAuditIfAllowed = () => {
+    if (canReadAudit) {
+      api.getAuditLog(12).then(setAuditLog).catch(() => null);
+    }
+  };
+
   const handleSendSlack = async () => {
     setSlackMsg('Delivering digest...');
     try {
       const res = await api.sendSlackDigest();
       setSlack(res);
       setSlackMsg(res.delivery_note || (res.sent ? 'Delivered to Slack!' : 'Dry-run preview ready.'));
-      api.getAuditLog(12).then(setAuditLog).catch(() => null);
+      refreshAuditIfAllowed();
     } catch (e) {
       setSlackMsg(String(e));
     }
@@ -80,7 +98,7 @@ export function IntegrationsPage({
       const res = await api.syncServiceNow();
       setSnow(res);
       setSnowMsg(res.sync_note || 'Preview ready.');
-      api.getAuditLog(12).then(setAuditLog).catch(() => null);
+      refreshAuditIfAllowed();
     } catch (e) {
       setSnowMsg(String(e));
     }
@@ -91,7 +109,7 @@ export function IntegrationsPage({
     try {
       const res = await api.syncDX();
       setDxMsg(res.sync_note || `Synced ${res.synced_count}/${res.total_entities} entities.`);
-      api.getAuditLog(12).then(setAuditLog).catch(() => null);
+      refreshAuditIfAllowed();
     } catch (e) {
       setDxMsg(String(e));
     }
@@ -102,7 +120,7 @@ export function IntegrationsPage({
     try {
       const res = await api.callMCP('tools/list');
       setMcpPreview(JSON.stringify(res, null, 2));
-      api.getAuditLog(12).then(setAuditLog).catch(() => null);
+      refreshAuditIfAllowed();
     } catch (e) {
       setMcpPreview(`MCP test error: ${String(e)}`);
     }
@@ -165,6 +183,11 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+          Failed to load integration previews: {loadError}
+        </div>
+      )}
       {/* Executive Boardroom Briefing Banner */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-indigo-500/40 bg-gradient-to-r from-indigo-950/40 via-slate-900 to-cyan-950/30 p-5">
         <div className="flex items-start gap-3">
@@ -493,12 +516,24 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
                 <h3 className="text-sm font-bold text-white">
                   Tamper-Evident SIEM Audit Stream (JSONL) &amp; mTLS Agent Auth
                 </h3>
-                <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
+                <span
+                  className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                    !canReadAudit
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      : auditLog?.chain_verified === true
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        : auditLog?.chain_verified === false
+                          ? 'border-rose-500/50 bg-rose-500/20 font-bold text-rose-200'
+                          : 'border-slate-600/50 bg-slate-800/70 text-slate-300'
+                  }`}
+                >
                   {!canReadAudit
                     ? 'RBAC Restricted (Admin / Auditor Only)'
-                    : auditLog?.chain_verified !== false
+                    : auditLog?.chain_verified === true
                       ? 'SHA-256 Chain Verified'
-                      : 'Audit Stream Ready'}
+                      : auditLog?.chain_verified === false
+                        ? 'TAMPER ALERT · Chain Broken'
+                        : 'Audit Unavailable'}
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-400">
@@ -541,7 +576,7 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
             Access restricted: SIEM audit logs (<code className="text-amber-100">GET /api/v1/audit</code>) are only visible
             to <strong>Admin</strong> and <strong>Security Auditor</strong> RBAC roles (enforced server-side with HTTP 403).
           </div>
-        ) : auditLog && auditLog.events.length > 0 ? (
+        ) : auditLog && (auditLog.events || []).length > 0 ? (
           <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/90">
             <table className="w-full text-left font-mono text-[11px]">
               <thead className="border-b border-slate-800 text-slate-400">
@@ -555,7 +590,7 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70 text-slate-300">
-                {auditLog.events.slice(0, 8).map((ev) => (
+                {(auditLog.events || []).slice(0, 8).map((ev) => (
                   <tr key={ev.seq}>
                     <td className="px-3 py-2 text-slate-500">{ev.seq}</td>
                     <td className="px-3 py-2 text-cyan-300">{ev.action}</td>
@@ -572,7 +607,7 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
                         {ev.status}
                       </span>
                     </td>
-                    <td className="px-3 py-2 text-slate-500">{ev.entry_hash.slice(0, 14)}…</td>
+                    <td className="px-3 py-2 text-slate-500">{(ev.entry_hash || '').slice(0, 14)}…</td>
                   </tr>
                 ))}
               </tbody>

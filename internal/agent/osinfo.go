@@ -59,10 +59,12 @@ func CollectHostInfo() model.HostInfo {
 	// Detect runtime environment (Kubernetes, Docker, VMware, Cloud, Bare Metal, macOS)
 	detectPlatform(&info)
 
-	// In Docker/Kubernetes containers, gopsutil's HostID may reflect the shared hypervisor/host VM UUID;
-	// use container/pod identity so each container gets its own distinct host record.
+	// In Docker/Kubernetes containers, gopsutil's HostID may reflect the shared hypervisor/host VM UUID.
+	// When running as a K8s DaemonSet (NODE_NAME set), key MachineID by NODE_NAME so pod restarts don't create ghost host records!
 	if info.Platform == "docker" || info.Platform == "kubernetes" {
-		if info.K8sPod != "" {
+		if info.K8sNode != "" {
+			info.MachineID = "k8s-node/" + info.K8sNode
+		} else if info.K8sPod != "" {
 			info.MachineID = info.K8sNamespace + "/" + info.K8sPod
 		} else if info.ContainerID != "" {
 			info.MachineID = info.ContainerID
@@ -83,6 +85,9 @@ func CollectHostInfo() model.HostInfo {
 
 func parseLinuxOSRelease(info *model.HostInfo) {
 	paths := []string{"/etc/os-release", "/usr/lib/os-release"}
+	if hostEtc := strings.TrimSpace(os.Getenv("KARON_HOST_ETC")); hostEtc != "" {
+		paths = append([]string{hostEtc + "/os-release"}, paths...)
+	}
 	for _, p := range paths {
 		if parseLinuxOSReleaseFile(p, info) {
 			return

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -82,7 +83,7 @@ func NewInClusterK8sPodMapper() *K8sPodMapper {
 		return nil
 	}
 	return &K8sPodMapper{
-		apiBaseURL: fmt.Sprintf("https://%s:%s", host, port),
+		apiBaseURL: "https://" + net.JoinHostPort(host, port),
 		nodeName:   nodeName,
 		token:      strings.TrimSpace(string(tokenBytes)),
 		httpClient: &http.Client{
@@ -103,6 +104,7 @@ func bytesTrimSpace(b []byte) []byte {
 }
 
 // Refresh fetches node-local Pods from the Kubernetes API (cached 30s, completely read-only and non-fatal).
+// Re-reads the projected ServiceAccount token from disk on each refresh so hourly K8s 1.21+ token rotations never 401.
 func (m *K8sPodMapper) Refresh(ctx context.Context) error {
 	if m == nil {
 		return nil
@@ -122,8 +124,14 @@ func (m *K8sPodMapper) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if m.token != "" {
-		req.Header.Set("Authorization", "Bearer "+m.token)
+	token := m.token
+	if freshBytes, rerr := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token"); rerr == nil {
+		if trimmed := strings.TrimSpace(string(freshBytes)); trimmed != "" {
+			token = trimmed
+		}
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	req.Header.Set("Accept", "application/json")
 

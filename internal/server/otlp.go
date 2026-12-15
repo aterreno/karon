@@ -31,6 +31,9 @@ func NewOTLPExporter(endpoint, rawHeaders string) *OTLPExporter {
 	if !strings.HasSuffix(ep, "/v1/metrics") {
 		ep += "/v1/metrics"
 	}
+	if err := validateHTTPURL(ep); err != nil {
+		return nil
+	}
 	hdrs := map[string]string{}
 	for _, pair := range strings.Split(rawHeaders, ",") {
 		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
@@ -41,7 +44,7 @@ func NewOTLPExporter(endpoint, rawHeaders string) *OTLPExporter {
 	return &OTLPExporter{
 		Endpoint:   ep,
 		Headers:    hdrs,
-		HTTPClient: &http.Client{Timeout: 15 * time.Second},
+		HTTPClient: newSafeOutboundHTTPClient(15 * time.Second),
 	}
 }
 

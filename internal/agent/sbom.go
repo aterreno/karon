@@ -680,6 +680,21 @@ func extractGoMod(gomodPath, sourceDir string) []model.CycloneDXComponent {
 }
 
 func extractLinuxOSPackages(distro string) []model.CycloneDXComponent {
+	lowDistro := strings.ToLower(strings.TrimSpace(distro))
+	// In K8s DaemonSets with host /etc mounted at KARON_HOST_ETC, prefer mounted host package DBs
+	// and NEVER fall through to the agent container's own Alpine /lib/apk/db/installed when the host OS isn't Alpine!
+	hostEtc := strings.TrimSpace(os.Getenv("KARON_HOST_ETC"))
+	if hostEtc != "" {
+		if fileExists("/host/var/lib/dpkg/status") {
+			return parseDpkgStatus("/host/var/lib/dpkg/status", distro)
+		}
+		if fileExists("/host/lib/apk/db/installed") {
+			return parseApkInstalled("/host/lib/apk/db/installed")
+		}
+		if lowDistro != "" && lowDistro != "alpine" {
+			return nil
+		}
+	}
 	// Debian / Ubuntu dpkg
 	if fileExists("/var/lib/dpkg/status") {
 		return parseDpkgStatus("/var/lib/dpkg/status", distro)

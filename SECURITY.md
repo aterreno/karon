@@ -46,7 +46,7 @@ Every GitHub Release and GHCR container image is cryptographically signed using 
 cosign verify \
   --certificate-identity-regexp="https://github.com/aterreno/karon/" \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-  ghcr.io/aterreno/karon-server:1.0.1
+  ghcr.io/aterreno/karon-server:1.1.0
 
 # Verify release binary checksums & release SBOM
 cosign verify-blob \

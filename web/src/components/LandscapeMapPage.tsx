@@ -214,12 +214,30 @@ function DependencyGraph({
 export function LandscapeMapPage({ apps, onSelectApp }: Props) {
   const [mode, setMode] = useState<'domains' | 'graph'>('domains');
   const [topo, setTopo] = useState<ServiceTopologyResponse | null>(null);
+  const [topoLoading, setTopoLoading] = useState(true);
+  const [topoError, setTopoError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
+    setTopoLoading(true);
+    setTopoError('');
     api
       .getTopology()
-      .then(setTopo)
-      .catch(() => setTopo(null));
+      .then((res) => {
+        if (!cancelled) setTopo(res);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setTopo(null);
+          setTopoError(String(e));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTopoLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [apps]);
 
   // Group applications by Business Domain / Unit
@@ -281,10 +299,27 @@ export function LandscapeMapPage({ apps, onSelectApp }: Props) {
         </div>
       </div>
 
+      {mode === 'graph' && topoLoading && !topo && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
+          Loading live service dependency &amp; attack-path graph...
+        </div>
+      )}
+
+      {mode === 'graph' && topoError && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+          Failed to load topology graph: {topoError}
+        </div>
+      )}
+
       {mode === 'graph' && topo && <DependencyGraph topo={topo} onSelectApp={onSelectApp} />}
 
       {mode === 'domains' && (
         <div className="space-y-6">
+          {domains.length === 0 && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-10 text-center text-sm text-slate-500">
+              No applications in your current scope yet. Connect a host or daemon to populate the org topology map.
+            </div>
+          )}
           {domains.map(([domain, domainApps]) => (
             <div key={domain} className="rounded-2xl border border-slate-800/90 bg-slate-900/40 p-5">
               <div className="mb-4 flex items-center justify-between border-b border-slate-800/80 pb-3">

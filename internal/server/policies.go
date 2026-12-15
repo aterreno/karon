@@ -125,22 +125,35 @@ func DefaultPolicyRules() []PolicyRule {
 	}
 }
 
-// LoadPolicyRules loads custom YAML policy rules if path is set, falling back to DefaultPolicyRules.
-func LoadPolicyRules(path string) ([]PolicyRule, string) {
-	if strings.TrimSpace(path) == "" {
-		return DefaultPolicyRules(), "built-in-enterprise-defaults"
+// LoadPolicyRulesStrict loads custom YAML policy rules and returns an error if an explicit path cannot be read or parsed.
+func LoadPolicyRulesStrict(path string) ([]PolicyRule, string, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return DefaultPolicyRules(), "built-in-enterprise-defaults", nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(trimmed)
 	if err != nil {
-		return DefaultPolicyRules(), "built-in-enterprise-defaults"
+		return nil, "", err
 	}
 	var doc struct {
 		Rules []PolicyRule `yaml:"rules"`
 	}
-	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Rules) == 0 {
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, "", err
+	}
+	if len(doc.Rules) == 0 {
+		return nil, "", fmt.Errorf("policy file %s contains zero rules", trimmed)
+	}
+	return doc.Rules, trimmed, nil
+}
+
+// LoadPolicyRules loads custom YAML policy rules if path is set, falling back to DefaultPolicyRules.
+func LoadPolicyRules(path string) ([]PolicyRule, string) {
+	rules, src, err := LoadPolicyRulesStrict(path)
+	if err != nil {
 		return DefaultPolicyRules(), "built-in-enterprise-defaults"
 	}
-	return doc.Rules, path
+	return rules, src
 }
 
 // EvaluatePolicies runs declarative runtime governance rules against live discovered inventory.
@@ -223,7 +236,7 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 					if st, ok := activeVEX[v.ID+"|"+br.AppID]; ok && st.IsSuppressing() {
 						continue
 					}
-					if br.Exposure == "loopback" || br.Exposure == "none" {
+					if br.Exposure == "local-only" || br.Exposure == "loopback" || br.Exposure == "none" {
 						continue
 					}
 					k := br.AppID + "|" + v.ID
@@ -449,25 +462,33 @@ func (s *Store) EvaluateCandidateSnapshot(ctx context.Context, rules []PolicyRul
 	}
 	threshold := sevLevel(failOn)
 
-	// Look up known KEV CVEs in local DB matching any candidate SBOM PURL
+	// Single batched query: load all known CISA KEV PURLs into a map once (O(1) SQL queries instead of O(N))
+	type kevEntry struct{ id, fix string }
+	kevByPURL := map[string][]kevEntry{}
+	if len(snap.SBOM.Components) > 0 {
+		if rows, err := s.query(ctx, `
+			SELECT cv.purl, v.id, cv.fixed_version
+			FROM component_vulnerabilities cv
+			JOIN vulnerabilities v ON v.id = cv.vuln_id
+			WHERE v.is_kev = 1 AND cv.purl != ''
+		`); err == nil {
+			for rows.Next() {
+				var purl, vid, fix string
+				if rows.Scan(&purl, &vid, &fix) == nil {
+					kevByPURL[purl] = append(kevByPURL[purl], kevEntry{id: vid, fix: fix})
+				}
+			}
+			rows.Close()
+		}
+	}
+
 	kevHits := map[string]struct{ cve, pkg, ver, fix string }{}
 	for _, c := range snap.SBOM.Components {
 		if c.PURL == "" {
 			continue
 		}
-		if rows, err := s.query(ctx, `
-			SELECT v.id, cv.fixed_version
-			FROM component_vulnerabilities cv
-			JOIN vulnerabilities v ON v.id = cv.vuln_id
-			WHERE cv.purl = ? AND v.is_kev = 1
-		`, c.PURL); err == nil {
-			for rows.Next() {
-				var vid, fix string
-				if rows.Scan(&vid, &fix) == nil {
-					kevHits[vid+"|"+c.PURL] = struct{ cve, pkg, ver, fix string }{vid, c.Name, c.Version, fix}
-				}
-			}
-			rows.Close()
+		for _, k := range kevByPURL[c.PURL] {
+			kevHits[k.id+"|"+c.PURL] = struct{ cve, pkg, ver, fix string }{k.id, c.Name, c.Version, k.fix}
 		}
 	}
 

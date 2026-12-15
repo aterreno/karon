@@ -863,10 +863,10 @@ jobs:
   {
     slug: 'integrations-slack-servicenow',
     category: 'Integrations & Automation',
-    title: 'Integrating Slack, Microsoft Teams & ServiceNow (CMDB + Incidents)',
-    shortTitle: 'Slack, Teams & ServiceNow',
+    title: 'Integrating Slack Webhooks & ServiceNow (CMDB + Incidents)',
+    shortTitle: 'Slack & ServiceNow',
     subtitle:
-      'Wire Karon into your live incident and ITIL workflows: deduplicated real-time Slack/Teams CISA KEV alerts, scheduled Monday Block Kit executive scorecards, and live ServiceNow cmdb_ci_appl + P0 Security Incident sync.',
+      'Wire Karon into your live incident and ITIL workflows: deduplicated real-time Slack/generic JSON CISA KEV webhook alerts, scheduled Monday Slack Block Kit executive scorecards, and live idempotent ServiceNow cmdb_ci_appl + P0 Security Incident sync.',
     readTime: '5 min',
     audiences: ['SRE', 'ITSM / ServiceNow Admins', 'Security Ops', 'Engineering Leadership'],
     table: {
@@ -874,24 +874,24 @@ jobs:
       headers: ['Integration', 'Trigger / Schedule', 'Endpoints & Env Vars'],
       rows: [
         [
-          'Slack / Teams Real-Time Alerts',
-          'On every new CRITICAL or CISA KEV match (deduplicated)',
-          'KARON_WEBHOOK_URL (auto-formats Slack Block Kit or MS Teams Adaptive/MessageCard)',
+          'Slack / Webhook Real-Time Alerts',
+          'On every new CRITICAL or CISA KEV match (deduplicated; retries on delivery failure)',
+          'KARON_WEBHOOK_URL (JSON webhook payload with Slack-compatible text + structured attachments)',
         ],
         [
           'Slack Weekly Executive Digest',
-          'Recurring (--digest-interval=168h) or manual POST',
-          'GET/POST /api/v1/integrations/slack/digest + KARON_WEBHOOK_URL',
+          'Recurring (--digest-interval=168h) or Admin manual POST',
+          'GET/POST /api/v1/integrations/slack/digest + KARON_WEBHOOK_URL (Block Kit payload)',
         ],
         [
           'ServiceNow CMDB (cmdb_ci_appl)',
-          'Dry-run preview (zero creds) or Table API push',
+          'Dry-run preview (zero creds) or idempotent Table API push (GET correlation_id -> PATCH/POST)',
           'GET /api/v1/integrations/servicenow/preview & POST /sync + KARON_SERVICENOW_*',
         ],
         [
           'ServiceNow P0 Incidents',
           'Auto-models KEVs, expired TLS certs & critical posture',
-          'Maps impact=1, urgency=1, assignment_group=<team>, short_description & remediation notes',
+          'Maps impact=1, urgency=1, assignment_group=<team>, correlation_id & remediation notes',
         ],
       ],
     },
@@ -900,26 +900,28 @@ jobs:
         id: 'slack-setup',
         title: '1. Slack Real-Time Alerts & Weekly CTO Block Kit Digests',
         summary:
-          'Create an Incoming Webhook in your Slack App (bound to #sec-alerts or #platform-hygiene) and pass it via KARON_WEBHOOK_URL. Karon automatically sends deduplicated alerts when a new CISA KEV or CRITICAL CVE hits production AND delivers a formatted weekly scorecard when KARON_DIGEST_INTERVAL is set.',
+          'Create an Incoming Webhook in your Slack App (bound to #sec-alerts or #platform-hygiene) and pass it via KARON_WEBHOOK_URL. Karon automatically sends deduplicated real-time JSON alerts when a new CISA KEV or CRITICAL CVE hits production AND delivers a formatted weekly Slack Block Kit scorecard when KARON_DIGEST_INTERVAL is set.',
         callout: {
           tone: 'security',
-          title: 'SSRF-Hardened Outbound Webhooks',
-          body: 'Karon validates http/https schemes on all configured webhook and ServiceNow URLs, enforces strict 10-second outbound timeouts, and logs every delivery attempt into the SHA-256 SIEM audit stream.',
+          title: 'SSRF-Hardened Outbound Webhooks & Role Separation',
+          body: 'Karon validates http/https schemes, blocks cloud IMDS/link-local targets (169.254.0.0/16, fe80::/10), disables cross-origin secret-leaking redirects, enforces strict 10-second outbound timeouts, and requires Admin RBAC for mutating POST triggers (read-only KARON_READ_API_KEY can preview GET endpoints only).',
         },
         codeBlocks: [
           {
             label: 'Enable Slack real-time alerts + weekly Monday digest on karon-server',
             language: 'bash',
             code: `export KARON_WEBHOOK_URL="https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXX"
-export KARON_DIGEST_INTERVAL="168h"   # Every 7 days (or trigger anytime via cron/CI)
+export KARON_DIGEST_INTERVAL="168h"   # Every 7 days (or trigger anytime via Admin UI / SSO session)
 
 ./bin/karon-server --addr=:8080 --db="$KARON_DB" --web-dir=web/dist
 
-# Preview or trigger an immediate Slack Block Kit digest via API:
+# Preview Slack Block Kit digest (read-only token allowed):
 curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
   "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '.summary_text'
 
-curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+# Trigger immediate delivery (requires Admin SSO session or open demo mode; read-only tokens receive HTTP 403):
+curl -fsS -X POST -b karon-admin-cookie.jar \\
+  -H "Origin: https://karon.internal:8080" \\
   "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '{sent, delivery_note}'`,
           },
           {
@@ -939,7 +941,7 @@ curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
           'Keep your enterprise CMDB automatically aligned with what is genuinely running in production — including exact runtime versions, EOL status, and Git repo provenance — while raising structured P0 incidents for actively exploited KEVs, expired TLS certs, and exposed debug ports.',
         bullets: [
           'Create a dedicated least-privilege ServiceNow service account (e.g. svc_karon_sync) with Web Service Access Only enabled.',
-          'Grant write access exclusively to /api/now/table/cmdb_ci_appl and /api/now/table/incident (avoid broad admin roles).',
+          'Grant read/write access exclusively to /api/now/table/cmdb_ci_appl and /api/now/table/incident so Karon can look up existing correlation_id records and PATCH in place without duplicates.',
           'Always test with GET /api/v1/integrations/servicenow/preview first — works with zero credentials so CAB / ITSM leads can review every exact field before enabling live writes.',
         ],
         codeBlocks: [
@@ -950,13 +952,14 @@ curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
 export KARON_SERVICENOW_USER="svc_karon_sync"
 export KARON_SERVICENOW_PASSWORD="\${SNOW_SERVICE_PASSWORD}"
 
-# 1. Inspect exact CMDB CIs and Incident tickets before writing (zero mutation):
+# 1. Inspect exact CMDB CIs and Incident tickets before writing (zero mutation, read-only key allowed):
 curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
   "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | \\
   jq '{live_connected, cmdb_count: (.cmdb_records|length), incident_count: (.incidents|length)}'
 
-# 2. Push CMDB updates & P0 Security Incidents to ServiceNow:
-curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+# 2. Push idempotent CMDB updates & P0 Security Incidents to ServiceNow (Admin role required):
+curl -fsS -X POST -b karon-admin-cookie.jar \\
+  -H "Origin: https://karon.internal:8080" \\
   "https://karon.internal:8080/api/v1/integrations/servicenow/sync" | jq '{synced_count, sync_note}'`,
           },
         ],
@@ -984,8 +987,8 @@ curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
       rows: [
         [
           'DX (getdx.com)',
-          'GET /api/v1/scorecards (dx_catalog_preview) + /export/inventory.csv',
-          'Service owner_team, hygiene score (0-100), grade (A-F), EOL count, KEV count, provenance coverage %, 30-day burn-down.',
+          'POST /api/v1/integrations/dx/sync (KARON_DX_API_TOKEN) + GET /api/v1/scorecards',
+          'Native server-side DX entity upsert + preview: owner_team, hygiene score (0-100), grade (A-F), EOL count, KEV count, provenance coverage %.',
         ],
         [
           'Spotify Backstage',
@@ -1009,24 +1012,18 @@ curl -fsS -X POST -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
         id: 'dx-integration',
         title: '1. Sync Live Runtime Scorecards & Service Catalog into DX (getdx.com)',
         summary:
-          'DX (getdx.com) combines developer experience surveys with real software catalog and scorecard signals. Karon exposes a native dx_catalog_preview payload inside GET /api/v1/scorecards so a lightweight scheduled GitHub Action or CronJob can keep DX Entities & Custom Metrics continuously grounded in live production reality.',
+          'DX (getdx.com) combines developer experience surveys with real software catalog and scorecard signals. Set KARON_DX_API_TOKEN (and optionally KARON_DX_API_URL) on karon-server to push entities natively via POST /api/v1/integrations/dx/sync, or inspect the offline dx_catalog_preview inside GET /api/v1/scorecards.',
         codeBlocks: [
           {
-            label: 'Push Karon service hygiene & runtime properties to DX Web API',
+            label: 'Native server-side DX sync (or manual preview via /api/v1/scorecards)',
             language: 'bash',
-            code: `# 1. Inspect Karon's DX-ready entity & scorecard payload:
-curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
-  "https://karon.internal:8080/api/v1/scorecards" | jq '{org_score, org_grade, sample_entity: .dx_catalog_preview[0]}'
+            code: `# 1. Configure native DX sync on karon-server:
+export KARON_DX_API_TOKEN="\${DX_WEB_API_TOKEN}"
+export KARON_DX_API_URL="https://api.getdx.com/entities.upsert"
 
-# 2. Example nightly sync script pushing live Karon properties into DX Entities API:
+# 2. Trigger live DX push from the Integrations tab (Admin) or inspect offline preview:
 curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
-  "https://karon.internal:8080/api/v1/scorecards" | \\
-jq -c '.dx_catalog_preview[]' | while read -r entity; do
-  curl -fsS -X POST "https://api.getdx.com/entities.upsert" \\
-    -H "Authorization: Bearer \${DX_WEB_API_TOKEN}" \\
-    -H "Content-Type: application/json" \\
-    -d "$entity"
-done`,
+  "https://karon.internal:8080/api/v1/scorecards" | jq '{org_score, org_grade, sample_entity: .dx_catalog_preview[0]}'`,
           },
         ],
       },
@@ -1133,14 +1130,16 @@ curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
       headers: ['Environment Variable', 'Default', 'Purpose'],
       rows: [
         ['KARON_DB', 'karon.db', 'SQLite file path OR PostgreSQL DSN (postgres://user:pass@host:5432/karon?sslmode=require).'],
-        ['KARON_API_KEY / KARON_READ_API_KEY', '(none)', 'Constant-time Bearer auth for agent POST /snapshots and read APIs, /metrics, /api/v1/mcp & /audit.'],
+        ['KARON_API_KEY / KARON_READ_API_KEY', '(none)', 'Constant-time Bearer auth: KARON_API_KEY protects ingest/CI gate; KARON_READ_API_KEY grants read-only security_auditor access to read APIs, /metrics, /api/v1/mcp & /audit.'],
         ['KARON_TLS_CERT / KARON_TLS_KEY', '(HTTP)', 'Enables native TLS 1.2+/1.3 HTTPS serving with HSTS, CSP & Permissions-Policy headers.'],
         ['KARON_TLS_CLIENT_CA / KARON_MTLS_REQUIRE_AGENT', '(off)', 'Verifies X.509 client certificates on agent ingest & CI gate endpoints and audits client CN.'],
         ['KARON_AUDIT_LOG', '(in-memory)', 'Append-only SHA-256 hash-chained JSONL SIEM audit file (0600) + GET /api/v1/audit?format=jsonl.'],
-        ['KARON_GOOGLE_CLIENT_ID / SECRET', '(demo mode)', 'Enables Google Workspace OIDC SSO (/auth/google/login). Leave unset to keep zero-login Demo Mode.'],
-        ['KARON_GOOGLE_ALLOWED_DOMAINS', '(any)', 'Comma-separated Google Workspace domain allow-list (e.g. example.org).'],
-        ['KARON_WEBHOOK_URL / KARON_DIGEST_INTERVAL', '(none)', 'Slack / MS Teams real-time CRITICAL/KEV alerts + scheduled weekly Block Kit executive digests (e.g. 168h).'],
-        ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD', '(preview)', 'Optional live ServiceNow Table API credentials for pushing cmdb_ci_appl & P0 security incidents.'],
+        ['KARON_OIDC_ISSUER / CLIENT_ID / SECRET', '(demo mode)', 'Provider-agnostic OpenID Connect SSO (Entra ID, Okta, Keycloak, Auth0, Google). Legacy KARON_GOOGLE_* flags also supported.'],
+        ['KARON_OIDC_ALLOWED_DOMAINS', '(any)', 'Comma-separated corporate email domain allow-list (e.g. example.org).'],
+        ['KARON_WEBHOOK_URL / KARON_DIGEST_INTERVAL', '(none)', 'Slack / JSON webhook real-time CRITICAL/KEV alerts + scheduled weekly Slack Block Kit executive digests (e.g. 168h).'],
+        ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD', '(preview)', 'Optional live ServiceNow Table API credentials for idempotent cmdb_ci_appl & P0 security incident sync.'],
+        ['KARON_DX_API_TOKEN / KARON_DX_API_URL', '(preview)', 'Optional native DX (getdx.com) catalog push via POST /api/v1/integrations/dx/sync.'],
+        ['KARON_OTLP_ENDPOINT / KARON_OTLP_INTERVAL', '(off)', 'OpenTelemetry OTLP/HTTP metrics push (Datadog, Dynatrace, New Relic, Grafana Cloud).'],
         ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 7 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
         ['KARON_RBAC_FILE', '(open/admin)', 'Optional YAML file mapping Google SSO users/domains to admin, security_auditor, or team_member roles.'],
         ['KARON_LLM_PROVIDER / KEY / ENDPOINT', '(offline)', 'Optional gemini, openai, or air-gapped ollama LLM for executive modernization narratives.'],

@@ -28,3 +28,5 @@ contents:
     dst: /usr/lib/systemd/system/karon-agent.service
     file_info:
       mode: 0644
+scripts:
+  postinstall: deploy/packaging/postinstall.sh

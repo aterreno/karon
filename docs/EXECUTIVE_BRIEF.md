@@ -32,7 +32,7 @@ Karon is a single, self-hosted **zero-CGO Go platform** (`karon-agent` + `karon-
 
 ## Measured Scale & Operational Safety
 
-Benchmarked on `v1.0.1` (`internal/server/scale_bench_test.go`, `internal/agent/v101_coverage_test.go`):
+Benchmarked on `v1.1.0` (`internal/server/scale_bench_test.go`, `internal/agent/v101_coverage_test.go`):
 - **2,500 hosts / 25,000 live SBOM components**:
   - `ListApps`: **37 ms** · `GlobalSearch ("log4j")`: **44 ms** · `Overview`: **70 ms**
   - Snapshot Ingestion: **1.14 ms/op** (~875 snapshots/sec) · Org Renovate Preset: **0.67 ms/op**

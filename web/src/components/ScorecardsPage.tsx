@@ -305,6 +305,13 @@ export function ScorecardsPage() {
                   <td className="px-4 py-3 font-mono text-slate-300">{t.provenance_coverage_pct}%</td>
                 </tr>
               ))}
+              {teams.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
+                    No engineering teams found in your current RBAC scope yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -317,12 +324,13 @@ export function ScorecardsPage() {
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-semibold text-white">DX (getdx.com) Catalog &amp; Scorecard Export</h3>
               <span className="rounded border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
-                Offline Preview · No API Token Required
+                Live Push Ready (POST /api/v1/integrations/dx/sync)
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-400">
-              Pre-formatted DX service catalog &amp; runtime hygiene properties ready to stream into DX once API
-              integration is approved.
+              Preview or download DX service catalog &amp; runtime hygiene entities offline, or trigger live server-side
+              push from the <strong>Slack &amp; ServiceNow</strong> integrations tab with{' '}
+              <code className="text-slate-300">KARON_DX_API_TOKEN</code>.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

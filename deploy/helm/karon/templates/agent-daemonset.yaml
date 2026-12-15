@@ -80,6 +80,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            - name: KARON_HOST_ETC
+              value: "/host/etc"
             {{- if .Values.agent.spoolDir }}
             - name: KARON_SPOOL_DIR
               value: {{ .Values.agent.spoolDir | quote }}
@@ -108,7 +110,7 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: host-etc
-              mountPath: /etc/os-release
+              mountPath: /host/etc/os-release
               readOnly: true
       volumes:
         - name: config

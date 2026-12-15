@@ -3,6 +3,7 @@ export function SeverityBadge({ severity, score }: { severity: string; score?: n
   const styles: Record<string, string> = {
     CRITICAL: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
     HIGH: 'bg-orange-500/15 text-orange-300 border-orange-500/40',
+    MODERATE: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
     MEDIUM: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
     LOW: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
     UNKNOWN: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
@@ -22,7 +23,8 @@ export function SeverityBadge({ severity, score }: { severity: string; score?: n
 }
 
 export function RuntimeBadge({ label }: { label: string }) {
-  const lower = label.toLowerCase();
+  const safeLabel = label || 'unknown';
+  const lower = safeLabel.toLowerCase();
   let cls = 'bg-slate-800 text-slate-200 border-slate-700';
   if (lower.startsWith('java')) cls = 'bg-red-500/15 text-red-300 border-red-500/30';
   else if (lower.startsWith('kotlin')) cls = 'bg-purple-500/15 text-purple-300 border-purple-500/30';
@@ -56,7 +58,7 @@ export function RuntimeBadge({ label }: { label: string }) {
 
   return (
     <span className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs ${cls}`}>
-      {label}
+      {safeLabel}
     </span>
   );
 }

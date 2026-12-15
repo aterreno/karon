@@ -40,7 +40,7 @@
 - **Interactive Live Landscape Console (Render)**: [https://karon-demo.onrender.com/app](https://karon-demo.onrender.com/app)
 - **Executive & InfoSec Docs**: [Executive Brief (CISO/CIO/CTO)](./docs/EXECUTIVE_BRIEF.md) · [Security Policy & Threat Model](./SECURITY.md) · [3rd-Party Integrations](./docs/INTEGRATIONS.md) · [Changelog](./CHANGELOG.md)
 
-**Karon (`v1.0.1`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago — across **Kubernetes (zero-config pod attribution), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **End-of-Life (EOL)** intelligence.
+**Karon (`v1.1.0`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago — across **Kubernetes (zero-config pod attribution), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **End-of-Life (EOL)** intelligence.
 
 ---
 
@@ -67,7 +67,7 @@ flowchart LR
   API --> OUT
 ```
 
-### Verified Enterprise Scale Benchmarks (`v1.0.1`)
+### Verified Enterprise Scale Benchmarks (`v1.1.0`)
 
 Measured via `go test -bench=. ./internal/server/... ./internal/agent/...` ([scale_bench_test.go](./internal/server/scale_bench_test.go)):
 

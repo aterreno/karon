@@ -31,12 +31,18 @@ const (
 	maxComponentsPerSnapshot    = 50000    // Anti-DoS bound per host snapshot
 	maxFindingsPerSnapshot      = 5000
 	maxTLSCertsPerSnapshot      = 2000
+	maxOutboundConnsPerProcess  = 512
 	defaultSyncCooldown         = 15 * time.Second
 )
 
 func validateSnapshotBounds(snap *model.Snapshot) error {
 	if len(snap.Processes) > maxProcessesPerSnapshot {
 		return fmt.Errorf("snapshot exceeds maximum process limit (%d)", maxProcessesPerSnapshot)
+	}
+	for _, p := range snap.Processes {
+		if len(p.OutboundConns) > maxOutboundConnsPerProcess {
+			return fmt.Errorf("process %s exceeds maximum outbound connection limit (%d)", p.Name, maxOutboundConnsPerProcess)
+		}
 	}
 	if len(snap.SBOM.Components) > maxComponentsPerSnapshot {
 		return fmt.Errorf("snapshot exceeds maximum SBOM component limit (%d)", maxComponentsPerSnapshot)
@@ -247,9 +253,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	s.mux.HandleFunc("GET /auth/google/login", s.withRateLimit(s.authLimiter, s.auth.HandleGoogleLogin))
-	s.mux.HandleFunc("GET /auth/google/callback", s.auth.HandleGoogleCallback)
+	s.mux.HandleFunc("GET /auth/google/callback", s.withRateLimit(s.authLimiter, s.auth.HandleGoogleCallback))
 	s.mux.HandleFunc("GET /auth/oidc/login", s.withRateLimit(s.authLimiter, s.auth.HandleGoogleLogin))
-	s.mux.HandleFunc("GET /auth/oidc/callback", s.auth.HandleGoogleCallback)
+	s.mux.HandleFunc("GET /auth/oidc/callback", s.withRateLimit(s.authLimiter, s.auth.HandleGoogleCallback))
 	s.mux.HandleFunc("POST /auth/logout", s.auth.HandleLogout)
 
 	// Agent ingestion (protected by APIKey when configured)
@@ -257,7 +263,7 @@ func (s *Server) registerRoutes() {
 
 	// Prometheus metrics & read/query APIs (protected by OIDC SSO session or ReadAPIKey when configured)
 	s.mux.HandleFunc("GET /api/v1/agents", s.withReadAuth(s.handleListAgents))
-	s.mux.HandleFunc("GET /metrics", s.withReadAuth(s.handleMetrics))
+	s.mux.HandleFunc("GET /metrics", s.withRateLimit(s.queryLimiter, s.withReadAuth(s.handleMetrics)))
 	s.mux.HandleFunc("GET /api/v1/overview", s.withReadAuth(s.handleOverview))
 	s.mux.HandleFunc("GET /api/v1/apps", s.withReadAuth(s.handleListApps))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.withReadAuth(s.handleGetApp))
@@ -273,7 +279,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/licenses", s.withReadAuth(s.handleListLicenses))
 	s.mux.HandleFunc("GET /api/v1/scorecards", s.withReadAuth(s.handleScorecards))
 	s.mux.HandleFunc("GET /api/v1/policies/evaluate", s.withReadAuth(s.handleEvaluatePolicies))
-	s.mux.HandleFunc("POST /api/v1/policies/evaluate-snapshot", s.handleEvaluateCandidateSnapshot)
+	s.mux.HandleFunc("POST /api/v1/policies/evaluate-snapshot", s.withRateLimit(s.queryLimiter, s.handleEvaluateCandidateSnapshot))
 	s.mux.HandleFunc("GET /api/v1/topology", s.withReadAuth(s.handleTopology))
 	s.mux.HandleFunc("GET /api/v1/posture", s.withReadAuth(s.handlePosture))
 	s.mux.HandleFunc("GET /api/v1/vex", s.withReadAuth(s.handleListVEX))
@@ -339,6 +345,16 @@ func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) accessContext(r *http.Request) AccessContext {
+	// Programmatic ReadAPIKey bearer tokens (e.g. Prometheus scraper, MCP client, SIEM audit pull)
+	// receive read-only security_auditor access (never admin writes!) when no SSO user cookie is present.
+	if s.readAPIKey != "" && s.auth.CurrentUser(r) == nil && validBearerToken(r.Header.Get("Authorization"), s.readAPIKey) {
+		return AccessContext{
+			Role:        "security_auditor",
+			CanAdmin:    false,
+			CanWriteVEX: false,
+			RBACEnabled: true,
+		}
+	}
 	return s.rbac.Resolve(r, s.auth.CurrentUser(r), s.auth.Enabled())
 }
 
@@ -351,8 +367,8 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	st.CanWriteVEX = acc.CanWriteVEX
 	st.RBACEnabled = acc.RBACEnabled
 	st.IsDemoOverride = acc.IsDemoOverride
-	// Only expose distinct team names in open / demo preview mode (never under production SSO)
-	if !s.auth.Enabled() {
+	// Only expose distinct team names in open / demo preview mode (never when SSO or ReadAPIKey auth is active).
+	if !s.auth.Enabled() && s.readAPIKey == "" {
 		st.AvailableTeams = s.store.ListDistinctTeams(r.Context())
 	}
 	writeJSON(w, http.StatusOK, st)
@@ -423,6 +439,11 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	acc := s.accessContext(r)
+	if acc.RBACEnabled && acc.Role != "admin" && acc.Role != "security_auditor" {
+		writeError(w, http.StatusForbidden, "prometheus metrics require admin, security_auditor, or read-api-key role")
+		return
+	}
 	ov, err := s.store.GetOverview(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to gather metrics")
@@ -668,10 +689,16 @@ func (s *Server) handleGetAppSBOM(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		appID = rawID
 	}
-	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+	detail, err := s.store.GetAppDetail(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "application not found")
 		return
-	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !s.accessContext(r).CanAccessTeam(detail.App.Team) {
 		writeError(w, http.StatusForbidden, "team scope prohibits viewing this application's SBOM")
 		return
 	}
@@ -718,10 +745,16 @@ func (s *Server) handleGetAppBackstage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		appID = rawID
 	}
-	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+	detail, err := s.store.GetAppDetail(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "application not found")
 		return
-	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !s.accessContext(r).CanAccessTeam(detail.App.Team) {
 		writeError(w, http.StatusForbidden, "team scope prohibits exporting this application's Backstage manifest")
 		return
 	}
@@ -746,10 +779,16 @@ func (s *Server) handleGetAppRenovate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		appID = rawID
 	}
-	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+	detail, err := s.store.GetAppDetail(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "application not found")
 		return
-	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !s.accessContext(r).CanAccessTeam(detail.App.Team) {
 		writeError(w, http.StatusForbidden, "team scope prohibits exporting this application's Renovate config")
 		return
 	}
@@ -776,10 +815,16 @@ func (s *Server) handleGetAppAIPrompts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		appID = rawID
 	}
-	if detail, err := s.store.GetAppDetail(r.Context(), appID); errors.Is(err, sql.ErrNoRows) {
+	detail, err := s.store.GetAppDetail(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "application not found")
 		return
-	} else if err == nil && !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !s.accessContext(r).CanAccessTeam(detail.App.Team) {
 		writeError(w, http.StatusForbidden, "team scope prohibits generating AI fix prompts for this application")
 		return
 	}
@@ -808,7 +853,7 @@ func (s *Server) handleOrgRenovatePreset(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", "private, no-store")
 	if r.URL.Query().Get("download") == "1" {
 		w.Header().Set("Content-Disposition", `attachment; filename="renovate-preset.json"`)
 	}
@@ -907,9 +952,25 @@ func (s *Server) handleEvaluateCandidateSnapshot(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusUnauthorized, "valid mTLS client certificate required for CI policy evaluation")
 		return
 	}
-	if s.apiKey != "" && !validBearerToken(r.Header.Get("Authorization"), s.apiKey) &&
-		!(s.readAPIKey != "" && validBearerToken(r.Header.Get("Authorization"), s.readAPIKey)) {
-		writeError(w, http.StatusUnauthorized, "invalid api key")
+	// Require authentication whenever ANY auth mechanism (APIKey, ReadAPIKey, or SSO) is configured.
+	authConfigured := s.apiKey != "" || s.readAPIKey != "" || s.auth.Enabled()
+	if authConfigured {
+		authHdr := r.Header.Get("Authorization")
+		authed := (s.apiKey != "" && validBearerToken(authHdr, s.apiKey)) ||
+			(s.readAPIKey != "" && validBearerToken(authHdr, s.readAPIKey)) ||
+			(s.auth.Enabled() && s.auth.CurrentUser(r) != nil)
+		if !authed {
+			writeError(w, http.StatusUnauthorized, "authentication required for CI policy evaluation")
+			return
+		}
+	}
+	// Enforce bounded concurrency just like snapshot ingestion to prevent memory/CPU DoS.
+	select {
+	case s.ingestSem <- struct{}{}:
+		defer func() { <-s.ingestSem }()
+	default:
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusTooManyRequests, "server busy evaluating snapshots; retry shortly")
 		return
 	}
 	var snap model.Snapshot
@@ -950,25 +1011,39 @@ func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePosture(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	resp, err := s.store.GetPostureSummary(r.Context(), q.Get("severity"), q.Get("app_id"))
+	acc := s.accessContext(r)
+	wantSev := strings.ToUpper(strings.TrimSpace(q.Get("severity")))
+	if wantSev == "ALL" {
+		wantSev = ""
+	}
+	querySev := wantSev
+	if len(acc.AllowedTeams) > 0 {
+		// Query all severities first so team-scoped KPI counts stay accurate when filtering by severity.
+		querySev = ""
+	}
+	resp, err := s.store.GetPostureSummary(r.Context(), querySev, q.Get("app_id"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	acc := s.accessContext(r)
 	if len(acc.AllowedTeams) > 0 {
 		filtered := make([]SecurityFindingView, 0, len(resp.Findings))
 		resp.SeverityCounts = map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
 		resp.CheckCounts = map[string]int{}
+		totalAll := 0
 		for _, f := range resp.Findings {
 			if acc.CanAccessTeam(f.Team) {
-				filtered = append(filtered, f)
-				resp.SeverityCounts[strings.ToUpper(f.Severity)]++
+				sev := strings.ToUpper(f.Severity)
+				resp.SeverityCounts[sev]++
 				resp.CheckCounts[f.CheckID]++
+				totalAll++
+				if wantSev == "" || sev == wantSev {
+					filtered = append(filtered, f)
+				}
 			}
 		}
 		resp.Findings = filtered
-		resp.TotalFindings = len(filtered)
+		resp.TotalFindings = totalAll
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1014,12 +1089,22 @@ func (s *Server) handleUpsertVEX(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(acc.AllowedTeams) > 0 {
-		if det, err := s.store.GetAppDetail(r.Context(), in.AppID); err == nil && !acc.CanAccessTeam(det.App.Team) {
+		det, err := s.store.GetAppDetail(r.Context(), in.AppID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "target application not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !acc.CanAccessTeam(det.App.Team) {
 			writeError(w, http.StatusForbidden, "cannot create VEX exception for an app outside your RBAC team scope")
 			return
 		}
 	}
-	if u := s.auth.CurrentUser(r); u != nil && in.Author == "" {
+	// When SSO is active, always stamp the verified authenticated identity as Author (prevent author spoofing).
+	if u := s.auth.CurrentUser(r); u != nil {
 		in.Author = u.Email
 	}
 	saved, err := s.store.UpsertVEXStatement(r.Context(), in)
@@ -1029,7 +1114,7 @@ func (s *Server) handleUpsertVEX(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit.Record(AuditEvent{
 		Action:   "vex.upserted",
-		Actor:    firstNonEmpty(saved.Author, s.requestActor(r)),
+		Actor:    s.requestActor(r),
 		Role:     acc.Role,
 		SourceIP: requestSourceIP(r),
 		Target:   saved.CVEID + "@" + saved.AppID,
@@ -1060,7 +1145,7 @@ func (s *Server) handleDeleteVEX(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if existing.Team != "" && !acc.CanAccessTeam(existing.Team) {
+		if !acc.CanAccessTeam(existing.Team) {
 			writeError(w, http.StatusForbidden, "cannot delete VEX exception outside your RBAC team scope")
 			return
 		}

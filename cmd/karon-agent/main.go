@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,8 +39,8 @@ func main() {
 		zosmfOnly       = flag.Bool("zosmf-only", false, "Only poll configured z/OSMF targets (skip local host crawl)")
 		zosmfInsecure   = flag.Bool("zosmf-insecure", false, "Skip TLS verification for self-signed internal z/OSMF certificates")
 		vcenterURL      = flag.String("vcenter-url", "", "Optional VMware vCenter REST API URL for agentless ESXi/vCenter discovery")
-		vcenterUser     = flag.String("vcenter-user", "", "Read-only VMware vCenter username")
-		vcenterPassword = flag.String("vcenter-password", "", "Read-only VMware vCenter password")
+		vcenterUser     = flag.String("vcenter-user", os.Getenv("KARON_VCENTER_USER"), "Read-only VMware vCenter username")
+		vcenterPassword = flag.String("vcenter-password", os.Getenv("KARON_VCENTER_PASSWORD"), "Read-only VMware vCenter password")
 		vcenterOnly     = flag.Bool("vcenter-only", false, "Only poll configured vCenter targets (skip local host crawl)")
 		vcenterInsecure = flag.Bool("vcenter-insecure", false, "Skip TLS verification for internal vCenter certificates")
 		awsRegion       = flag.String("aws-region", "", "Optional AWS region to poll AWS Lambda functions agentlessly (e.g. eu-west-2)")
@@ -65,7 +66,7 @@ func main() {
 		log.Fatalf("karon-agent: %v", err)
 	}
 	if *serverURL != "" {
-		cfg.ServerURL = *serverURL
+		cfg.ServerURL = strings.TrimRight(strings.TrimSpace(*serverURL), "/")
 	}
 	if *appName != "" {
 		cfg.App.Name = *appName
@@ -75,6 +76,35 @@ func main() {
 	}
 	if *teamName != "" {
 		cfg.App.Team = *teamName
+	}
+	// Propagate explicit CLI --app/--env/--team overrides to env-loaded remote targets too
+	if *appName != "" || *envName != "" || *teamName != "" {
+		applyMeta := func(m *model.AppMeta) {
+			if *appName != "" {
+				m.Name = *appName
+			}
+			if *envName != "" {
+				m.Environment = *envName
+			}
+			if *teamName != "" {
+				m.Team = *teamName
+			}
+		}
+		for i := range cfg.ZOSMFTargets {
+			applyMeta(&cfg.ZOSMFTargets[i].App)
+		}
+		for i := range cfg.VCenterTargets {
+			applyMeta(&cfg.VCenterTargets[i].App)
+		}
+		for i := range cfg.AWSLambdaTargets {
+			applyMeta(&cfg.AWSLambdaTargets[i].App)
+		}
+		for i := range cfg.GCPServerlessTargets {
+			applyMeta(&cfg.GCPServerlessTargets[i].App)
+		}
+		for i := range cfg.AzureFunctionsTargets {
+			applyMeta(&cfg.AzureFunctionsTargets[i].App)
+		}
 	}
 	if *interval > 0 {
 		cfg.Interval = *interval

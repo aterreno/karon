@@ -75,6 +75,8 @@ async function sendJSON<T>(url: string, method: 'POST' | 'DELETE', body?: unknow
     try {
       const parsed = await res.json();
       if (parsed?.error) msg = parsed.error;
+      else if (parsed?.delivery_note) msg = parsed.delivery_note;
+      else if (parsed?.sync_note) msg = parsed.sync_note;
     } catch {
       // keep fallback
     }
@@ -215,11 +217,13 @@ export const api = {
       `/api/v1/hosts${platform ? '?platform=' + encodeURIComponent(platform) : ''}`
     ),
 
-  listComponents: (params?: { q?: string; ecosystem?: string; app_id?: string }) => {
+  listComponents: (params?: { q?: string; ecosystem?: string; app_id?: string; limit?: number; offset?: number }) => {
     const sp = new URLSearchParams();
     if (params?.q) sp.set('q', params.q);
     if (params?.ecosystem) sp.set('ecosystem', params.ecosystem);
     if (params?.app_id) sp.set('app_id', params.app_id);
+    if (params?.limit !== undefined && params.limit > 0) sp.set('limit', String(params.limit));
+    if (params?.offset !== undefined && params.offset > 0) sp.set('offset', String(params.offset));
     const qs = sp.toString();
     return getJSON<ComponentView[]>(`/api/v1/components${qs ? '?' + qs : ''}`);
   },

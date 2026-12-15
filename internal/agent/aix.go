@@ -28,7 +28,9 @@ func parseAIXInfo(info *model.HostInfo) {
 		}
 	}
 	if info.OSVersion == "" {
-		if out, err := exec.CommandContext(ctx, "oslevel").Output(); err == nil {
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel2()
+		if out, err := exec.CommandContext(ctx2, "oslevel").Output(); err == nil {
 			ver, _ := parseAIXOSLevel(string(out))
 			if ver != "" {
 				info.OSVersion = ver

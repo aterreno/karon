@@ -99,22 +99,30 @@ func extractFrontendBundleDeps(dir string) []model.CycloneDXComponent {
 
 	baseDepth := strings.Count(filepath.Clean(dir), string(os.PathSeparator))
 	filesScanned := 0
+	entriesVisited := 0
+	const maxVisitedEntries = 4000
 
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
+		entriesVisited++
+		if entriesVisited > maxVisitedEntries {
+			return filepath.SkipAll
+		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == "node_modules" || name == ".git" || name == "vendor" && p != dir {
-				if name == "node_modules" || name == ".git" {
-					return filepath.SkipDir
-				}
+			if p != dir && (name == "node_modules" || name == ".git" || name == "vendor") {
+				return filepath.SkipDir
 			}
 			depth := strings.Count(filepath.Clean(p), string(os.PathSeparator)) - baseDepth
 			if depth > 4 {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		// Never open FIFOs, sockets, or device nodes inside served directories
+		if !d.Type().IsRegular() {
 			return nil
 		}
 		if filesScanned >= maxFrontendFiles {

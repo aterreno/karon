@@ -207,7 +207,7 @@ func (s *Store) SendSlackDigestWithClient(ctx context.Context, webhookURL string
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = newSafeOutboundHTTPClient(10 * time.Second)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -357,7 +357,7 @@ func (s *Store) PushServiceNow(ctx context.Context, cfg ServiceNowConfig) (*Serv
 		return preview, err
 	}
 	base := strings.TrimRight(cfg.InstanceURL, "/")
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newSafeOutboundHTTPClient(15 * time.Second)
 
 	lookupSysID := func(table, correlationID string) string {
 		if correlationID == "" {
@@ -418,7 +418,7 @@ func (s *Store) PushServiceNow(ctx context.Context, cfg ServiceNowConfig) (*Serv
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		if resp.StatusCode >= 300 {
-			return false, false, nil
+			return false, false, fmt.Errorf("ServiceNow %s %s returned HTTP %d", method, table, resp.StatusCode)
 		}
 		if method == http.MethodPatch {
 			return false, true, nil
@@ -488,7 +488,7 @@ func (s *Store) PushDXCatalog(ctx context.Context, cfg DXConfig) (*DXSyncRespons
 		return resp, err
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newSafeOutboundHTTPClient(15 * time.Second)
 	synced := 0
 	for _, entity := range sc.DXCatalogPreview {
 		raw, _ := json.Marshal(entity)
@@ -506,9 +506,13 @@ func (s *Store) PushDXCatalog(ctx context.Context, cfg DXConfig) (*DXSyncRespons
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(httpResp.Body, 4096))
 		httpResp.Body.Close()
-		if httpResp.StatusCode < 300 {
-			synced++
+		if httpResp.StatusCode >= 300 {
+			resp.SyncedCount = synced
+			err := fmt.Errorf("DX API returned HTTP %d for entity %s", httpResp.StatusCode, entity.Identifier)
+			resp.SyncNote = err.Error()
+			return resp, err
 		}
+		synced++
 	}
 	resp.SyncedCount = synced
 	resp.SyncNote = fmt.Sprintf("Upserted %d/%d live service entities to %s", synced, len(sc.DXCatalogPreview), endpoint)

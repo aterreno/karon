@@ -95,7 +95,7 @@ export function RuntimesPage({ rows, onSelectApp }: Props) {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/60">
-                        {row.processes.map((p) => (
+                        {(row.processes || []).map((p) => (
                           <tr key={p.id} className="hover:bg-slate-900/50">
                             <td className="py-2.5 pr-4">
                               <button

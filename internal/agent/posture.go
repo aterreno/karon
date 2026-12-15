@@ -53,7 +53,8 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 			strings.Contains(cmdLower, "debugpy") ||
 			strings.Contains(cmdLower, "dlv ")
 		debugPort := findMatchingPort(p.ListeningPorts, []uint32{5005, 9229, 5678, 2345})
-		if (debugPort > 0 || hasDebugFlag) && p.Exposure != "loopback" {
+		debugExp := portSpecificExposure(p.ListeningBindings, debugPort, p.Exposure)
+		if (debugPort > 0 || hasDebugFlag) && debugExp != "loopback" && debugExp != "none" {
 			portDesc := ""
 			if debugPort > 0 {
 				portDesc = fmt.Sprintf(" on port %d", debugPort)
@@ -62,7 +63,7 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 				CheckID:     "debug-port-exposed",
 				Severity:    "CRITICAL",
 				Title:       fmt.Sprintf("Remote debugger enabled on live %s workload%s", p.Runtime, portDesc),
-				Detail:      fmt.Sprintf("PID %d (%s) exposes debugging instrumentation (%s exposure) — remote debuggers allow arbitrary code execution without authentication.", p.PID, p.Name, firstStr(p.Exposure, "network")),
+				Detail:      fmt.Sprintf("PID %d (%s) exposes debugging instrumentation (%s exposure) — remote debuggers allow arbitrary code execution without authentication.", p.PID, p.Name, firstStr(debugExp, "network")),
 				Remediation: "Disable JDWP / --inspect / debugpy flags in production startup scripts and firewall debug ports.",
 				PID:         p.PID,
 				ProcessName: p.Name,
@@ -72,14 +73,15 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 		}
 
 		// 3. Unencrypted datastore / broker exposed on all interfaces (0.0.0.0 / ::)
-		if isDatastorePortExposed(p.ListeningPorts, p.Exposure) {
-			dsPort := findMatchingPort(p.ListeningPorts, []uint32{6379, 27017, 11211, 9200, 5672})
+		dsPort := findMatchingPort(p.ListeningPorts, []uint32{6379, 27017, 11211, 9200, 5672})
+		dsExp := portSpecificExposure(p.ListeningBindings, dsPort, p.Exposure)
+		if dsPort > 0 && isDatastorePortExposed([]uint32{dsPort}, dsExp) {
 			proto := InferServiceProtocol(dsPort)
 			add(model.SecurityFinding{
 				CheckID:     "unencrypted-datastore",
 				Severity:    "CRITICAL",
-				Title:       fmt.Sprintf("Unencrypted %s listener (port %d) exposed on %s", proto, dsPort, p.Exposure),
-				Detail:      fmt.Sprintf("PID %d (%s) listens on plaintext %s port %d with %s reachability.", p.PID, p.Name, proto, dsPort, p.Exposure),
+				Title:       fmt.Sprintf("Unencrypted %s listener (port %d) exposed on %s", proto, dsPort, dsExp),
+				Detail:      fmt.Sprintf("PID %d (%s) listens on plaintext %s port %d with %s reachability.", p.PID, p.Name, proto, dsPort, dsExp),
 				Remediation: fmt.Sprintf("Bind %s to localhost/private VLAN and enforce TLS + authentication.", proto),
 				PID:         p.PID,
 				ProcessName: p.Name,
@@ -121,14 +123,15 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 		}
 
 		// 6. Plaintext HTTP :80 listener without companion TLS (:443 / :8443)
-		if p.Exposure != "loopback" && p.Exposure != "none" &&
+		http80Exp := portSpecificExposure(p.ListeningBindings, 80, p.Exposure)
+		if http80Exp != "loopback" && http80Exp != "none" &&
 			findMatchingPort(p.ListeningPorts, []uint32{80}) == 80 &&
 			findMatchingPort(p.ListeningPorts, []uint32{443, 8443, 9443}) == 0 {
 			add(model.SecurityFinding{
 				CheckID:     "plaintext-http",
 				Severity:    "MEDIUM",
 				Title:       fmt.Sprintf("Plaintext HTTP (:80) exposed without TLS on %s", p.Name),
-				Detail:      fmt.Sprintf("PID %d (%s) listens on port 80 (%s) with no local TLS listener observed.", p.PID, p.Name, p.Exposure),
+				Detail:      fmt.Sprintf("PID %d (%s) listens on port 80 (%s) with no local TLS listener observed.", p.PID, p.Name, http80Exp),
 				Remediation: "Enforce HTTPS/TLS 1.2+ with HSTS or terminate TLS at an authenticated ingress gateway.",
 				PID:         p.PID,
 				ProcessName: p.Name,
@@ -139,6 +142,27 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 	}
 
 	return findings
+}
+
+func portSpecificExposure(bindings []string, port uint32, fallback string) string {
+	if port == 0 || len(bindings) == 0 {
+		return fallback
+	}
+	suffix := fmt.Sprintf(":%d", port)
+	best := ""
+	for _, b := range bindings {
+		if strings.HasSuffix(b, suffix) {
+			ip := strings.Trim(strings.TrimSuffix(b, suffix), "[]")
+			exp := classifyBindExposure(ip)
+			if exposureRank(exp) > exposureRank(best) {
+				best = exp
+			}
+		}
+	}
+	if best == "" {
+		return fallback
+	}
+	return best
 }
 
 func isAppRuntime(rt string) bool {

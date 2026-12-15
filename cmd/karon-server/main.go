@@ -180,6 +180,27 @@ func main() {
 			}
 		}
 	}
+	// Fail-fast security configuration validation (never silently downgrade to open admin or plaintext HTTP)
+	if (*oidcClientID != "" || *oidcClientSecret != "" || *oidcIssuer != "") && (*oidcClientID == "" || *oidcClientSecret == "") {
+		log.Fatalf("karon-server: partial OIDC/Google SSO config detected — both --oidc-client-id and --oidc-client-secret are required")
+	}
+	if *rbacFile != "" {
+		if _, err := server.LoadRBACStrict(*rbacFile); err != nil {
+			log.Fatalf("karon-server: invalid --rbac-file %q: %v", *rbacFile, err)
+		}
+	}
+	if *policyFile != "" {
+		if _, _, err := server.LoadPolicyRulesStrict(*policyFile); err != nil {
+			log.Fatalf("karon-server: invalid --policy-file %q: %v", *policyFile, err)
+		}
+	}
+	if (*tlsCert != "" && *tlsKey == "") || (*tlsKey != "" && *tlsCert == "") {
+		log.Fatalf("karon-server: partial TLS config detected — both --tls-cert and --tls-key are required")
+	}
+	if *tlsClientCA != "" && (*tlsCert == "" || *tlsKey == "") {
+		log.Fatalf("karon-server: --tls-client-ca requires both --tls-cert and --tls-key")
+	}
+
 	authMgr := server.NewAuthManager(server.GoogleAuthConfig{
 		IssuerURL:      *oidcIssuer,
 		ProviderName:   *oidcProvider,

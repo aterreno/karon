@@ -11,6 +11,8 @@
 #>
 
 $ErrorActionPreference = "Stop"
+# Ensure TLS 1.2 on Windows Server 2016/2019 PowerShell 5.1 (defaults to TLS 1.0 which GitHub rejects)
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $ServerUrl  = if ($env:KARON_SERVER_URL) { $env:KARON_SERVER_URL } else { "http://localhost:8080" }
 $AppName    = if ($env:KARON_APP_NAME)   { $env:KARON_APP_NAME }   else { $env:COMPUTERNAME.ToLower() }
@@ -51,9 +53,14 @@ scan:
   max_sbom_dirs: 25
 "@
 Set-Content -Path $ConfigPath -Value $yaml -Encoding UTF8
+# Restrict config directory & agent.yaml ACLs so api_key is readable ONLY by SYSTEM and Administrators (never standard Users)
+icacls $ConfigDir /inheritance:r /grant:r "NT AUTHORITY\SYSTEM:(OI)(CI)F" "BUILTIN\Administrators:(OI)(CI)F" | Out-Null
 
 Write-Host "[karon] Running read-only dry-run verification..."
 & $BinPath --config $ConfigPath --once --dry-run | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  throw "karon-agent dry-run verification failed with exit code $LASTEXITCODE"
+}
 
 # Register low-priority Scheduled Task (runs every 15 minutes as SYSTEM read-only)
 $TaskName = "KaronDiscoveryAgent"

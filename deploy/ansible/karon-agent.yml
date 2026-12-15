@@ -17,9 +17,27 @@
     karon_team: "platform"
     karon_interval: "300s"
     karon_mode: "systemd" # "systemd" or "cron" (for ultra-legacy hosts without systemd)
-    karon_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+    karon_arch: >-
+      {{ 'arm64' if ansible_architecture in ['aarch64', 'arm64']
+         else ('s390x' if ansible_architecture == 's390x'
+         else ('ppc64le' if ansible_architecture == 'ppc64le' else 'amd64')) }}
 
   tasks:
+    - name: Ensure dedicated least-privilege karon system group exists
+      ansible.builtin.group:
+        name: karon
+        system: true
+        state: present
+
+    - name: Ensure dedicated least-privilege karon system user exists
+      ansible.builtin.user:
+        name: karon
+        group: karon
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+        state: present
+
     - name: Install static karon-agent binary (zero glibc / runtime deps)
       ansible.builtin.copy:
         src: "../../bin/karon-agent-linux-{{ karon_arch }}"
@@ -33,14 +51,14 @@
         path: /etc/karon
         state: directory
         owner: root
-        group: root
+        group: karon
         mode: "0750"
 
     - name: Write /etc/karon/agent.yaml
       ansible.builtin.copy:
         dest: /etc/karon/agent.yaml
         owner: root
-        group: root
+        group: karon
         mode: "0640"
         content: |
           agent_id: "karon-{{ inventory_hostname }}"

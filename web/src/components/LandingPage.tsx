@@ -192,7 +192,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '1.0.1'
+    '1.1.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -469,7 +469,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                     'Passive hardening audit (root, JDWP, secrets)',
                     'TLS cert expiry radar, SPDX licenses & OpenVEX',
                   ],
-                  tab: 'topology',
+                  tab: 'map',
                 },
                 {
                   badge: '03 · FIX FAST',

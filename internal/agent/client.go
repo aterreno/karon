@@ -7,20 +7,39 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aterreno/karon/internal/model"
 )
 
 const maxSpoolFiles = 10
+
+var spoolSeq atomic.Uint64
+
+type permanentClientError struct {
+	status int
+	msg    string
+}
+
+func (e *permanentClientError) Error() string {
+	return fmt.Sprintf("server returned %d: %s", e.status, e.msg)
+}
+
+func isPermanentClientError(err error) bool {
+	var pe *permanentClientError
+	return errors.As(err, &pe)
+}
 
 // Client submits collected snapshots to karon-server with gzip compression,
 // jittered exponential backoff retries on transient errors, optional bounded disk spooling,
@@ -42,7 +61,7 @@ func (c *Client) SetSpoolDir(dir string) {
 
 func NewClient(serverURL, apiKey string) *Client {
 	return &Client{
-		serverURL:    serverURL,
+		serverURL:    strings.TrimRight(strings.TrimSpace(serverURL), "/"),
 		apiKey:       apiKey,
 		maxAttempts:  3,
 		retryBaseDur: 500 * time.Millisecond,
@@ -55,6 +74,9 @@ func NewClient(serverURL, apiKey string) *Client {
 // NewClientWithTLS constructs a Client supporting custom enterprise root CAs and mTLS client certificates.
 func NewClientWithTLS(serverURL, apiKey string, tlsCfg TLSConfig) (*Client, error) {
 	c := NewClient(serverURL, apiKey)
+	if (tlsCfg.ClientCert != "" && tlsCfg.ClientKey == "") || (tlsCfg.ClientCert == "" && tlsCfg.ClientKey != "") {
+		return nil, fmt.Errorf("mTLS requires both client_cert and client_key")
+	}
 	if tlsCfg.CACert == "" && tlsCfg.ClientCert == "" && !tlsCfg.InsecureSkipVerify {
 		return c, nil
 	}
@@ -85,9 +107,17 @@ func NewClientWithTLS(serverURL, apiKey string, tlsCfg TLSConfig) (*Client, erro
 		tcfg.Certificates = []tls.Certificate{cert}
 	}
 
+	// Clone http.DefaultTransport to preserve corporate HTTP_PROXY/HTTPS_PROXY/NO_PROXY and dial/TLS timeouts.
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	tr.TLSClientConfig = tcfg
 	c.httpClient = &http.Client{
 		Timeout:   30 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: tcfg},
+		Transport: tr,
 	}
 	return c, nil
 }
@@ -112,7 +142,8 @@ func (c *Client) Submit(ctx context.Context, snap *model.Snapshot) error {
 	payload := buf.Bytes()
 
 	if err := c.postGzipPayload(ctx, payload); err != nil {
-		if c.spoolDir != "" {
+		// Only spool transient/network/5xx/429 errors — never poison the disk spool queue with permanently invalid 4xx payloads.
+		if c.spoolDir != "" && !isPermanentClientError(err) {
 			_ = c.spoolPayload(payload)
 		}
 		return err
@@ -157,9 +188,9 @@ func (c *Client) postGzipPayload(ctx context.Context, payload []byte) error {
 				return nil
 			}
 			lastErr = fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
-			// Never retry permanent client errors (400, 401, 403, 404, 413)
+			// Never retry permanent client errors (400, 401, 403, 404, 413, 422)
 			if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
-				return lastErr
+				return &permanentClientError{status: resp.StatusCode, msg: string(body)}
 			}
 		}
 
@@ -185,7 +216,8 @@ func (c *Client) spoolPayload(payload []byte) error {
 	if err := os.MkdirAll(c.spoolDir, 0o700); err != nil {
 		return err
 	}
-	name := fmt.Sprintf("snap-%d.json.gz", time.Now().UTC().UnixNano())
+	seq := spoolSeq.Add(1)
+	name := fmt.Sprintf("snap-%d-%06d.json.gz", time.Now().UTC().UnixNano(), seq)
 	dest := filepath.Join(c.spoolDir, name)
 	if err := os.WriteFile(dest, payload, 0o600); err != nil {
 		return err
@@ -233,7 +265,14 @@ func (c *Client) FlushSpool(ctx context.Context) int {
 			continue
 		}
 		if err := c.postGzipPayload(ctx, data); err != nil {
-			break // Server unavailable again; keep remaining spooled items
+			if isPermanentClientError(err) {
+				// Evict permanently malformed/oversized 4xx snapshots (except 401/403 auth rotation) so queue doesn't deadlock forever.
+				if pe, ok := err.(*permanentClientError); ok && pe.status != http.StatusUnauthorized && pe.status != http.StatusForbidden {
+					_ = os.Remove(full)
+					continue
+				}
+			}
+			break // Server unavailable or auth expired; keep remaining spooled items
 		}
 		_ = os.Remove(full)
 		flushed++
@@ -251,7 +290,7 @@ func (c *Client) EvaluateSnapshotPolicy(ctx context.Context, snap *model.Snapsho
 	if failOn == "" {
 		failOn = "high"
 	}
-	endpoint := fmt.Sprintf("%s/api/v1/policies/evaluate-snapshot?fail_on=%s", c.serverURL, failOn)
+	endpoint := fmt.Sprintf("%s/api/v1/policies/evaluate-snapshot?fail_on=%s", c.serverURL, url.QueryEscape(failOn))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return false, nil, err

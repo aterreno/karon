@@ -124,7 +124,7 @@ func NewAuthManager(cfg GoogleAuthConfig) *AuthManager {
 		cfg:           cfg,
 		provider:      provider,
 		secret:        secret,
-		httpClient:    &http.Client{Timeout: 10 * time.Second},
+		httpClient:    newSafeOutboundHTTPClient(10 * time.Second),
 		allowedDomain: allowed,
 	}
 	if cfg.IssuerURL == "" {
@@ -171,6 +171,17 @@ func (a *AuthManager) ensureEndpoints(ctx context.Context) error {
 	}
 	if doc.AuthEndpoint == "" || doc.TokenEndpoint == "" {
 		return fmt.Errorf("oidc discovery missing required endpoints")
+	}
+	if err := validateHTTPURL(doc.AuthEndpoint); err != nil {
+		return fmt.Errorf("oidc discovery invalid authorization_endpoint: %w", err)
+	}
+	if err := validateHTTPURL(doc.TokenEndpoint); err != nil {
+		return fmt.Errorf("oidc discovery invalid token_endpoint: %w", err)
+	}
+	if doc.UserInfoEndpoint != "" {
+		if err := validateHTTPURL(doc.UserInfoEndpoint); err != nil {
+			return fmt.Errorf("oidc discovery invalid userinfo_endpoint: %w", err)
+		}
 	}
 	a.mu.Lock()
 	a.authURL = doc.AuthEndpoint
@@ -410,13 +421,22 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 		Email             string `json:"email"`
 		PreferredUsername string `json:"preferred_username"`
 		UPN               string `json:"upn"`
-		EmailVerified     bool   `json:"email_verified"`
+		EmailVerified     *bool  `json:"email_verified"`
 		Name              string `json:"name"`
 		Picture           string `json:"picture"`
 		HD                string `json:"hd"`
 	}
 	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 1<<20)).Decode(&profile); err != nil {
 		writeError(w, http.StatusUnauthorized, "incomplete oidc user profile")
+		return
+	}
+	// Reject explicitly unverified emails on ALL IdPs; on Google/Okta/Auth0/Keycloak require email_verified=true.
+	if profile.EmailVerified != nil && !*profile.EmailVerified {
+		writeError(w, http.StatusForbidden, "oidc email address is not verified")
+		return
+	}
+	if profile.EmailVerified == nil && (a.provider == "google" || a.provider == "okta" || a.provider == "auth0" || a.provider == "keycloak") {
+		writeError(w, http.StatusForbidden, "oidc provider did not confirm email_verified=true")
 		return
 	}
 	email := firstNonEmpty(strings.TrimSpace(profile.Email), strings.TrimSpace(profile.PreferredUsername), strings.TrimSpace(profile.UPN))

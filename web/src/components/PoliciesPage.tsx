@@ -189,13 +189,13 @@ export function PoliciesPage({ onSelectApp }: Props) {
 
               {isOpen && (
                 <div className="border-t border-slate-800/80 bg-slate-950/50 px-5 py-3">
-                  {res.violations.length === 0 ? (
+                  {(res.violations || []).length === 0 ? (
                     <div className="py-2 text-xs text-emerald-300">
                       All monitored workloads satisfy this policy rule.
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-800/70">
-                      {res.violations.map((v, idx) => (
+                      {(res.violations || []).map((v, idx) => (
                         <div key={idx} className="flex flex-wrap items-start justify-between gap-3 py-3 text-xs">
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">

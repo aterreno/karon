@@ -1168,7 +1168,128 @@ describe('End-to-End Karon UI Flows', () => {
     await waitFor(() => {
       expect(screen.getByText(/Integrating DX \(getdx\.com\), Backstage, Prometheus/i)).toBeInTheDocument();
       expect(screen.getAllByText(/Renovate, Claude & Copilot \(MCP\)/i).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/Slack, Teams & ServiceNow/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Slack & ServiceNow/i).length).toBeGreaterThan(0);
     });
+  });
+
+  it('exercises v1.1.0 Wave 3 hardening: VEX revoke, SIEM tamper badge, non-looping remediation retry, SBOM pagination & ecosystems', async () => {
+    let remAttempts = 0;
+    let revokedId: string | null = null;
+    const baseFetch = globalThis.fetch as ReturnType<typeof vi.fn>;
+    const origImpl = baseFetch.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit
+    ) => Promise<Response>;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
+        const ok = (data: unknown) =>
+          new Response(JSON.stringify(data), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        if (url.includes('/api/v1/vex/') && method === 'DELETE') {
+          revokedId = url.split('/').pop() || null;
+          return ok({ status: 'deleted' });
+        }
+        if (url.endsWith('/api/v1/vex') && method === 'GET') {
+          return ok(
+            revokedId
+              ? []
+              : [
+                  {
+                    id: 42,
+                    cve_id: 'CVE-2021-44228',
+                    app_id: 'order-fulfilment-api::prod',
+                    status: 'risk_accepted',
+                    justification: 'inline_mitigations_already_exist',
+                    impact_statement: 'WAF mitigation active',
+                    expires_at: '2027-01-15',
+                  },
+                ]
+          );
+        }
+        if (url.includes('/api/v1/audit')) {
+          return ok({
+            file_sink_enabled: true,
+            chain_verified: false,
+            total_events: 1,
+            events: [
+              {
+                seq: 1,
+                timestamp: '2026-12-15T12:00:00Z',
+                action: 'vex.upsert',
+                actor: 'admin@example.org',
+                target: 'CVE-2021-44228',
+                status: 'ok',
+                prev_hash: '000',
+                entry_hash: 'badhash1234567890',
+              },
+            ],
+          });
+        }
+        if (url.includes('/remediation')) {
+          remAttempts++;
+          if (remAttempts === 1) {
+            return new Response(JSON.stringify({ error: 'transient upstream failure' }), { status: 500 });
+          }
+          return ok({
+            app_id: 'order-fulfilment-api::prod',
+            app_name: 'order-fulfilment-api',
+            environment: 'prod',
+            risk_rating: 'HIGH',
+            risk_score: 82,
+            generated_by: 'deterministic',
+            executive_summary: 'Recovered after manual retry.',
+            markdown_report: '# Remediation',
+            steps: [],
+          });
+        }
+        return origImpl(input, init);
+      })
+    );
+
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // 1. SIEM Tamper Alert badge renders when chain_verified === false
+    fireEvent.click(screen.getAllByText('Slack & ServiceNow')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/TAMPER ALERT · Chain Broken/i)).toBeInTheDocument();
+    });
+
+    // 2. Vulnerabilities tab exposes Revoke button for saved VEX statement and calls DELETE /api/v1/vex/42
+    fireEvent.click(screen.getAllByText('Vulnerabilities (CVEs)')[0]);
+    await waitFor(() => screen.getByText('CVE-2021-44228'));
+    fireEvent.click(screen.getByText('CVE-2021-44228'));
+    const revokeBtn = await screen.findByText('Revoke');
+    fireEvent.click(revokeBtn);
+    await waitFor(() => {
+      expect(revokedId).toBe('42');
+    });
+
+    // 3. Components tab includes crates.io ecosystem option
+    fireEvent.click(screen.getAllByText('Libraries (SBOM)')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('Ecosystem: crates.io')).toBeInTheDocument();
+      expect(screen.getByText('Ecosystem: RubyGems')).toBeInTheDocument();
+    });
+
+    // 4. AppDetailPage failed remediation does NOT infinite-loop and recovers cleanly on Retry click
+    fireEvent.click(screen.getAllByText('Applications')[0]);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+    fireEvent.click(screen.getByText('order-fulfilment-api'));
+    await waitFor(() => screen.getByText('Modernization & Remediation'));
+    fireEvent.click(screen.getByText('Modernization & Remediation'));
+    const retryBtn = await screen.findByText('Retry');
+    expect(remAttempts).toBe(1);
+    fireEvent.click(retryBtn);
+    await waitFor(() => {
+      expect(screen.getByText('Recovered after manual retry.')).toBeInTheDocument();
+    });
+    expect(remAttempts).toBe(2);
   });
 });

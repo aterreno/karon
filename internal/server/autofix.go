@@ -700,7 +700,7 @@ func (s *Store) GenerateOrgRenovatePreset(ctx context.Context, teamFilter string
 	eolSet := map[string]bool{}
 	eolNotes := []string{}
 	for _, p := range legacyProcs {
-		if p.EOLStatus != "eol" {
+		if p.EOLStatus != "eol" || !teamAllowed(p.Team) {
 			continue
 		}
 		k := p.Runtime + " " + p.RuntimeVersion

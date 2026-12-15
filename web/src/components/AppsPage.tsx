@@ -19,10 +19,10 @@ export function AppsPage({ apps, onSelectApp }: Props) {
     if (search.trim()) {
       const q = search.toLowerCase();
       return (
-        a.name.toLowerCase().includes(q) ||
-        a.team.toLowerCase().includes(q) ||
-        a.business_unit.toLowerCase().includes(q) ||
-        (a.runtimes || []).some((r) => r.toLowerCase().includes(q))
+        (a.name || '').toLowerCase().includes(q) ||
+        (a.team || '').toLowerCase().includes(q) ||
+        (a.business_unit || '').toLowerCase().includes(q) ||
+        (a.runtimes || []).some((r) => (r || '').toLowerCase().includes(q))
       );
     }
     return true;

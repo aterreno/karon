@@ -69,9 +69,9 @@ spec:
               value: "/etc/karon/tls/{{ .Values.server.tls.certKey }}"
             - name: KARON_TLS_KEY
               value: "/etc/karon/tls/{{ .Values.server.tls.keyKey }}"
-            {{- if .Values.server.tls.clientCaKey }}
+            {{- if or .Values.server.tls.clientCaKey .Values.server.tls.requireAgentMtls }}
             - name: KARON_TLS_CLIENT_CA
-              value: "/etc/karon/tls/{{ .Values.server.tls.clientCaKey }}"
+              value: "/etc/karon/tls/{{ default "ca.crt" .Values.server.tls.clientCaKey }}"
             {{- end }}
             - name: KARON_MTLS_REQUIRE_AGENT
               value: {{ .Values.server.tls.requireAgentMtls | quote }}
@@ -195,14 +195,14 @@ spec:
             httpGet:
               path: /healthz
               port: http
-              scheme: {{ if .Values.server.tls.enabled }}HTTPS{{ else }}HTTP{{ end }}
+              scheme: {{ if and .Values.server.tls.enabled .Values.server.tls.existingSecret }}HTTPS{{ else }}HTTP{{ end }}
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
               path: /healthz
               port: http
-              scheme: {{ if .Values.server.tls.enabled }}HTTPS{{ else }}HTTP{{ end }}
+              scheme: {{ if and .Values.server.tls.enabled .Values.server.tls.existingSecret }}HTTPS{{ else }}HTTP{{ end }}
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:

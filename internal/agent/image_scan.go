@@ -23,7 +23,8 @@ func ScanContainerImage(ctx context.Context, imageRef string, cfg *Config, agent
 	start := time.Now()
 
 	appMeta := cfg.App
-	if appMeta.Name == "" || appMeta.Name == "unknown" {
+	hostName, _ := os.Hostname()
+	if appMeta.Name == "" || appMeta.Name == "unknown" || (hostName != "" && appMeta.Name == hostName) {
 		appMeta.Name = deriveAppNameFromImage(ref)
 	}
 	if appMeta.Environment == "" {
@@ -42,10 +43,13 @@ func ScanContainerImage(ctx context.Context, imageRef string, cfg *Config, agent
 	}
 	scanner := model.ScannerInfo{ScannedPaths: []string{ref}}
 
-	// Local directory mode ("dir:/path" or existing filesystem dir) works offline without Syft or Docker
+	// Local directory mode ("dir:/path" or existing filesystem dir) works offline without Syft or Docker.
+	// Disable ScanOSPackages so CI runner host packages NEVER bleed into the candidate image SBOM!
 	localDir := strings.TrimPrefix(ref, "dir:")
 	if st, err := os.Stat(localDir); err == nil && st.IsDir() {
-		collector := NewSBOMCollector(cfg)
+		scanCfg := *cfg
+		scanCfg.Scan.ScanOSPackages = false
+		collector := NewSBOMCollector(&scanCfg)
 		proc := model.ProcessInfo{
 			PID:       1,
 			Name:      appMeta.Name,
@@ -55,7 +59,11 @@ func ScanContainerImage(ctx context.Context, imageRef string, cfg *Config, agent
 		}
 		bom, scanner = collector.Collect(model.HostInfo{OS: "linux", Platform: "container-image"}, []model.ProcessInfo{proc})
 	} else {
-		syftPath, err := exec.LookPath("syft")
+		syftBin := strings.TrimSpace(cfg.Scan.SyftPath)
+		if syftBin == "" {
+			syftBin = "syft"
+		}
+		syftPath, err := exec.LookPath(syftBin)
 		if err != nil {
 			return nil, fmt.Errorf("syft binary required to scan remote container image %q (install syft or pass a local dir:path)", ref)
 		}

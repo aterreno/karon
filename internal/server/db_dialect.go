@@ -276,10 +276,10 @@ func schemaStatements(dialect dbDialect) []string {
 			os_name TEXT NOT NULL DEFAULT '',
 			syft_available INTEGER NOT NULL DEFAULT 0,
 			syft_version TEXT NOT NULL DEFAULT '',
-			last_duration_ms INTEGER NOT NULL DEFAULT 0,
+			last_duration_ms ` + bigInt + ` NOT NULL DEFAULT 0,
 			mtls_cn TEXT NOT NULL DEFAULT '',
 			mtls_cert_not_after TEXT NOT NULL DEFAULT '',
-			snapshot_count INTEGER NOT NULL DEFAULT 1,
+			snapshot_count ` + bigInt + ` NOT NULL DEFAULT 1,
 			first_seen_at TEXT NOT NULL,
 			last_seen_at TEXT NOT NULL
 		)`,

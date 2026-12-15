@@ -118,7 +118,7 @@ func classifySingleLicense(u string) LicenseClassification {
 		return LicenseClassification{Risk: "high", Reason: "Elastic License 2.0 — source-available production restriction"}
 	case strings.Contains(u, "CPAL") || strings.Contains(u, "OSL-3"):
 		return LicenseClassification{Risk: "high", Reason: "Network reciprocal license — legal review required"}
-	case strings.Contains(u, "GPL") && !strings.Contains(u, "LGPL") && !strings.Contains(u, "CLASSPath") && !strings.Contains(u, "WITH CLASSPATH-EXCEPTION"):
+	case strings.Contains(u, "GPL") && !strings.Contains(u, "LGPL") && !strings.Contains(u, "CLASSPATH") && !strings.Contains(u, "WITH CLASSPATH-EXCEPTION"):
 		return LicenseClassification{Risk: "high", Reason: "Strong copyleft (GPL) — review linking/distribution obligations"}
 
 	// Weak / file-level copyleft

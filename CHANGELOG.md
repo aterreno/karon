@@ -2,6 +2,28 @@
 
 All notable changes to Karon are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] — 2026-12-15
+### Security Hardening (Red-Team Audit)
+- **Eliminated Agent Local Privilege Escalation / Container Escape**: `execVersion` now enforces strict executable trust verification (`exec_trust_unix.go` / `exec_trust_windows.go`) — rejecting `/proc/<pid>/exe`, world/group-writable, setuid, and untrusted-path binaries, and preferring passive read-only binary inspection in `inspectSimpleService`.
+- **Hardened Server Auth, RBAC & CSRF**:
+  - Locked down `POST /api/v1/policies/evaluate-snapshot` (auth required whenever any auth mode is enabled, rate-limited, bounded via `ingestSem`, and batched O(1) KEV query replacing up to 50k per-component SQL queries).
+  - Enforced strict privilege separation for `--read-api-key` (maps to read-only `security_auditor`, blocking admin mutations & `/api/v1/auth/me` team enumeration) and locked `GET /metrics` to `admin`/`security_auditor`/`read-api-key`.
+  - Fixed fail-open VEX writes/deletes and enforced authenticated SSO email attribution on VEX author & SIEM audit actors.
+  - Tightened CSRF checks (`same-site` blocked, never bypassed on `corsOrigin == "*"`, `Referer` fallback), restricted `X-Forwarded-For` trust to loopback/RFC1918 proxies, verified OIDC `email_verified`, and switched all outbound HTTP clients (`webhook`, `integrations`, `otlp`, `remediation`, `auth`) to SSRF/IMDS-hardened `newSafeOutboundHTTPClient` (blocking `169.254.0.0/16`, `fe80::/10`, and cross-origin secret-leaking redirects).
+  - Neutralized CSV formula injection in `/api/v1/export/inventory.csv`, escaped Backstage YAML values, capped OSV.dev response sizes, failed fast on invalid `--rbac-file`/`--policy-file`/partial OIDC/partial TLS flags, and added `private, no-store` on `/api/v1/renovate-preset.json`.
+- **Hardened Agent Secret Redaction & Provenance**: Expanded CLI redaction to catch prefixed space-separated flags (`--zosmf-password`, `--oidc-client-secret`), quoted multi-word secrets, short flags (`-p`/`-a`/`-u`), password/token-only URLs, query SAS `?sig=`, API headers, and raw JWT/AWS/GitHub/Slack/GCP/PEM tokens; sanitized Git repo URLs (queries/SCP credentials).
+
+### PostgreSQL Parity, Agent Reliability & Packaging
+- **Fixed PostgreSQL 16 `ListApps` subquery alias** (`db.go`), serialized PostgreSQL `migrate()` DDL with `pg_advisory_lock`, fixed `FilterLicensesForAccess` SQL column typo (`license_id`), fixed `FilterSearchForAccess` CVE visibility for `team_member`, fixed `FilterVulnerabilitiesForAccess` VEX recomputation, and fixed `FilterServiceNowPreviewForAccess` correlation matching.
+- **Fixed K8s & Enterprise Agent Edge Cases**:
+  - Reloaded K8s projected ServiceAccount tokens on every `Refresh()` (preventing 1h 401 expiry) + IPv6 `net.JoinHostPort`; mounted host `/etc/os-release` (`KARON_HOST_ETC=/host/etc`) and keyed DaemonSet `MachineID`/`AgentID` by `NODE_NAME` so Alpine agent packages never bleed into host OS inventory and pod restarts never create duplicate host records.
+  - Preserved `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` across all agent HTTP clients; evicted permanent 4xx spool payloads; capped `/proc/<pid>/maps` reads (8 MiB) & frontend walks (4,000 entries) with FIFO hang protection; added per-port bind exposure posture checks; added GCP pagination + digest-pinned PURLs; fixed Windows IPv6 IIS regex & AIX `oslevel` timeout; expanded `${ENV_VAR}` across all remote targets.
+  - Fixed Helm chart default `clientCaKey: ""` (eliminating crashloop on standard TLS secrets) + auto `https://` agent URL; fixed K8s server PVC `fsGroup: 10001` & DaemonSet ClusterRole; added `.deb`/`.rpm` `postinstall.sh` creating `karon` user + `StateDirectory=karon`; fixed PowerShell TLS 1.2 + `icacls` permissions; fixed AIX/POSIX `karon-legacy-probe.sh`.
+
+### Web Console UX & Reliability
+- Fixed infinite API retry loop on App Detail `remediation` & `autofix` error states (added manual Retry buttons), wired header `Refresh` & `Sync CVEs` to refresh ALL 15 tabs + Connected Agents, cleared cached state on logout, and added mobile RBAC Role Preview controls.
+- Wired live **OpenVEX Revoke** (`DELETE /api/v1/vex/{id}`) and existing-statement pre-population in Vulnerabilities tab, added 200/page pagination + all 9 missing ecosystems in Libraries (SBOM), fixed SIEM tamper-alert badge (`TAMPER ALERT · Chain Broken`), fixed Landing Page Pillar 02 link (`map`), fixed `LegacyRadarPage` unknown-EOL display, wired `agent.appName` + Esc/backdrop close in `OnboardModal`, and aligned Engineering Docs with live backend behavior.
+
 ## [1.0.1] — 2026-12-15
 ### Security & Hardening
 - Cleared all `web/` devDependency advisories (`npm audit`: **0 vulnerabilities** via Vitest 5 upgrade), bumped CI & release builds to patched Go `1.27.x` (`govulncheck`: **0 vulnerabilities** across stdlib and all modules), and added `govulncheck ./...` + `npm audit --audit-level=high` continuous self-scanning to GitHub Actions CI.

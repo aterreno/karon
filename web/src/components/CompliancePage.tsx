@@ -19,15 +19,27 @@ export function CompliancePage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
+    setError('');
     Promise.all([api.getCompliance(framework), api.listCertificates()])
       .then(([rep, certList]) => {
+        if (cancelled) return;
         setReport(rep);
-        setCerts(certList || []);
+        setCerts(Array.isArray(certList) ? certList : []);
         setError('');
       })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (cancelled) return;
+        setReport(null);
+        setError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [framework]);
 
   const downloadFile = (filename: string, content: string, mime: string) => {
@@ -110,7 +122,7 @@ export function CompliancePage() {
                   <span>Generated: {report.generated_at}</span>
                   <span>·</span>
                   <span title="Tamper-evident SHA-256 digest over canonical control evidence">
-                    SHA-256: <strong className="text-emerald-300">{report.sha256_digest.slice(0, 16)}…</strong>
+                    SHA-256: <strong className="text-emerald-300">{report.sha256_digest ? `${report.sha256_digest.slice(0, 16)}…` : '—'}</strong>
                   </span>
                 </div>
               </div>
@@ -220,7 +232,7 @@ export function CompliancePage() {
                           {cert.is_self_signed ? ' · self-signed' : ''}
                         </div>
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-300">{cert.not_after.slice(0, 10)}</td>
+                      <td className="px-4 py-2.5 font-mono text-slate-300">{cert.not_after ? cert.not_after.slice(0, 10) : '—'}</td>
                       <td className="px-4 py-2.5">
                         <CertStatusBadge status={cert.status} days={cert.days_until_expiry} />
                       </td>

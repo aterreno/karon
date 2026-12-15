@@ -3,7 +3,6 @@ package agent
 import (
 	"debug/elf"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -110,7 +109,7 @@ func (c *ProcessCrawler) detectCompiledCobol(pid int32, exe string) *cobolDetect
 		procExe := fmt.Sprintf("/proc/%d/exe", pid)
 		if r2 := inspectELFForCobol(procExe); r2.matched {
 			res = r2
-		} else if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid)); err == nil {
+		} else if b, err := readFileCapped(fmt.Sprintf("/proc/%d/maps", pid), 8<<20); err == nil {
 			if r3 := inspectProcMapsForCobol(string(b)); r3.matched {
 				res = r3
 			}

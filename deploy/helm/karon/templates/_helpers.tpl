@@ -26,6 +26,10 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- if .Values.agent.serverUrl -}}
 {{- .Values.agent.serverUrl -}}
 {{- else -}}
-{{- printf "http://%s-server.%s.svc.cluster.local:%d" (include "karon.fullname" .) .Release.Namespace (int .Values.server.service.port) -}}
+{{- $scheme := "http" -}}
+{{- if and .Values.server.tls.enabled .Values.server.tls.existingSecret -}}
+{{- $scheme = "https" -}}
+{{- end -}}
+{{- printf "%s://%s-server.%s.svc.cluster.local:%d" $scheme (include "karon.fullname" .) .Release.Namespace (int .Values.server.service.port) -}}
 {{- end -}}
 {{- end -}}

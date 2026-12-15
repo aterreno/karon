@@ -2,8 +2,8 @@ apiVersion: v2
 name: karon
 description: Enterprise live runtime, served-folder, CycloneDX SBOM, TLS certificate, and CVE/KEV/EPSS discovery platform
 type: application
-version: 1.0.1
-appVersion: "1.0.1"
+version: 1.1.0
+appVersion: "1.1.0"
 home: https://github.com/aterreno/karon
 sources:
   - https://github.com/aterreno/karon

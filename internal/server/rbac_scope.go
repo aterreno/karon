@@ -94,7 +94,7 @@ func (s *Store) resolveScopeSets(ctx context.Context, acc AccessContext) (*rbacS
 	}, nil
 }
 
-// FilterVulnerabilitiesForAccess strips blast-radius targets outside acc.AllowedTeams and recomputes counts & reachability.
+// FilterVulnerabilitiesForAccess strips blast-radius targets outside acc.AllowedTeams and recomputes counts, reachability & VEX flags.
 func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessContext) []VulnerabilitySummary {
 	if !acc.IsTeamScoped() {
 		if vulns == nil {
@@ -108,6 +108,8 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 		appsSet := map[string]bool{}
 		hostsSet := map[string]bool{}
 		bestReach := "local-only"
+		teamVEXStatus := ""
+		allSuppressed := true
 		for _, br := range v.BlastRadius {
 			if acc.CanAccessTeam(br.Team) {
 				keptTargets = append(keptTargets, br)
@@ -118,6 +120,12 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 				} else if br.Exposure == "network-exposed" && bestReach != "internet-exposed" {
 					bestReach = "network-exposed"
 				}
+				if br.VEXStatus != "" && teamVEXStatus == "" {
+					teamVEXStatus = br.VEXStatus
+				}
+				if br.VEXStatus != "not_affected" && br.VEXStatus != "fixed_pending_deploy" {
+					allSuppressed = false
+				}
 			}
 		}
 		if len(keptTargets) > 0 {
@@ -125,6 +133,16 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 			v.AffectedApps = len(appsSet)
 			v.AffectedHosts = len(hostsSet)
 			v.Reachability = bestReach
+			// Recompute VEX visibility strictly from the caller's team targets (never leak another team's VEX).
+			if teamVEXStatus == "" {
+				v.VEXStatus = ""
+				v.VEXJustification = ""
+				v.VEXExpiresAt = ""
+				v.IsSuppressed = false
+			} else {
+				v.VEXStatus = teamVEXStatus
+				v.IsSuppressed = allSuppressed
+			}
 			filtered = append(filtered, v)
 		}
 	}
@@ -307,7 +325,7 @@ func (s *Store) FilterLicensesForAccess(ctx context.Context, resp *LicenseSummar
 	licCounts := map[string]int{}
 	totalComps := 0
 	licensedComps := 0
-	if rows, err := s.query(ctx, `SELECT app_id, license FROM components`); err == nil {
+	if rows, err := s.query(ctx, `SELECT app_id, license_id FROM components WHERE type != 'operating-system'`); err == nil {
 		for rows.Next() {
 			var aid, lic string
 			if rows.Scan(&aid, &lic) == nil && scope.appIDs[aid] {
@@ -559,7 +577,7 @@ func (s *Store) FilterAgentsForAccess(ctx context.Context, fleet *AgentFleetSumm
 	return out, nil
 }
 
-// FilterSearchForAccess strictly removes any search hit outside acc.AllowedTeams (including hosts/components with blank Team).
+// FilterSearchForAccess strictly removes any search hit outside acc.AllowedTeams (and scopes CVE hits to allowed team apps).
 func (s *Store) FilterSearchForAccess(ctx context.Context, resp *GlobalSearchResponse, acc AccessContext) (*GlobalSearchResponse, error) {
 	if resp == nil || !acc.IsTeamScoped() {
 		return resp, nil
@@ -568,12 +586,38 @@ func (s *Store) FilterSearchForAccess(ctx context.Context, resp *GlobalSearchRes
 	if err != nil {
 		return nil, err
 	}
+	// Resolve team-scoped matching vulnerabilities so team_member CVE searches work accurately without cross-team leaks.
+	teamVulnByID := map[string]VulnerabilitySummary{}
+	if allVulns, verr := s.ListVulnerabilities(ctx, "", resp.Query, ""); verr == nil {
+		for _, tv := range FilterVulnerabilitiesForAccess(allVulns, acc) {
+			teamVulnByID[tv.ID] = tv
+		}
+	}
 	filtered := make([]GlobalSearchHit, 0, len(resp.Hits))
 	appSet := map[string]bool{}
 	exposedSet := map[string]bool{}
+	seenVulns := map[string]bool{}
 	for _, h := range resp.Hits {
 		allowed := false
 		switch {
+		case h.Category == "vulnerability":
+			if tv, ok := teamVulnByID[h.ID]; ok {
+				allowed = true
+				seenVulns[tv.ID] = true
+				h.Exposure = tv.Reachability
+				if len(tv.BlastRadius) > 0 {
+					h.AppID = tv.BlastRadius[0].AppID
+					h.AppName = tv.BlastRadius[0].AppName
+					h.Team = tv.BlastRadius[0].Team
+					h.Subtitle = tv.BlastRadius[0].PackageName + "@" + tv.BlastRadius[0].InstalledVersion + " across " + itoaSmall(tv.AffectedApps) + " app(s) (" + tv.Reachability + ")"
+				}
+				for _, br := range tv.BlastRadius {
+					appSet[br.AppID] = true
+					if br.Exposure == "internet-exposed" || br.Exposure == "network-exposed" {
+						exposedSet[br.AppID] = true
+					}
+				}
+			}
 		case h.Team != "":
 			allowed = acc.CanAccessTeam(h.Team)
 		case h.AppID != "":
@@ -591,6 +635,35 @@ func (s *Store) FilterSearchForAccess(ctx context.Context, resp *GlobalSearchRes
 			}
 		}
 	}
+	// Also append any team-matching CVEs that were truncated past the global search LIMIT 15
+	for _, tv := range teamVulnByID {
+		if seenVulns[tv.ID] {
+			continue
+		}
+		hit := GlobalSearchHit{
+			Category: "vulnerability",
+			ID:       tv.ID,
+			Title:    tv.ID,
+			Severity: tv.Severity,
+			Exposure: tv.Reachability,
+		}
+		if tv.IsKEV {
+			hit.Badge = "CISA KEV"
+		}
+		if len(tv.BlastRadius) > 0 {
+			hit.AppID = tv.BlastRadius[0].AppID
+			hit.AppName = tv.BlastRadius[0].AppName
+			hit.Team = tv.BlastRadius[0].Team
+			hit.Subtitle = tv.BlastRadius[0].PackageName + "@" + tv.BlastRadius[0].InstalledVersion + " across " + itoaSmall(tv.AffectedApps) + " app(s) (" + tv.Reachability + ")"
+		}
+		for _, br := range tv.BlastRadius {
+			appSet[br.AppID] = true
+			if br.Exposure == "internet-exposed" || br.Exposure == "network-exposed" {
+				exposedSet[br.AppID] = true
+			}
+		}
+		filtered = append(filtered, hit)
+	}
 	resp.Hits = filtered
 	resp.TotalHits = len(filtered)
 	resp.AffectedAppsCount = len(appSet)
@@ -606,7 +679,21 @@ func (s *Store) FilterSearchForAccess(ctx context.Context, resp *GlobalSearchRes
 	return resp, nil
 }
 
-// FilterServiceNowPreviewForAccess restricts ServiceNow CMDB CIs and Incidents strictly to acc.AllowedTeams.
+func itoaSmall(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
+
+// FilterServiceNowPreviewForAccess restricts ServiceNow CMDB CIs and Incidents strictly to acc.AllowedTeams using exact appID correlation_ids.
 func (s *Store) FilterServiceNowPreviewForAccess(ctx context.Context, preview *ServiceNowPreviewResponse, acc AccessContext) (*ServiceNowPreviewResponse, error) {
 	if preview == nil || !acc.IsTeamScoped() {
 		return preview, nil
@@ -615,19 +702,37 @@ func (s *Store) FilterServiceNowPreviewForAccess(ctx context.Context, preview *S
 	if err != nil {
 		return nil, err
 	}
+	corrMatchesAllowedApp := func(corr string) bool {
+		if strings.HasPrefix(corr, "karon:") {
+			return scope.appIDs[strings.TrimPrefix(corr, "karon:")]
+		}
+		if strings.HasPrefix(corr, "kev:") {
+			// format: kev:<cveID>:<appID>
+			rest := strings.TrimPrefix(corr, "kev:")
+			if idx := strings.Index(rest, ":"); idx >= 0 {
+				return scope.appIDs[rest[idx+1:]]
+			}
+		}
+		for aid := range scope.appIDs {
+			if strings.Contains(corr, ":"+aid+":") || strings.HasSuffix(corr, ":"+aid) {
+				return true
+			}
+		}
+		return false
+	}
 	cmdb := make([]map[string]any, 0, len(preview.CMDBRecords))
 	for _, rec := range preview.CMDBRecords {
 		team, _ := rec["support_group"].(string)
-		name, _ := rec["name"].(string)
-		if acc.CanAccessTeam(team) || scope.appNames[strings.ToLower(name)] {
+		corr, _ := rec["correlation_id"].(string)
+		if (team != "" && acc.CanAccessTeam(team)) || (corr != "" && corrMatchesAllowedApp(corr)) {
 			cmdb = append(cmdb, rec)
 		}
 	}
 	incs := make([]map[string]any, 0, len(preview.Incidents))
 	for _, inc := range preview.Incidents {
 		team, _ := inc["assignment_group"].(string)
-		ci, _ := inc["cmdb_ci"].(string)
-		if (team != "" && acc.CanAccessTeam(team)) || (ci != "" && scope.appNames[strings.ToLower(ci)]) {
+		corr, _ := inc["correlation_id"].(string)
+		if (team != "" && acc.CanAccessTeam(team)) || (corr != "" && corrMatchesAllowedApp(corr)) {
 			incs = append(incs, inc)
 		}
 	}
@@ -686,6 +791,9 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 		if rt == "" {
 			rt = "unknown"
 		}
+		if v := strings.TrimSpace(p.RuntimeVersion); v != "" {
+			rt = rt + " " + v
+		}
 		rtCounts[rt]++
 		if p.EOLStatus == "eol" {
 			eolProcs++
@@ -701,11 +809,12 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 	allVulns, _ := s.ListVulnerabilities(ctx, "", "", "")
 	vulns := FilterVulnerabilitiesForAccess(allVulns, acc)
 	sevCounts := map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
-	totalVulnInst, kevCount, explCount := 0, 0, 0
+	totalVulnInst, uniqueActiveCVEs, kevCount, explCount := 0, 0, 0, 0
 	for _, v := range vulns {
 		if v.IsSuppressed {
 			continue
 		}
+		uniqueActiveCVEs++
 		sev := strings.ToUpper(v.Severity)
 		if sev == "" {
 			sev = "MEDIUM"
@@ -715,7 +824,7 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 		if v.IsKEV {
 			kevCount++
 		}
-		if v.IsKEV || v.EPSSScore >= 0.5 || ((sev == "CRITICAL" || sev == "HIGH") && v.Reachability != "local-only") {
+		if v.IsKEV || v.EPSSScore >= 0.10 {
 			explCount++
 		}
 	}
@@ -728,7 +837,7 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 		}
 		if c.Status == "expired" {
 			expiredCerts++
-		} else if c.Status == "expiring_soon" {
+		} else if c.Status == "expiring_soon" || c.Status == "warning" {
 			expiringCerts++
 		}
 	}
@@ -807,7 +916,7 @@ func (s *Store) GetOverviewForAccess(ctx context.Context, acc AccessContext) (*O
 		TotalProcesses:     len(scope.processes),
 		TotalComponents:    totalComps,
 		TotalVulnInstances: totalVulnInst,
-		UniqueCVEs:         len(vulns),
+		UniqueCVEs:         uniqueActiveCVEs,
 		KEVCount:           kevCount,
 		ExploitableCVEs:    explCount,
 		EOLProcesses:       eolProcs,

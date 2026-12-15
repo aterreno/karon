@@ -23,6 +23,9 @@ services:
     depends_on:
       - karon-server
     pid: host
+    cap_add:
+      - SYS_PTRACE
+      - DAC_READ_SEARCH
     environment:
       KARON_SERVER_URL: "http://karon-server:8080"
       KARON_APP_NAME: "docker-host-node"

@@ -27,13 +27,16 @@ export function AppDetailPage({ appId, onBack }: Props) {
   const [brief, setBrief] = useState<RemediationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState('');
+  const [briefRetry, setBriefRetry] = useState(0);
   const [fixKit, setFixKit] = useState<AIFixKit | null>(null);
   const [fixKitLoading, setFixKitLoading] = useState(false);
   const [fixKitError, setFixKitError] = useState('');
+  const [fixKitRetry, setFixKitRetry] = useState(0);
   const [fixMode, setFixMode] = useState<'renovate' | 'claude' | 'copilot'>('renovate');
   const [copiedKey, setCopiedKey] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setBrief(null);
     setBriefError('');
@@ -43,38 +46,66 @@ export function AppDetailPage({ appId, onBack }: Props) {
     api
       .getAppDetail(appId)
       .then((d) => {
+        if (cancelled) return;
         setDetail(d);
         setError('');
       })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (!cancelled) setError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [appId]);
 
   useEffect(() => {
-    if (subTab !== 'remediation' || brief || briefLoading) return;
+    if (subTab !== 'remediation' || brief) return;
+    let cancelled = false;
     setBriefLoading(true);
+    setBriefError('');
     api
       .getAppRemediation(appId)
       .then((b) => {
+        if (cancelled) return;
         setBrief(b);
         setBriefError('');
       })
-      .catch((e) => setBriefError(String(e)))
-      .finally(() => setBriefLoading(false));
-  }, [subTab, appId, brief, briefLoading]);
+      .catch((e) => {
+        if (!cancelled) setBriefError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setBriefLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, appId, briefRetry]);
 
   useEffect(() => {
-    if (subTab !== 'autofix' || fixKit || fixKitLoading) return;
+    if (subTab !== 'autofix' || fixKit) return;
+    let cancelled = false;
     setFixKitLoading(true);
+    setFixKitError('');
     api
       .getAppAIPrompts(appId)
       .then((k) => {
+        if (cancelled) return;
         setFixKit(k);
         setFixKitError('');
       })
-      .catch((e) => setFixKitError(String(e)))
-      .finally(() => setFixKitLoading(false));
-  }, [subTab, appId, fixKit, fixKitLoading]);
+      .catch((e) => {
+        if (!cancelled) setFixKitError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setFixKitLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, appId, fixKitRetry]);
 
   const copyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -369,6 +400,13 @@ export function AppDetailPage({ appId, onBack }: Props) {
                     </td>
                   </tr>
                 ))}
+                {components.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                      No SBOM components reported for this application yet.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -423,7 +461,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
                       </span>
                       <div className="text-[11px] text-slate-500">
                         Issuer: {cert.issuer} · {cert.signature_algo}
-                        {cert.weak_algo ? ' (WEAK)' : ''} · Expires {cert.not_after.slice(0, 10)}
+                        {cert.weak_algo ? ' (WEAK)' : ''} · Expires {cert.not_after ? cert.not_after.slice(0, 10) : '—'}
                       </div>
                     </div>
                     <CertStatusBadge status={cert.status} days={cert.days_until_expiry} />
@@ -443,8 +481,14 @@ export function AppDetailPage({ appId, onBack }: Props) {
             </div>
           )}
           {briefError && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
-              Failed to generate remediation brief: {briefError}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+              <span>Failed to generate remediation brief: {briefError}</span>
+              <button
+                onClick={() => setBriefRetry((n) => n + 1)}
+                className="rounded-md border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/35"
+              >
+                Retry
+              </button>
             </div>
           )}
           {brief && (
@@ -563,8 +607,14 @@ export function AppDetailPage({ appId, onBack }: Props) {
             </div>
           )}
           {fixKitError && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
-              Failed to generate Renovate &amp; AI Fix Kit: {fixKitError}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+              <span>Failed to generate Renovate &amp; AI Fix Kit: {fixKitError}</span>
+              <button
+                onClick={() => setFixKitRetry((n) => n + 1)}
+                className="rounded-md border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/35"
+              >
+                Retry
+              </button>
             </div>
           )}
           {fixKit && (

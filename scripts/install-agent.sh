@@ -73,7 +73,7 @@ if [ ! -f /etc/karon/agent.yaml ]; then
   cat >/etc/karon/agent.yaml <<EOF
 agent_id: "karon-${HOSTNAME_VAL}"
 server_url: "${SERVER_URL}"
-$( [ -n "$API_KEY" ] && echo "api_key: \"${API_KEY}\"" )
+$( [ -n "$API_KEY" ] && printf 'api_key: "%s"\n' "$API_KEY" )
 interval: ${INTERVAL}
 
 app:
@@ -113,6 +113,8 @@ case "$MODE" in
       fi
       if id -u karon >/dev/null 2>&1; then
         chown root:karon /etc/karon /etc/karon/agent.yaml 2>/dev/null || true
+        chmod 0750 /etc/karon 2>/dev/null || true
+        chmod 0640 /etc/karon/agent.yaml 2>/dev/null || true
         RUN_USER="karon"
         CAP_LINES="AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH"
@@ -136,6 +138,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
+StateDirectory=karon
 Nice=19
 IOSchedulingClass=idle
 CPUQuota=10%

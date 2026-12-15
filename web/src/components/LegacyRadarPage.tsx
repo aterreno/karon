@@ -157,8 +157,10 @@ export function LegacyRadarPage({ items, onSelectApp }: Props) {
                     <span className="text-amber-300">
                       Reaches EOL {p.eol_date} {p.latest_cycle ? `→ ${p.latest_cycle}` : ''}
                     </span>
-                  ) : (
+                  ) : p.eol_status === 'supported' ? (
                     <span className="text-emerald-400">Runtime supported ({p.eol_date || 'active'})</span>
+                  ) : (
+                    <span className="text-slate-400">Lifecycle unknown</span>
                   )}
                 </div>
               </div>

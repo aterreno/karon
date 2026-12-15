@@ -43,7 +43,7 @@ type WebhookPayload struct {
 func NewAlertNotifier(webhookURL string) *AlertNotifier {
 	return &AlertNotifier{
 		webhookURL: strings.TrimSpace(webhookURL),
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: newSafeOutboundHTTPClient(10 * time.Second),
 		alerted:    make(map[string]bool),
 	}
 }
@@ -54,9 +54,13 @@ func (n *AlertNotifier) NotifyNewCriticalOrKEV(ctx context.Context, vulns []Vuln
 	if n == nil || n.webhookURL == "" {
 		return 0, nil
 	}
+	if err := validateHTTPURL(n.webhookURL); err != nil {
+		return 0, fmt.Errorf("invalid webhook URL: %w", err)
+	}
 
 	n.mu.Lock()
 	var fresh []WebhookFinding
+	var freshIDs []string
 	kevCount := 0
 	for _, v := range vulns {
 		if !v.IsKEV && strings.ToUpper(v.Severity) != "CRITICAL" {
@@ -65,7 +69,7 @@ func (n *AlertNotifier) NotifyNewCriticalOrKEV(ctx context.Context, vulns []Vuln
 		if n.alerted[v.ID] {
 			continue
 		}
-		n.alerted[v.ID] = true
+		freshIDs = append(freshIDs, v.ID)
 		if v.IsKEV {
 			kevCount++
 		}
@@ -149,5 +153,11 @@ func (n *AlertNotifier) NotifyNewCriticalOrKEV(ctx context.Context, vulns []Vuln
 	if resp.StatusCode >= 300 {
 		return 0, fmt.Errorf("webhook returned status %d", resp.StatusCode)
 	}
+	// Mark findings as alerted ONLY after successful HTTP delivery so transient failures retry on the next sweep.
+	n.mu.Lock()
+	for _, id := range freshIDs {
+		n.alerted[id] = true
+	}
+	n.mu.Unlock()
 	return len(fresh), nil
 }

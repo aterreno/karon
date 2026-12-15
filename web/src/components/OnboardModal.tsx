@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, PlusCircle, Terminal, X } from 'lucide-react';
 
 interface Props {
@@ -30,6 +30,15 @@ export function OnboardModal({ open, onClose }: Props) {
   const [dryRun, setDryRun] = useState(true);
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const cleanApp = appName.trim() || 'my-service';
@@ -49,7 +58,7 @@ export function OnboardModal({ open, onClose }: Props) {
           ? `# PowerShell dry-run (inspects IIS applicationHost.config, .NET Framework & NuGet locally):\nInvoke-WebRequest -Uri "https://github.com/aterreno/karon/releases/latest/download/karon-agent-windows-amd64.exe" -OutFile ".\\karon-agent.exe"\n.\\karon-agent.exe --once --dry-run --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`
           : `# PowerShell Administrator installer (registers 15m read-only Scheduled Task):\n$env:KARON_SERVER_URL="${cleanServer}"\n$env:KARON_APP_NAME="${cleanApp}"\n$env:KARON_ENV="${cleanEnv}"\n$env:KARON_TEAM="${cleanTeam}"\nirm https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.ps1 | iex`;
       case 'k8s':
-        return `# Deploy via Helm (supports SQLite or external PostgreSQL + hostPID DaemonSet):\nhelm upgrade --install karon ./deploy/helm/karon -n karon-system --create-namespace \\\n  --set agent.serverUrl="${cleanServer}" \\\n  --set agent.env="${cleanEnv}" \\\n  --set agent.team="${cleanTeam}"`;
+        return `# Deploy via Helm (supports SQLite or external PostgreSQL + hostPID DaemonSet):\nhelm upgrade --install karon ./deploy/helm/karon -n karon-system --create-namespace \\\n  --set agent.serverUrl="${cleanServer}" \\\n  --set agent.appName="${cleanApp}" \\\n  --set agent.env="${cleanEnv}" \\\n  --set agent.team="${cleanTeam}"`;
       case 'docker':
         return `docker run --rm --pid=host \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_APP_NAME="${cleanApp}" \\\n  -e KARON_ENV="${cleanEnv}" \\\n  -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/aterreno/karon-agent:latest --once${dryFlag}`;
       case 'aws':
@@ -75,8 +84,17 @@ export function OnboardModal({ open, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Connect a Host, Cluster, or Cloud Account"
+    >
+      <div
+        className="w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2">
             <PlusCircle className="h-5 w-5 text-indigo-400" />
@@ -145,20 +163,22 @@ export function OnboardModal({ open, onClose }: Props) {
             </label>
           </div>
 
-          <div className="flex items-center justify-between">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={dryRun}
-                onChange={(e) => setDryRun(e.target.checked)}
-                className="rounded border-slate-600 bg-slate-950 text-indigo-600"
-              />
-              <span>
-                Safe <code className="text-emerald-300">--dry-run</code> first (prints redacted JSON locally, sends
-                nothing)
-              </span>
-            </label>
-          </div>
+          {target !== 'k8s' && (
+            <div className="flex items-center justify-between">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={dryRun}
+                  onChange={(e) => setDryRun(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-950 text-indigo-600"
+                />
+                <span>
+                  Safe <code className="text-emerald-300">--dry-run</code> first (prints redacted JSON locally, sends
+                  nothing)
+                </span>
+              </label>
+            </div>
+          )}
 
           {/* Generated snippet */}
           <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950">

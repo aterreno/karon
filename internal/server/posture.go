@@ -44,13 +44,13 @@ func (s *Store) GetPostureSummary(ctx context.Context, severityFilter, appFilter
 
 	where := `WHERE 1=1`
 	var args []any
-	if sev := strings.ToUpper(strings.TrimSpace(severityFilter)); sev != "" && sev != "ALL" {
-		where += ` AND UPPER(f.severity) = ?`
-		args = append(args, sev)
-	}
 	if aid := strings.TrimSpace(appFilter); aid != "" {
 		where += ` AND f.app_id = ?`
 		args = append(args, aid)
+	}
+	wantSev := strings.ToUpper(strings.TrimSpace(severityFilter))
+	if wantSev == "ALL" {
+		wantSev = ""
 	}
 
 	rows, err := s.query(ctx, `
@@ -62,13 +62,14 @@ func (s *Store) GetPostureSummary(ctx context.Context, severityFilter, appFilter
 		`+where+`
 		ORDER BY CASE UPPER(f.severity) WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END,
 		         a.name ASC, f.check_id ASC
-		LIMIT 500
+		LIMIT 2000
 	`, args...)
 	if err != nil {
 		return resp, err
 	}
 	defer rows.Close()
 
+	totalAll := 0
 	for rows.Next() {
 		var f SecurityFindingView
 		if err := rows.Scan(
@@ -78,10 +79,14 @@ func (s *Store) GetPostureSummary(ctx context.Context, severityFilter, appFilter
 			return resp, err
 		}
 		sev := strings.ToUpper(f.Severity)
+		// Always tally KPI counts across all severities so clicking a KPI filter never zeroes sibling cards.
 		resp.SeverityCounts[sev]++
 		resp.CheckCounts[f.CheckID]++
-		resp.Findings = append(resp.Findings, f)
+		totalAll++
+		if wantSev == "" || sev == wantSev {
+			resp.Findings = append(resp.Findings, f)
+		}
 	}
-	resp.TotalFindings = len(resp.Findings)
+	resp.TotalFindings = totalAll
 	return resp, nil
 }

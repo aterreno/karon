@@ -12,6 +12,28 @@ metadata:
   name: karon-agent
   namespace: karon-system
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: karon-agent-pod-reader
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: karon-agent-pod-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: karon-agent-pod-reader
+subjects:
+  - kind: ServiceAccount
+    name: karon-agent
+    namespace: karon-system
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -71,6 +93,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            - name: KARON_HOST_ETC
+              value: "/host/etc"
             # Optional: uncomment after creating Secret karon-agent-auth
             # - name: KARON_API_KEY
             #   valueFrom:
@@ -99,7 +123,7 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: host-etc
-              mountPath: /etc/os-release
+              mountPath: /host/etc/os-release
               readOnly: true
       volumes:
         - name: config

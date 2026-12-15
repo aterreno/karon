@@ -82,7 +82,7 @@ func NewRemediationAdvisor(cfg LLMConfig) *RemediationAdvisor {
 
 	return &RemediationAdvisor{
 		cfg:        cfg,
-		httpClient: &http.Client{Timeout: 20 * time.Second},
+		httpClient: newSafeOutboundHTTPClient(20 * time.Second),
 	}
 }
 

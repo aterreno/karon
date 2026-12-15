@@ -77,8 +77,12 @@ func DefaultConfig() *Config {
 	if hostname == "" {
 		hostname = "unknown-host"
 	}
+	defaultAgentID := fmt.Sprintf("karon-%s", hostname)
+	if nodeName := strings.TrimSpace(os.Getenv("NODE_NAME")); nodeName != "" {
+		defaultAgentID = fmt.Sprintf("karon-node-%s", nodeName)
+	}
 	return &Config{
-		AgentID:   fmt.Sprintf("karon-%s", hostname),
+		AgentID:   defaultAgentID,
 		ServerURL: "http://localhost:8080",
 		Interval:  60 * time.Second,
 		App: model.AppMeta{
@@ -111,9 +115,30 @@ func LoadConfig(path string) (*Config, error) {
 		if err := yaml.Unmarshal(data, cfg); err != nil {
 			return nil, fmt.Errorf("parse config %s: %w", path, err)
 		}
-		// Expand ${ENV_VAR} syntax safely if used for api_key or server_url in agent.yaml
+		// Expand ${ENV_VAR} syntax safely across top-level & remote target credentials in agent.yaml
 		cfg.APIKey = expandBracedEnv(cfg.APIKey)
 		cfg.ServerURL = expandBracedEnv(cfg.ServerURL)
+		for i := range cfg.ZOSMFTargets {
+			cfg.ZOSMFTargets[i].URL = expandBracedEnv(cfg.ZOSMFTargets[i].URL)
+			cfg.ZOSMFTargets[i].Username = expandBracedEnv(cfg.ZOSMFTargets[i].Username)
+			cfg.ZOSMFTargets[i].Password = expandBracedEnv(cfg.ZOSMFTargets[i].Password)
+		}
+		for i := range cfg.VCenterTargets {
+			cfg.VCenterTargets[i].URL = expandBracedEnv(cfg.VCenterTargets[i].URL)
+			cfg.VCenterTargets[i].Username = expandBracedEnv(cfg.VCenterTargets[i].Username)
+			cfg.VCenterTargets[i].Password = expandBracedEnv(cfg.VCenterTargets[i].Password)
+		}
+		for i := range cfg.AWSLambdaTargets {
+			cfg.AWSLambdaTargets[i].AccessKeyID = expandBracedEnv(cfg.AWSLambdaTargets[i].AccessKeyID)
+			cfg.AWSLambdaTargets[i].SecretAccessKey = expandBracedEnv(cfg.AWSLambdaTargets[i].SecretAccessKey)
+			cfg.AWSLambdaTargets[i].SessionToken = expandBracedEnv(cfg.AWSLambdaTargets[i].SessionToken)
+		}
+		for i := range cfg.GCPServerlessTargets {
+			cfg.GCPServerlessTargets[i].AccessToken = expandBracedEnv(cfg.GCPServerlessTargets[i].AccessToken)
+		}
+		for i := range cfg.AzureFunctionsTargets {
+			cfg.AzureFunctionsTargets[i].AccessToken = expandBracedEnv(cfg.AzureFunctionsTargets[i].AccessToken)
+		}
 	}
 
 	// Environment variable overrides (convenient for Docker / Kubernetes Downward API)

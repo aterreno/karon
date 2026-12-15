@@ -12,12 +12,30 @@ export function HostsPage({ hosts }: Props) {
   const [subTab, setSubTab] = useState<'hosts' | 'agents'>('hosts');
   const [platform, setPlatform] = useState('all');
   const [fleet, setFleet] = useState<AgentFleetSummary | null>(null);
+  const [fleetLoading, setFleetLoading] = useState(true);
+  const [fleetError, setFleetError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
+    setFleetLoading(true);
+    setFleetError('');
     api
       .getAgentFleet()
-      .then((res) => setFleet(res))
-      .catch(() => setFleet(null));
+      .then((res) => {
+        if (!cancelled) setFleet(res);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setFleet(null);
+          setFleetError(String(e));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFleetLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [hosts.length]);
 
   const platforms = Array.from(new Set(hosts.map((h) => h.platform).filter(Boolean))).sort();
@@ -54,6 +72,11 @@ export function HostsPage({ hosts }: Props) {
 
       {subTab === 'agents' ? (
         <div className="space-y-4">
+          {fleetError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+              Failed to load connected agent fleet: {fleetError}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
               <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Online Agents</div>
@@ -179,14 +202,20 @@ export function HostsPage({ hosts }: Props) {
                     <td className="px-4 py-3 text-right font-mono text-slate-300">{a.snapshot_count}</td>
                   </tr>
                 ))}
-                {(!fleet || fleet.agents.length === 0) && (
+                {fleetLoading && !fleet ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                      Loading connected agent heartbeats...
+                    </td>
+                  </tr>
+                ) : (!fleet || (fleet.agents || []).length === 0) ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
                       No agent heartbeats recorded yet. Connect a host or daemon to see live agent health and mTLS
                       expiry status.
                     </td>
                   </tr>
-                )}
+                ) : null}
               </tbody>
             </table>
           </div>
@@ -258,8 +287,8 @@ export function HostsPage({ hosts }: Props) {
                   <div>
                     <span className="text-slate-500">Specs:</span>{' '}
                     <span className="text-slate-300">
-                      {h.cpus > 0 || h.memory_mb > 0
-                        ? `${h.cpus} vCPU · ${(h.memory_mb / 1024).toFixed(1)} GB`
+                      {(h.cpus ?? 0) > 0 || (h.memory_mb ?? 0) > 0
+                        ? `${h.cpus ?? 0} vCPU · ${((h.memory_mb ?? 0) / 1024).toFixed(1)} GB`
                         : 'Serverless (managed)'}
                     </span>
                   </div>
@@ -294,6 +323,11 @@ export function HostsPage({ hosts }: Props) {
               </div>
             ))}
           </div>
+          {filtered.length === 0 && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-10 text-center text-sm text-slate-500">
+              No hosts matched this platform filter in your current scope.
+            </div>
+          )}
         </>
       )}
     </div>

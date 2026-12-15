@@ -292,21 +292,26 @@ func SanitizeRepoURL(raw string) string {
 	if strings.HasPrefix(s, "github:") {
 		return "https://github.com/" + strings.TrimPrefix(s, "github:")
 	}
-	// SCP-style git@github.com:org/repo
-	if strings.HasPrefix(s, "git@") {
-		rest := strings.TrimPrefix(s, "git@")
-		if host, path, ok := strings.Cut(rest, ":"); ok {
-			return "https://" + host + "/" + strings.TrimPrefix(path, "/")
+	// SCP-style [user[:pass]@]host:org/repo (strip any embedded token/password before @)
+	if !strings.Contains(s, "://") && strings.Contains(s, "@") {
+		if _, afterAt, ok := strings.Cut(s, "@"); ok {
+			if host, path, ok2 := strings.Cut(afterAt, ":"); ok2 && host != "" {
+				path = strings.Split(path, "?")[0]
+				path = strings.Split(path, "#")[0]
+				return "https://" + host + "/" + strings.TrimPrefix(strings.TrimSuffix(path, ".git"), "/")
+			}
 		}
 	}
 	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
-		u.User = nil // never leak PATs or passwords!
+		u.User = nil     // never leak PATs or passwords!
+		u.RawQuery = ""  // never leak ?access_token=... or SAS tokens!
+		u.Fragment = ""
 		if u.Scheme == "ssh" || u.Scheme == "git" {
 			u.Scheme = "https"
 		}
 		return strings.TrimSuffix(u.String(), ".git")
 	}
-	return truncate(s, 256)
+	return truncate(RedactCmdline(s), 256)
 }
 
 func looksLikeRepoHost(modPath string) bool {

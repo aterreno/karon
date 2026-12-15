@@ -94,21 +94,34 @@ func verifyMutationCSRF(r *http.Request, corsOrigin string) error {
 	}
 
 	// 1. Modern Fetch Metadata header check (Chrome/Firefox/Safari/Edge)
-	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
-		if sfs != "same-origin" && sfs != "same-site" && sfs != "none" {
-			return fmt.Errorf("cross-site browser mutation blocked (Sec-Fetch-Site=%s)", sfs)
-		}
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return fmt.Errorf("cross-site browser mutation blocked (Sec-Fetch-Site=%s)", sfs)
 	}
 
-	// 2. Origin header check against request Host (or explicitly configured CORSOrigin)
-	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-		if corsOrigin != "" && (corsOrigin == "*" || strings.EqualFold(origin, corsOrigin)) {
+	// 2. Origin header check against request Host (or explicitly configured non-wildcard CORSOrigin)
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" {
+		if corsOrigin != "" && corsOrigin != "*" && strings.EqualFold(origin, corsOrigin) {
 			return nil
 		}
 		u, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(u.Host, r.Host) {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
 			return fmt.Errorf("cross-origin browser mutation blocked (origin=%s host=%s)", origin, r.Host)
 		}
+		return nil
+	}
+
+	// 3. Fallback when both Sec-Fetch-Site and Origin are absent: validate Referer if present, else reject unless same-origin Fetch Metadata was supplied
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		u, err := url.Parse(ref)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
+			return fmt.Errorf("cross-origin browser mutation blocked (referer=%s host=%s)", ref, r.Host)
+		}
+		return nil
+	}
+	if sfs == "" {
+		return fmt.Errorf("missing Origin/Sec-Fetch-Site/Referer header on cookie-authenticated mutation")
 	}
 	return nil
 }

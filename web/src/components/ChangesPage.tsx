@@ -65,13 +65,13 @@ export function ChangesPage({ events, onSelectApp }: Props) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  {ev.severity === 'critical' ? (
+                  {(ev.severity || '').toLowerCase() === 'critical' ? (
                     <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0" />
                   ) : (
                     <GitCommitHorizontal className="h-4 w-4 text-indigo-400 shrink-0" />
                   )}
                   <span className="rounded bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider">
-                    {ev.event_type.replace('_', ' ')}
+                    {(ev.event_type || '').replaceAll('_', ' ')}
                   </span>
                   <span className="text-sm font-semibold text-white">{ev.summary}</span>
                 </div>

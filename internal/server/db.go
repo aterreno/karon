@@ -119,6 +119,16 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) migrate() error {
+	// Serialize concurrent multi-replica PostgreSQL startup migrations via a dedicated advisory lock connection.
+	if s.dialect == dialectPostgres {
+		conn, err := s.db.Conn(context.Background())
+		if err == nil {
+			defer conn.Close()
+			if _, lerr := conn.ExecContext(context.Background(), `SELECT pg_advisory_lock(74616761726967)`); lerr == nil {
+				defer func() { _, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(74616761726967)`) }()
+			}
+		}
+	}
 	for _, stmt := range schemaStatements(s.dialect) {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate (%s): %w", s.dialect, err)
@@ -893,7 +903,7 @@ func (s *Store) ListApps(ctx context.Context, envFilter, teamFilter, search stri
 			SELECT app_id, host_id FROM processes
 			UNION
 			SELECT app_id, host_id FROM components
-		) GROUP BY app_id
+		) ah GROUP BY app_id
 	`); err == nil {
 		for r.Next() {
 			var aid string
@@ -1398,9 +1408,12 @@ func (s *Store) ExportInventoryCSVForAccess(ctx context.Context, w io.Writer, ac
 	for _, p := range procs {
 		rk := riskByApp[p.AppID]
 		row := []string{
-			p.AppName, p.Environment, p.Team, p.BusinessUnit, p.Hostname, p.Platform,
-			p.OSName, p.OSEOLStatus, p.Runtime, p.RuntimeVersion, p.EOLStatus,
-			p.EOLDate, p.LatestCycle, p.Framework, p.ServedDir,
+			sanitizeCSVCell(p.AppName), sanitizeCSVCell(p.Environment), sanitizeCSVCell(p.Team),
+			sanitizeCSVCell(p.BusinessUnit), sanitizeCSVCell(p.Hostname), sanitizeCSVCell(p.Platform),
+			sanitizeCSVCell(p.OSName), sanitizeCSVCell(p.OSEOLStatus), sanitizeCSVCell(p.Runtime),
+			sanitizeCSVCell(p.RuntimeVersion), sanitizeCSVCell(p.EOLStatus),
+			sanitizeCSVCell(p.EOLDate), sanitizeCSVCell(p.LatestCycle), sanitizeCSVCell(p.Framework),
+			sanitizeCSVCell(p.ServedDir),
 			strconv.Itoa(p.ArtifactAgeDays), strconv.FormatBool(p.IsUnmapped),
 			strconv.Itoa(rk.crit), strconv.Itoa(rk.kev), strconv.Itoa(rk.total), strconv.Itoa(int(p.PID)),
 		}

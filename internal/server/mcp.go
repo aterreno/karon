@@ -361,7 +361,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 			return err.Error(), true
 		}
 		if !acc.CanAccessTeam(detail.App.Team) {
-			return "access denied: team scope prohibits inspecting " + resolvedID, true
+			return "application not found or access denied", true
 		}
 		// Sanitize out host IPs and raw process cmdlines before returning to AI IDE context
 		runtimes := make([]map[string]any, 0, len(detail.Processes))
@@ -400,7 +400,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 			return err.Error(), true
 		}
 		if !acc.CanAccessTeam(detail.App.Team) {
-			return "access denied: team scope prohibits generating fix kit for " + resolvedID, true
+			return "application not found or access denied", true
 		}
 		kit, err := s.store.GenerateAIFixKit(ctx, resolvedID)
 		if err != nil {
