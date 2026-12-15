@@ -155,21 +155,29 @@ export KARON_SERVICENOW_INSTANCE="https://your-org.service-now.com"
 export KARON_SERVICENOW_USER="svc_karon_sync"
 export KARON_SERVICENOW_PASSWORD="${SNOW_SERVICE_PASSWORD}"
 ```
-4. Trigger live sync (manually via UI **Integrations → Test ServiceNow Sync** or nightly cron):
+4. Trigger **idempotent** live sync (looks up existing `correlation_id` via `GET` and `PATCH`es in place so repeated runs create zero duplicate CIs or incidents):
 ```bash
 curl -fsS -X POST -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
-  "https://karon.internal:8080/api/v1/integrations/servicenow/sync" | jq '{synced_count, sync_note}'
+  "https://karon.internal:8080/api/v1/integrations/servicenow/sync" | jq '{created_count, updated_count, sync_note}'
 ```
 
 ---
 
 ## 5. DX (`getdx.com`) Engineering Intelligence & Scorecards
 
-DX combines developer experience telemetry with software catalog properties and engineering scorecards. Karon exposes live, production-grounded entities (`identifier`, `name`, `owner_team`, `domain`, `properties.hygiene_score`, `eol_count`, `kev_count`, `provenance_coverage_pct`) directly in `GET /api/v1/scorecards` under `dx_catalog_preview`.
+DX combines developer experience telemetry with software catalog properties and engineering scorecards. Karon exposes live, production-grounded entities (`identifier`, `name`, `owner_team`, `domain`, `properties.hygiene_score`, `eol_count`, `kev_count`, `provenance_coverage_pct`) in `GET /api/v1/scorecards` AND ships a native server-side push endpoint (`POST /api/v1/integrations/dx/sync`).
 
-### Nightly Sync Pipeline into DX Entities API
-Run this in a scheduled GitHub Action or Kubernetes CronJob:
+### Native Server-Side Push into DX Entities API
+```bash
+export KARON_DX_API_TOKEN="${DX_WEB_API_TOKEN}"
+export KARON_DX_API_URL="https://api.getdx.com"   # optional default
 
+# Trigger from UI (Integrations -> Sync Catalog to DX) or nightly cron:
+curl -fsS -X POST -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
+  "https://karon.internal:8080/api/v1/integrations/dx/sync" | jq '{synced_count, total_entities, sync_note}'
+```
+
+### Alternative Pull Script (Offline / Air-Gapped Staging)
 ```bash
 curl -fsS -H "Authorization: Bearer ${KARON_READ_API_KEY}" \
   "https://karon.internal:8080/api/v1/scorecards" | \
@@ -218,6 +226,9 @@ Key exported gauges:
 - `karon_eol_processes_total` & `karon_eol_hosts_total`
 - `karon_tls_certs_expired_total` & `karon_tls_certs_expiring_total`
 - `karon_high_risk_licenses_total`, `karon_posture_findings_total`, `karon_policy_violations_total`
+- `karon_agents_online_total`, `karon_agents_stale_total`, `karon_agents_mtls_expiring_total`, `karon_agents_version_drift_total`
+
+> **Ready-to-import Grafana Dashboard**: Import [`deploy/grafana/karon-dashboard.json`](../deploy/grafana/karon-dashboard.json) directly into Grafana (Dashboards → Import) for instant executive & SRE panels.
 
 ---
 

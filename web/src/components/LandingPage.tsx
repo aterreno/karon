@@ -192,7 +192,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '0.9.0'
+    '1.0.1'
   ).replace(/^v/, '');
 
   const handleCopy = () => {

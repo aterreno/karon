@@ -230,33 +230,32 @@ helm upgrade --install karon ./deploy/helm/karon \\
 kubectl -n karon-system rollout status deploy/karon-server ds/karon-agent`,
           },
           {
-            label: 'Production HA: External PostgreSQL + Google Workspace SSO + Auth Secrets',
+            label: 'Production HA: External PostgreSQL + Enterprise OIDC SSO (Entra ID / Okta / Google) + mTLS',
             language: 'bash',
             code: `# 1. Create Kubernetes Secrets (never store credentials in values.yaml)
 kubectl -n karon-system create secret generic karon-pg-secret \\
   --from-literal=postgres-dsn="postgres://karon:STRONG_PASS@pg.internal:5432/karon?sslmode=require"
 
-kubectl -n karon-system create secret generic karon-auth \\
-  --from-literal=api-key="$(openssl rand -hex 24)" \\
-  --from-literal=read-api-key="$(openssl rand -hex 24)"
-
-kubectl -n karon-system create secret generic karon-google-sso \\
-  --from-literal=google-client-id="YOUR_CLIENT_ID.apps.googleusercontent.com" \\
-  --from-literal=google-client-secret="YOUR_CLIENT_SECRET" \\
+kubectl -n karon-system create secret generic karon-oidc-sso \\
+  --from-literal=oidc-client-id="YOUR_OIDC_CLIENT_ID" \\
+  --from-literal=oidc-client-secret="YOUR_OIDC_CLIENT_SECRET" \\
   --from-literal=session-secret="$(openssl rand -hex 32)"
 
-# 2. Install HA release (2 replicas, RollingUpdate, Google SSO domain allow-list)
+# 2. Install HA release (2 non-root replicas with Postgres advisory locks, zero-config K8s pod attribution & mTLS)
 helm upgrade --install karon ./deploy/helm/karon \\
   -n karon-system \\
   --set server.replicas=2 \\
   --set server.storage.type=postgres \\
   --set server.storage.existingSecret=karon-pg-secret \\
-  --set server.auth.existingSecret=karon-auth \\
-  --set server.auth.google.enabled=true \\
-  --set server.auth.google.existingSecret=karon-google-sso \\
-  --set server.auth.google.redirectUrl="https://karon.example.org/auth/google/callback" \\
-  --set server.auth.google.allowedDomains="example.org" \\
-  --set agent.existingAuthSecret=karon-auth`,
+  --set server.tls.enabled=true \\
+  --set server.tls.existingSecret=karon-tls \\
+  --set server.tls.requireAgentMtls=true \\
+  --set server.auth.oidc.enabled=true \\
+  --set server.auth.oidc.issuer="https://login.microsoftonline.com/<TENANT_ID>/v2.0" \\
+  --set server.auth.oidc.existingSecret=karon-oidc-sso \\
+  --set server.auth.oidc.allowedDomains="example.org" \\
+  --set server.podDisruptionBudget.enabled=true \\
+  --set server.serviceMonitor.enabled=true`,
           },
         ],
       },
@@ -1198,26 +1197,29 @@ make bench`,
       },
       {
         id: 'google-sso',
-        title: '3. Enable Google Workspace SSO (OIDC) & YAML RBAC',
+        title: '3. Enable Enterprise OIDC SSO (Google, Entra ID, Okta, Keycloak) & YAML RBAC',
         summary:
-          'Create an OAuth 2.0 Web Client in Google Cloud Console with authorized redirect URI https://<your-karon-host>/auth/google/callback. Sessions are stored in HMAC-SHA256 signed HttpOnly cookies (zero database session table overhead), and KARON_RBAC_FILE scopes engineers strictly to their own teams across every REST, VEX, Renovate, and MCP endpoint.',
+          'Point KARON_OIDC_ISSUER at any standard OpenID Connect provider (Google Workspace, Microsoft Entra ID, Okta, Keycloak, Auth0) with callback https://<your-karon-host>/auth/oidc/callback. Sessions use HMAC-SHA256 HttpOnly cookies with Origin/Sec-Fetch-Site CSRF defense-in-depth, and KARON_RBAC_FILE scopes engineers strictly to their own teams across every REST, VEX, Renovate, and MCP endpoint.',
         callout: {
           tone: 'tip',
           title: 'Demo Mode Stays Instant',
-          body: 'Whenever KARON_GOOGLE_CLIENT_ID and KARON_GOOGLE_CLIENT_SECRET are unset, Karon stays in zero-login Demo / Open Read mode automatically — ideal for public sandboxes and local dev labs.',
+          body: 'Whenever OIDC client credentials are unset, Karon stays in zero-login Demo / Open Read mode automatically — ideal for public sandboxes and local dev labs.',
         },
         codeBlocks: [
           {
-            label: 'Google SSO + RBAC configuration on karon-server',
+            label: 'Enterprise OIDC SSO (Entra ID / Okta / Google) + RBAC + OTLP on karon-server',
             language: 'bash',
-            code: `export KARON_GOOGLE_CLIENT_ID="123456.apps.googleusercontent.com"
-export KARON_GOOGLE_CLIENT_SECRET="GOCSPX-..."
-export KARON_GOOGLE_REDIRECT_URL="https://karon.example.org/auth/google/callback"
-export KARON_GOOGLE_ALLOWED_DOMAINS="example.org"
+            code: `# Works with Microsoft Entra ID, Okta, Keycloak, Auth0, or Google Workspace:
+export KARON_OIDC_ISSUER="https://login.microsoftonline.com/<TENANT_ID>/v2.0"
+export KARON_OIDC_CLIENT_ID="YOUR_CLIENT_ID"
+export KARON_OIDC_CLIENT_SECRET="YOUR_CLIENT_SECRET"
+export KARON_OIDC_REDIRECT_URL="https://karon.example.org/auth/oidc/callback"
+export KARON_OIDC_ALLOWED_DOMAINS="example.org"
 export KARON_SESSION_SECRET="$(openssl rand -hex 32)"
 export KARON_RBAC_FILE="/etc/karon/rbac.yaml"
+export KARON_OTLP_ENDPOINT="https://otel.internal:4318/v1/metrics"
 
-./bin/karon-server --addr=:8080 --db="$KARON_DB" --web-dir=web/dist`,
+./bin/karon-server --addr=:8443 --db="$KARON_DB" --web-dir=web/dist`,
           },
         ],
       },

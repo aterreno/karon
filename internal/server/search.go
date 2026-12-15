@@ -187,7 +187,7 @@ func (s *Store) GlobalSearch(ctx context.Context, rawQuery string) (*GlobalSearc
 					Category: "certificate",
 					ID:       fmt.Sprintf("cert-%d", c.ID),
 					Title:    c.SubjectCN,
-					Subtitle: fmt.Sprintf("%s (%s:%d) · expires %s", c.AppName, c.Hostname, c.Port, c.NotAfter[:minInt(10, len(c.NotAfter))]),
+					Subtitle: fmt.Sprintf("%s (%s:%d) · expires %s", c.AppName, c.Hostname, c.Port, c.NotAfter[:min(10, len(c.NotAfter))]),
 					Badge:    c.Status,
 					AppID:    c.AppID,
 					AppName:  c.AppName,
@@ -233,11 +233,4 @@ func (s *Store) GlobalSearch(ctx context.Context, rawQuery string) (*GlobalSearc
 	resp.IncidentBriefMarkdown = sb.String()
 
 	return resp, nil
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

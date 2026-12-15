@@ -2,11 +2,13 @@ package agent
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/host"
@@ -123,19 +125,25 @@ func parseLinuxOSReleaseFile(p string, info *model.HostInfo) bool {
 
 func parseMacOSInfo(info *model.HostInfo) {
 	info.OSDistro = "macos"
-	if out, err := exec.Command("sw_vers", "-productName").Output(); err == nil {
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 3*time.Second)
+	if out, err := exec.CommandContext(ctx1, "sw_vers", "-productName").Output(); err == nil {
 		info.OSName = strings.TrimSpace(string(out))
 	}
+	cancel1()
 	if info.OSName == "" {
 		info.OSName = "macOS"
 	}
-	if out, err := exec.Command("sw_vers", "-productVersion").Output(); err == nil {
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	if out, err := exec.CommandContext(ctx2, "sw_vers", "-productVersion").Output(); err == nil {
 		info.OSVersion = strings.TrimSpace(string(out))
 	}
+	cancel2()
 	if info.KernelVersion == "" {
-		if out, err := exec.Command("uname", "-r").Output(); err == nil {
+		ctx3, cancel3 := context.WithTimeout(context.Background(), 3*time.Second)
+		if out, err := exec.CommandContext(ctx3, "uname", "-r").Output(); err == nil {
 			info.KernelVersion = strings.TrimSpace(string(out))
 		}
+		cancel3()
 	}
 }
 

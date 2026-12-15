@@ -8,6 +8,7 @@ import type {
   ChangeEvent,
   ComplianceReport,
   ComponentView,
+  DXSyncResponse,
   GlobalSearchResponse,
   HostSummary,
   LicenseSummaryResponse,
@@ -192,6 +193,7 @@ export const api = {
   getServiceNowPreview: () => getJSON<ServiceNowPreviewResponse>('/api/v1/integrations/servicenow/preview'),
 
   syncServiceNow: () => sendJSON<ServiceNowPreviewResponse>('/api/v1/integrations/servicenow/sync', 'POST'),
+  syncDX: () => sendJSON<DXSyncResponse>('/api/v1/integrations/dx/sync', 'POST'),
 
   listRuntimes: (runtime?: string) =>
     getJSON<RuntimeMatrixRow[]>(

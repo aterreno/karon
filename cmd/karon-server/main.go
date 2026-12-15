@@ -225,6 +225,10 @@ func main() {
 			Username:    os.Getenv("KARON_SERVICENOW_USER"),
 			Password:    os.Getenv("KARON_SERVICENOW_PASSWORD"),
 		},
+		DX: server.DXConfig{
+			BaseURL:  os.Getenv("KARON_DX_API_URL"),
+			APIToken: os.Getenv("KARON_DX_API_TOKEN"),
+		},
 		Advisor: advisor,
 		Auth:    authMgr,
 	})

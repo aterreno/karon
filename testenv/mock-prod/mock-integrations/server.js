@@ -6,6 +6,7 @@ const http = require('http');
 const PORT = Number(process.env.PORT || 9099);
 const events = [];
 const emulatorHits = { vcenter: 0, aws: 0, gcp: 0, azure: 0 };
+const snowByKey = new Map(); // table|correlation_id -> { sys_id, payload }
 
 function record(provider, path, method, headers, rawBody) {
   let payload = rawBody;
@@ -40,6 +41,7 @@ function renderHTML() {
     servicenow_cmdb: events.filter((e) => e.provider === 'servicenow-cmdb').length,
     servicenow_incident: events.filter((e) => e.provider === 'servicenow-incident').length,
     dx: events.filter((e) => e.provider === 'dx').length,
+    otlp: events.filter((e) => e.provider === 'otlp').length,
   };
   const rows = events
     .slice(0, 40)
@@ -80,6 +82,7 @@ function renderHTML() {
     .badge.servicenow-cmdb { background:#164e63; color:#67e8f9; }
     .badge.servicenow-incident { background:#881337; color:#fda4af; }
     .badge.dx { background:#312e81; color:#a5b4fc; }
+    .badge.otlp { background:#713f12; color:#fde047; }
     pre { margin:0; background:#020617; border:1px solid #1e293b; border-radius:8px; padding:10px; overflow:auto; max-height:240px; font-size:11px; color:#a7f3d0; }
   </style>
 </head>
@@ -87,11 +90,12 @@ function renderHTML() {
   <div class="wrap">
     <h1>Karon Mock-Prod — Live 3rd-Party Receiver &amp; Agentless Cloud/vSphere Emulator</h1>
     <p>Auto-refreshes every 5s. Shows inbound Slack/ServiceNow/DX deliveries plus outbound agentless polls from Karon's vCenter, AWS Lambda, GCP, and Azure collectors ($0 sandbox).</p>
-    <div class="kpis">
+    <div class="kpis" style="grid-template-columns:repeat(5,1fr)">
       <div class="kpi"><div class="label">Slack Webhooks</div><div class="val">${counts.slack}</div></div>
       <div class="kpi"><div class="label">ServiceNow CMDB CIs</div><div class="val">${counts.servicenow_cmdb}</div></div>
       <div class="kpi"><div class="label">ServiceNow Incidents</div><div class="val">${counts.servicenow_incident}</div></div>
       <div class="kpi"><div class="label">DX Catalog Entities</div><div class="val">${counts.dx}</div></div>
+      <div class="kpi"><div class="label">OTLP Metric Batches</div><div class="val">${counts.otlp}</div></div>
     </div>
     <div class="kpis">
       <div class="kpi emu"><div class="label">VMware vCenter Polls</div><div class="val">${emulatorHits.vcenter}</div></div>
@@ -261,7 +265,21 @@ const server = http.createServer((req, res) => {
     });
   }
 
-  // --- Inbound 3rd-Party Webhook Receivers (Slack, ServiceNow, DX) ---
+  // --- ServiceNow Table API idempotent lookup (GET ?sysparm_query=correlation_id=...) ---
+  if (req.method === 'GET' && p.startsWith('/api/now/table/')) {
+    const table = p.replace('/api/now/table/', '').split('/')[0];
+    const q = url.searchParams.get('sysparm_query') || '';
+    const match = q.match(/correlation_id=(.+)$/);
+    if (match) {
+      const existing = snowByKey.get(`${table}|${match[1]}`);
+      if (existing) {
+        return sendJSON(res, 200, { result: [{ sys_id: existing.sys_id }] });
+      }
+    }
+    return sendJSON(res, 200, { result: [] });
+  }
+
+  // --- Inbound 3rd-Party Webhook Receivers (Slack, ServiceNow, DX, OpenTelemetry OTLP) ---
   let body = '';
   req.on('data', (chunk) => {
     body += chunk;
@@ -274,15 +292,27 @@ const server = http.createServer((req, res) => {
     }
     if (p.includes('/cmdb_ci_appl')) {
       const ev = record('servicenow-cmdb', p, req.method, req.headers, body);
-      return sendJSON(res, 201, { result: { sys_id: `mock-ci-${ev.id}`, table: 'cmdb_ci_appl' } });
+      const sysId = `mock-ci-${ev.id}`;
+      if (ev.payload && ev.payload.correlation_id && !snowByKey.has(`cmdb_ci_appl|${ev.payload.correlation_id}`)) {
+        snowByKey.set(`cmdb_ci_appl|${ev.payload.correlation_id}`, { sys_id: sysId, payload: ev.payload });
+      }
+      return sendJSON(res, req.method === 'PATCH' ? 200 : 201, { result: { sys_id: sysId, table: 'cmdb_ci_appl' } });
     }
     if (p.includes('/incident')) {
       const ev = record('servicenow-incident', p, req.method, req.headers, body);
-      return sendJSON(res, 201, { result: { sys_id: `mock-inc-${ev.id}`, number: `INC000${ev.id}` } });
+      const sysId = `mock-inc-${ev.id}`;
+      if (ev.payload && ev.payload.correlation_id && !snowByKey.has(`incident|${ev.payload.correlation_id}`)) {
+        snowByKey.set(`incident|${ev.payload.correlation_id}`, { sys_id: sysId, payload: ev.payload });
+      }
+      return sendJSON(res, req.method === 'PATCH' ? 200 : 201, { result: { sys_id: sysId, number: `INC000${ev.id}` } });
     }
     if (p.startsWith('/dx')) {
       const ev = record('dx', p, req.method, req.headers, body);
       return sendJSON(res, 200, { ok: true, entity_id: ev.id });
+    }
+    if (p.startsWith('/otlp')) {
+      const ev = record('otlp', p, req.method, req.headers, body);
+      return sendJSON(res, 200, { partialSuccess: {}, id: ev.id });
     }
     const ev = record('webhook', p, req.method, req.headers, body);
     return sendJSON(res, 200, { ok: true, id: ev.id });

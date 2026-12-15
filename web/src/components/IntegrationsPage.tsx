@@ -24,6 +24,7 @@ export function IntegrationsPage() {
   const [loading, setLoading] = useState(true);
   const [slackMsg, setSlackMsg] = useState('');
   const [snowMsg, setSnowMsg] = useState('');
+  const [dxMsg, setDxMsg] = useState('');
   const [snowTab, setSnowTab] = useState<'incidents' | 'cmdb'>('incidents');
   const [showSlackJSON, setShowSlackJSON] = useState(false);
   const [showPresetJSON, setShowPresetJSON] = useState(false);
@@ -75,6 +76,17 @@ export function IntegrationsPage() {
       api.getAuditLog(12).then(setAuditLog).catch(() => null);
     } catch (e) {
       setSnowMsg(String(e));
+    }
+  };
+
+  const handleSyncDX = async () => {
+    setDxMsg('Syncing service catalog to DX...');
+    try {
+      const res = await api.syncDX();
+      setDxMsg(res.sync_note || `Synced ${res.synced_count}/${res.total_entities} entities.`);
+      api.getAuditLog(12).then(setAuditLog).catch(() => null);
+    } catch (e) {
+      setDxMsg(String(e));
     }
   };
 
@@ -435,6 +447,27 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
         <pre className="max-h-72 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3.5 font-mono text-[11px] text-cyan-200">
           {snowJSON}
         </pre>
+      </div>
+
+      {/* DX (getdx.com) Native Catalog Sync */}
+      <div className="rounded-xl border border-indigo-500/30 bg-slate-900/60 p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-white">DX (getdx.com) Engineering Catalog Sync</h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Push Karon&apos;s live runtime hygiene scorecards and ownership entities directly to DX via{' '}
+              <code className="text-slate-300">POST /api/v1/integrations/dx/sync</code> (configure{' '}
+              <code className="text-slate-300">KARON_DX_API_TOKEN</code>).
+            </p>
+          </div>
+          <button
+            onClick={handleSyncDX}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-600/30"
+          >
+            <Send className="h-3.5 w-3.5" /> Sync Catalog to DX
+          </button>
+        </div>
+        {dxMsg && <div className="text-xs text-indigo-300">{dxMsg}</div>}
       </div>
 
       {/* Immutable SHA-256 SIEM Audit Stream & mTLS Agent Auth */}

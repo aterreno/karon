@@ -1,0 +1,116 @@
+{
+  "title": "Karon — Enterprise Runtime, SBOM & CVE Atlas",
+  "uid": "karon-enterprise-atlas",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["karon", "security", "sbom", "cve", "eol", "mtls"],
+  "time": { "from": "now-24h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Org Hygiene Score",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "karon_org_hygiene_score", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 65 },
+              { "color": "green", "value": 85 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active CISA KEVs",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "karon_kev_vulnerabilities_total", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Live Attack Paths",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "karon_attack_paths_total", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "EOL Runtimes",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "karon_eol_processes_total", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }] }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Online Agents",
+      "gridPos": { "x": 16, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "karon_agents_online_total", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Agent mTLS Certs Expiring",
+      "gridPos": { "x": 20, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "karon_agents_mtls_expiring_total", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Vulnerabilities by Severity",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [{ "expr": "karon_vulnerabilities_total", "legendFormat": "{{severity}}", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Security Posture, Licenses & Policy Violations",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "karon_posture_findings_total", "legendFormat": "Posture Findings", "refId": "A" },
+        { "expr": "karon_high_risk_licenses_total", "legendFormat": "High-Risk Licenses", "refId": "B" },
+        { "expr": "karon_policy_violations_total", "legendFormat": "Policy Violations", "refId": "C" },
+        { "expr": "karon_tls_certs_expired_total", "legendFormat": "Expired TLS Certs", "refId": "D" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Fleet Footprint & Snapshot Ingestion Rate",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 7 },
+      "targets": [
+        { "expr": "karon_apps_total", "legendFormat": "Apps", "refId": "A" },
+        { "expr": "karon_hosts_total", "legendFormat": "Hosts", "refId": "B" },
+        { "expr": "rate(karon_snapshots_ingested_total[5m]) * 60", "legendFormat": "Snapshots / min", "refId": "C" }
+      ]
+    }
+  ]
+}

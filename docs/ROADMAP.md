@@ -4,7 +4,10 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ---
 
-## Shipped (`v0.9.0` / `main`)
+## Shipped (`v1.0.1` GA / `main`)
+
+- **Production GA & InfoSec Hardening (`v1.0.0` – `v1.0.1`)**: Non-root `UID 10001` `alpine:3.22` + pinned `anchore/grype:v0.122.1` & `syft:v1.18.1` containers, PostgreSQL multi-replica HA (`pg_try_advisory_lock`), audited `schema_migrations`, SQLite hot backups (`--backup`), defense-in-depth CSRF & per-IP rate limiting + ingest concurrency cap, `0` npm audit vulnerabilities + continuous `govulncheck` CI, `SECURITY.md`, `CHANGELOG.md`, `docs/EXECUTIVE_BRIEF.md`, native `.deb`/`.rpm` packages + Cosign-signed CycloneDX 1.5 release SBOM, Vite code-splitting (88 KB gzipped), full 15-tab Playwright browser E2E, and verified **2,500-host / 25,000-component** benchmarks.
+- **Zero-Config K8s Pod Attribution, Generic OIDC, Agent mTLS Health, OTLP, Native DX Sync & Idempotent ServiceNow**: `/proc/<pid>/cgroup` pod/label/digest auto-attribution (`ClusterRole` in Helm), provider-agnostic OIDC Discovery (`Google Workspace`, `Microsoft Entra ID`, `Okta`, `Keycloak`, `Auth0`), `GET /api/v1/agents` + X.509 mTLS cert expiry radar, OpenTelemetry OTLP/HTTP export (`--otlp-endpoint`), Grafana dashboard (`deploy/grafana/karon-dashboard.json`), native Windows Service SCM (`KaronAgent`), jittered backoff + local disk spool, first-class `POST /api/v1/integrations/dx/sync`, and idempotent ServiceNow `correlation_id` PATCH upserts.
 
 - **Shared Org-Wide Mend Renovate Preset (`GET /api/v1/renovate-preset.json`)**: Single org-wide (or `?team=` scoped) Mend Renovate preset URL that any repository can extend (`"extends": ["https://karon.internal:8080/api/v1/renovate-preset.json"]`) to inherit live fleet P0 CISA KEV pins (`prPriority: 100`), Legal Guardrails (`enabled: false` on AGPL/BSL/SSPL), EOL base-image priorities, and OpenVEX exclusions.
 - **Built-In Read-Only MCP Server (`POST /api/v1/mcp` & `karon-server --mcp-stdio`)**: Standard zero-dependency Model Context Protocol JSON-RPC 2.0 server exposing 7 production-grounded read-only tools and 3 JSON resources directly to **Claude Code**, **GitHub Copilot (VS Code)**, and air-gapped local IDEs — strictly RBAC-scoped with zero secrets or IPs.
@@ -30,11 +33,11 @@ Karon is developed under the **Apache-2.0** license with a strict commitment to 
 
 ## Prioritized Backlog (Future / Enterprise Deployment-Dependent)
 
-1. **Live DX (`getdx.com`) Scheduled API Push Connector**
-   - Stream Karon's modeled `dx_catalog_preview` service catalog and per-team runtime hygiene scorecards directly into DX on a schedule via `KARON_DX_API_TOKEN` once organizational DX API access is provisioned.
-2. **Bidirectional ServiceNow CMDB Pull & Auto-Close Verification**
+1. **Bidirectional ServiceNow CMDB Pull & Auto-Close Verification**
    - Pull authoritative owner/team/tier metadata back from ServiceNow CMDB into Karon and auto-resolve opened ServiceNow Security Incidents the moment `karon-agent` confirms a patched library or rotated TLS cert in production.
-3. **Live Container Image Digest & SLSA / Cosign Attestation Verification**
+2. **Live Container Image Digest & SLSA / Cosign Attestation Verification**
    - Verify Sigstore Cosign signatures and SLSA build provenance attestations on running Kubernetes container image digests directly from the DaemonSet.
-4. **Multi-Cluster Federated Aggregator**
+3. **Multi-Cluster Federated Aggregator**
    - Optional hub-and-spoke federation allowing air-gapped regional Karon servers (e.g. PCI CDE enclave, mainframe DMZ, cloud regions) to roll up executive scorecards into a single global view.
+4. **Scheduled DX (`getdx.com`) Automatic Sync Timer**
+   - Optional `--dx-sync-interval` background scheduler (building on the already-shipped live `POST /api/v1/integrations/dx/sync` API & UI trigger).

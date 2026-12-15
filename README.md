@@ -38,8 +38,9 @@
 
 - **Instant Homepage & Engineering How-To Docs (GitHub Pages — zero cold start)**: [https://aterreno.github.io/karon/](https://aterreno.github.io/karon/)
 - **Interactive Live Landscape Console (Render)**: [https://karon-demo.onrender.com/app](https://karon-demo.onrender.com/app)
+- **Executive & InfoSec Docs**: [Executive Brief (CISO/CIO/CTO)](./docs/EXECUTIVE_BRIEF.md) · [Security Policy & Threat Model](./SECURITY.md) · [3rd-Party Integrations](./docs/INTEGRATIONS.md) · [Changelog](./CHANGELOG.md)
 
-**Karon** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central inventory & CVE server (`karon-server`), and web dashboard that maps **what is actually running in production** — even software deployed years ago — across **Kubernetes, Docker, VMware, cloud VMs, bare metal, IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe), and macOS**, joined automatically with open vulnerability data (**OSV.dev** & **Anchore Grype**) and End-of-Life (EOL) intelligence.
+**Karon (`v1.0.1`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago — across **Kubernetes (zero-config pod attribution), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **End-of-Life (EOL)** intelligence.
 
 ---
 
@@ -47,24 +48,37 @@
 
 ```mermaid
 flowchart LR
-  subgraph Targets["Production & Local Fleets (K8s · Docker · VMware · Bare Metal · IBM Z / z/OS · macOS)"]
-    P["Running Processes (Java, Kotlin, Node, Python, Go, COBOL, CICS, Db2, .NET, PHP, ...)"]
-    A["karon-agent Daemon / z/OSMF Collector\n(/proc, debug/elf, z/OSMF REST + Syft / native SBOM)"]
-    P -->|inspect PID, runtime version, served folder, age| A
+  subgraph Targets["Production Fleets (K8s DaemonSet · Docker · VMware · Windows · Linux · AIX · IBM Z / z/OS · Cloud Serverless)"]
+    P["Live Processes (Java, Kotlin, Node, Python, Go, .NET, COBOL, CICS, Db2, Rust, PHP, ...)"]
+    A["karon-agent / Agentless Collectors\n(/proc + cgroup K8s attribution + Syft/native SBOM + disk spool)"]
+    P -->|read-only inspect + on-host secret redaction| A
   end
 
-  subgraph Central["Central Server (karon-server)"]
-    API["REST API + Static Web UI\n(POST /api/v1/snapshots gzip)"]
-    DB[("SQLite Inventory\nApps · Hosts · Processes · SBOM · CVEs · EOL")]
-    CVE["CVE & EOL Engine\n(OSV.dev Batch API + Anchore Grype + EOL Catalog)"]
+  subgraph Central["Central Server (karon-server · Non-Root UID 10001 · Multi-Replica HA)"]
+    API["HTTPS / Strict mTLS · OIDC SSO (Google/Entra/Okta) · RBAC · MCP"]
+    DB[("PostgreSQL HA (Advisory Locks) / SQLite\nApps · Hosts · Agents · SBOM · CVEs · OpenVEX · Audit")]
+    CVE["CVE / KEV / EPSS / EOL Engine\n(OSV.dev + Pinned Anchore Grype + Attack Paths)"]
     API --> DB
     CVE <--> DB
   end
 
-  UI["Web Landscape UI\n(Landing Page / + Live Console /app)"]
-  A -->|"CycloneDX 1.5 SBOM + Runtime Snapshot"| API
-  UI <--> API
+  OUT["Ecosystem Integrations\nWeb Console · Slack · ServiceNow (Idempotent) · DX · Renovate · Claude/Copilot MCP · Prometheus/Grafana · OTLP · SIEM"]
+  A -->|"Gzipped CycloneDX 1.5 + Runtime Snapshot (mTLS)"| API
+  API --> OUT
 ```
+
+### Verified Enterprise Scale Benchmarks (`v1.0.1`)
+
+Measured via `go test -bench=. ./internal/server/... ./internal/agent/...` ([scale_bench_test.go](./internal/server/scale_bench_test.go)):
+
+| Workload | Scale | Measured Latency / Throughput |
+|---|---|---|
+| `GetOverview` | **2,500 hosts / 25,000 SBOM components** | **70.5 ms** |
+| `ListApps` | **2,500 hosts / 500 apps** | **37.2 ms** |
+| `GlobalSearch ("log4j")` | **2,500 hosts / 25,000 SBOM components** | **44.0 ms** |
+| `Snapshot Ingest` | Continuous fleet heartbeats | **1.14 ms/op** (~875 snapshots/sec) |
+| `Org Renovate Preset` | Live fleet preset generation | **0.67 ms/op** (~1,485 req/sec) |
+| `Agent Redact + Classify` | `GOMAXPROCS=1` single-core cap | **18 KB/op** (45 allocs/op) |
 
 ### Key Capabilities
 

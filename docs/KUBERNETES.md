@@ -20,22 +20,28 @@ Karon supports **two deployment patterns** depending on your cluster security po
 
 ## Quick Deploy Option A: Official Helm Chart (Recommended)
 
-Deploy `karon-server` (SQLite PVC or HA external PostgreSQL + optional Google Workspace SSO + optional AI LLM provider) and the read-only `hostPID: true` `karon-agent` DaemonSet in one command:
+Deploy `karon-server` (non-root `UID 10001`, SQLite PVC or multi-replica HA PostgreSQL with advisory locks + optional mTLS + Enterprise OIDC SSO + OTLP) and the zero-config `hostPID: true` `karon-agent` DaemonSet (automatic `/proc/<pid>/cgroup` pod/label/digest attribution via minimal read-only `ClusterRole`) in one command:
 
 ```bash
-# Single-node SQLite + DaemonSet:
+# Single-node SQLite + Zero-Config Pod-Attributing DaemonSet:
 helm upgrade --install karon ./deploy/helm/karon \
   -n karon-system --create-namespace
 
-# Production HA with external PostgreSQL + Google Workspace SSO:
+# Production HA with PostgreSQL + mTLS + Enterprise OIDC SSO (Entra ID / Okta / Google) + OTLP:
 helm upgrade --install karon ./deploy/helm/karon \
   -n karon-system --create-namespace \
   --set server.replicas=2 \
   --set server.storage.type=postgres \
   --set server.storage.existingSecret=karon-pg-secret \
-  --set server.auth.google.enabled=true \
-  --set server.auth.google.existingSecret=karon-google-sso \
-  --set server.auth.google.allowedDomains="example.org"
+  --set server.tls.enabled=true \
+  --set server.tls.existingSecret=karon-tls \
+  --set server.tls.requireAgentMtls=true \
+  --set server.auth.oidc.enabled=true \
+  --set server.auth.oidc.issuer="https://login.microsoftonline.com/<TENANT_ID>/v2.0" \
+  --set server.auth.oidc.existingSecret=karon-oidc-sso \
+  --set server.auth.oidc.allowedDomains="example.org" \
+  --set server.podDisruptionBudget.enabled=true \
+  --set server.serviceMonitor.enabled=true
 ```
 
 All container images (`ghcr.io/aterreno/karon-server` & `ghcr.io/aterreno/karon-agent`) are signed with keyless **Sigstore Cosign** in GitHub Actions:

@@ -646,3 +646,13 @@ export interface AgentFleetSummary {
   syft_enabled_agents: number;
   agents: AgentHealthView[];
 }
+
+export interface DXSyncResponse {
+  generated_at: string;
+  live_connected: boolean;
+  endpoint?: string;
+  total_entities: number;
+  synced_count: number;
+  sync_note: string;
+  entities: DXCatalogEntity[];
+}

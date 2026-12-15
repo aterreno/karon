@@ -41,24 +41,26 @@ for i in $(seq 1 20); do
   sleep 2
 done
 
-echo "==> [4/6] Triggering live Slack Digest, ServiceNow Sync & DX Catalog Sync into Mock Receiver (${MOCK_INT_URL})..."
+echo "==> [4/6] Triggering live Slack Digest, Idempotent ServiceNow Sync (2x), Native DX Sync & OTLP Export..."
 curl -fsS -X POST "${BASE_URL}/api/v1/integrations/slack/digest" >/dev/null
 curl -fsS -X POST "${BASE_URL}/api/v1/integrations/servicenow/sync" >/dev/null
-curl -fsS "${BASE_URL}/api/v1/scorecards" | node -e '
-const fs = require("fs");
-const http = require("http");
-const sc = JSON.parse(fs.readFileSync(0, "utf8"));
-const entities = sc.dx_catalog_preview || [];
-Promise.all(entities.map((ent) => new Promise((resolve, reject) => {
-  const data = JSON.stringify(ent);
-  const req = http.request("http://127.0.0.1:9099/dx/entities.upsert", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) }
-  }, (res) => { res.resume(); res.on("end", resolve); });
-  req.on("error", reject);
-  req.write(data);
-  req.end();
-}))).then(() => console.log("    Pushed " + entities.length + " live DX catalog entities to mock-integrations."));
+SNOW_SECOND="$(curl -fsS -X POST "${BASE_URL}/api/v1/integrations/servicenow/sync")"
+echo "$SNOW_SECOND" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if ((r.created_count || 0) !== 0 || (r.updated_count || 0) < 1) {
+    console.error("FAIL: ServiceNow 2nd sync should be 100% idempotent PATCH (created=0, updated>0), got:", r);
+    process.exit(1);
+  }
+  console.log("    PASS: ServiceNow 2nd sync idempotently updated", r.updated_count, "records (0 duplicates created)!");
+'
+DX_RES="$(curl -fsS -X POST "${BASE_URL}/api/v1/integrations/dx/sync")"
+echo "$DX_RES" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (!r.live_connected || (r.synced_count || 0) < 10) {
+    console.error("FAIL: Native DX sync expected >=10 synced entities, got:", r);
+    process.exit(1);
+  }
+  console.log("    PASS: Native server-side DX sync upserted", r.synced_count, "live catalog entities!");
 '
 
 echo "==> [5/6] Querying live MCP Server, Org Renovate Preset, SIEM Audit JSONL & Prometheus..."
@@ -84,7 +86,14 @@ curl -fsS -X POST -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"karon_search_blast_radius","arguments":{"query":"log4j"}}}' \
   "${BASE_URL}/api/v1/mcp" >"$TMP_DIR/mcp.json"
 curl -fsS "${BASE_URL}/api/v1/audit" >"$TMP_DIR/audit.json"
-curl -fsS "${MOCK_INT_URL}/events" >"$TMP_DIR/mock-events.json"
+# Wait briefly (up to 16s) for the 10s periodic OTLP exporter to land at least one OTLP batch.
+for i in $(seq 1 8); do
+  curl -fsS "${MOCK_INT_URL}/events" >"$TMP_DIR/mock-events.json"
+  if node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit((d.events||[]).some(e=>e.provider==="otlp")?0:1)' "$TMP_DIR/mock-events.json" 2>/dev/null; then
+    break
+  fi
+  sleep 2
+done
 curl -fsS "${BASE_URL}/metrics" >"$TMP_DIR/metrics.txt"
 curl -fsS "${BASE_URL}/app" >"$TMP_DIR/ui.html"
 
@@ -216,6 +225,7 @@ assert(providers.has("slack"), "mock-integrations did not receive Slack digest: 
 assert(providers.has("servicenow-cmdb"), "mock-integrations did not receive ServiceNow CMDB CI: " + [...providers]);
 assert(providers.has("servicenow-incident"), "mock-integrations did not receive ServiceNow P0 Incident: " + [...providers]);
 assert(providers.has("dx"), "mock-integrations did not receive DX entities: " + [...providers]);
+assert(providers.has("otlp"), "mock-integrations did not receive live OpenTelemetry OTLP metrics: " + [...providers]);
 
 assert(metrics.includes("karon_attack_paths_total") && metrics.includes("karon_high_risk_licenses_total"), "missing Prometheus gauges");
 const uiHtml = fs.readFileSync(dir + "/ui.html", "utf8");

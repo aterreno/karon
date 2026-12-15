@@ -79,6 +79,7 @@ type ServerOptions struct {
 	RBACFile         string              // Optional YAML file defining Google SSO RBAC roles & team scopes
 	WebhookURL       string              // Optional Slack / MS Teams webhook URL for alerts & executive digests
 	ServiceNow       ServiceNowConfig    // Optional live ServiceNow REST credentials (zero creds required for preview)
+	DX               DXConfig            // Optional live DX (getdx.com) Web API credentials for catalog upsert
 	AuditLogPath     string              // Optional append-only SHA-256 hash-chained JSONL SIEM audit log file path
 	RequireAgentMTLS bool                // Require a verified mTLS client certificate on agent ingest & CI gate endpoints
 	TLSEnabled       bool                // True when karon-server is serving HTTPS
@@ -101,6 +102,7 @@ type Server struct {
 	policySource      string
 	webhookURL        string
 	serviceNow        ServiceNowConfig
+	dx                DXConfig
 	apiKey            string
 	readAPIKey        string
 	corsOrigin        string
@@ -113,6 +115,9 @@ type Server struct {
 	syncCooldown      time.Duration
 	syncMu            sync.Mutex
 	lastManualSync    time.Time
+	queryLimiter      *ipRateLimiter
+	authLimiter       *ipRateLimiter
+	ingestSem         chan struct{}
 	ingestedSnapshots atomic.Int64
 	mux               *http.ServeMux
 }
@@ -163,6 +168,7 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		policySource:     policySource,
 		webhookURL:       strings.TrimSpace(opts.WebhookURL),
 		serviceNow:       opts.ServiceNow,
+		dx:               opts.DX,
 		apiKey:           opts.APIKey,
 		readAPIKey:       opts.ReadAPIKey,
 		corsOrigin:       strings.TrimSpace(opts.CORSOrigin),
@@ -173,6 +179,9 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		mtlsEnabled:      opts.MTLSEnabled,
 		otlpEnabled:      opts.OTLPEnabled,
 		syncCooldown:     cooldown,
+		queryLimiter:     newIPRateLimiter(20, 60),
+		authLimiter:      newIPRateLimiter(5, 20),
+		ingestSem:        make(chan struct{}, maxConcurrentIngests),
 		mux:              http.NewServeMux(),
 	}
 	s.registerRoutes()
@@ -215,6 +224,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Defense-in-depth CSRF Origin / Sec-Fetch-Site verification for browser cookie-authenticated mutations
+	if err := verifyMutationCSRF(r, s.corsOrigin); err != nil {
+		s.audit.Record(AuditEvent{
+			Action:   "auth.csrf_blocked",
+			Actor:    s.requestActor(r),
+			SourceIP: requestSourceIP(r),
+			Target:   r.Method + " " + r.URL.Path,
+			Status:   "denied",
+			Details:  map[string]any{"reason": err.Error()},
+		})
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
+
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -223,9 +246,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
-	s.mux.HandleFunc("GET /auth/google/login", s.auth.HandleGoogleLogin)
+	s.mux.HandleFunc("GET /auth/google/login", s.withRateLimit(s.authLimiter, s.auth.HandleGoogleLogin))
 	s.mux.HandleFunc("GET /auth/google/callback", s.auth.HandleGoogleCallback)
-	s.mux.HandleFunc("GET /auth/oidc/login", s.auth.HandleGoogleLogin)
+	s.mux.HandleFunc("GET /auth/oidc/login", s.withRateLimit(s.authLimiter, s.auth.HandleGoogleLogin))
 	s.mux.HandleFunc("GET /auth/oidc/callback", s.auth.HandleGoogleCallback)
 	s.mux.HandleFunc("POST /auth/logout", s.auth.HandleLogout)
 
@@ -244,9 +267,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/renovate", s.withReadAuth(s.handleGetAppRenovate))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/ai-prompts", s.withReadAuth(s.handleGetAppAIPrompts))
 	s.mux.HandleFunc("GET /api/v1/renovate-preset.json", s.withReadAuth(s.handleOrgRenovatePreset))
-	s.mux.HandleFunc("POST /api/v1/mcp", s.withReadAuth(s.handleMCP))
+	s.mux.HandleFunc("POST /api/v1/mcp", s.withRateLimit(s.queryLimiter, s.withReadAuth(s.handleMCP)))
 	s.mux.HandleFunc("GET /api/v1/audit", s.withReadAuth(s.handleListAudit))
-	s.mux.HandleFunc("GET /api/v1/search", s.withReadAuth(s.handleGlobalSearch))
+	s.mux.HandleFunc("GET /api/v1/search", s.withRateLimit(s.queryLimiter, s.withReadAuth(s.handleGlobalSearch)))
 	s.mux.HandleFunc("GET /api/v1/licenses", s.withReadAuth(s.handleListLicenses))
 	s.mux.HandleFunc("GET /api/v1/scorecards", s.withReadAuth(s.handleScorecards))
 	s.mux.HandleFunc("GET /api/v1/policies/evaluate", s.withReadAuth(s.handleEvaluatePolicies))
@@ -261,6 +284,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/integrations/slack/digest", s.withReadAuth(s.handleSendSlackDigest))
 	s.mux.HandleFunc("GET /api/v1/integrations/servicenow/preview", s.withReadAuth(s.handleServiceNowPreview))
 	s.mux.HandleFunc("POST /api/v1/integrations/servicenow/sync", s.withReadAuth(s.handleServiceNowSync))
+	s.mux.HandleFunc("POST /api/v1/integrations/dx/sync", s.withReadAuth(s.handleDXSync))
 	s.mux.HandleFunc("GET /api/v1/runtimes", s.withReadAuth(s.handleListRuntimes))
 	s.mux.HandleFunc("GET /api/v1/legacy", s.withReadAuth(s.handleListLegacyRadar))
 	s.mux.HandleFunc("GET /api/v1/changes", s.withReadAuth(s.handleListChanges))
@@ -427,7 +451,27 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(b.String()))
 }
 
+func (s *Server) withRateLimit(lim *ipRateLimiter, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if lim != nil && !lim.Allow(requestSourceIP(r)) {
+			w.Header().Set("Retry-After", "2")
+			writeError(w, http.StatusTooManyRequests, "rate limit exceeded; retry shortly")
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
+	// Bound concurrent snapshot decodes to protect server memory under fleet burst storms
+	select {
+	case s.ingestSem <- struct{}{}:
+		defer func() { <-s.ingestSem }()
+	default:
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusTooManyRequests, "server busy processing snapshots; retry shortly")
+		return
+	}
 	certCN, certNotAfter, certOK := verifiedClientCertInfo(r)
 	if s.requireAgentMTLS && !certOK {
 		s.audit.Record(AuditEvent{
@@ -1088,6 +1132,32 @@ func (s *Server) handleServiceNowSync(w http.ResponseWriter, r *http.Request) {
 		SourceIP: requestSourceIP(r),
 		Target:   firstNonEmpty(s.serviceNow.InstanceURL, "servicenow-preview"),
 		Status:   status,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDXSync(w http.ResponseWriter, r *http.Request) {
+	res, err := s.store.PushDXCatalog(r.Context(), s.dx)
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	synced := 0
+	if res != nil {
+		synced = res.SyncedCount
+	}
+	s.audit.Record(AuditEvent{
+		Action:   "dx.synced",
+		Actor:    s.requestActor(r),
+		Role:     s.accessContext(r).Role,
+		SourceIP: requestSourceIP(r),
+		Target:   "dx-catalog",
+		Status:   status,
+		Details:  map[string]any{"synced": synced},
 	})
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, res)

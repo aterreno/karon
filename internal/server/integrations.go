@@ -52,8 +52,31 @@ type ServiceNowPreviewResponse struct {
 	InstanceURL   string           `json:"instance_url,omitempty"`
 	CMDBRecords   []map[string]any `json:"cmdb_records"`
 	Incidents     []map[string]any `json:"incidents"`
-	SyncedCount   int              `json:"synced_count,omitempty"`
+	SyncedCount   int              `json:"synced_count"`
+	CreatedCount  int              `json:"created_count"`
+	UpdatedCount  int              `json:"updated_count"`
 	SyncNote      string           `json:"sync_note,omitempty"`
+}
+
+// DXConfig holds optional live DX (getdx.com) Web API credentials for pushing Karon catalog entities.
+type DXConfig struct {
+	BaseURL  string // Defaults to https://api.getdx.com
+	APIToken string
+}
+
+func (c DXConfig) Enabled() bool {
+	return strings.TrimSpace(c.APIToken) != ""
+}
+
+// DXSyncResponse summarizes a live or preview DX (getdx.com) entity catalog push.
+type DXSyncResponse struct {
+	GeneratedAt   string            `json:"generated_at"`
+	LiveConnected bool              `json:"live_connected"`
+	Endpoint      string            `json:"endpoint,omitempty"`
+	TotalEntities int               `json:"total_entities"`
+	SyncedCount   int               `json:"synced_count"`
+	SyncNote      string            `json:"sync_note"`
+	Entities      []DXCatalogEntity `json:"entities"`
 }
 
 // BuildSlackDigest composes a rich Slack Block Kit executive digest from live Karon telemetry.
@@ -309,7 +332,8 @@ func (s *Store) BuildServiceNowPreview(ctx context.Context, cfg ServiceNowConfig
 	}, nil
 }
 
-// PushServiceNow sends generated ServiceNow incident/CMDB records via Table API when credentials are configured.
+// PushServiceNow idempotently upserts ServiceNow CMDB CIs and Incidents via Table API
+// (looks up existing correlation_id via GET -> PATCH in place to prevent duplicate records, else POST).
 func (s *Store) PushServiceNow(ctx context.Context, cfg ServiceNowConfig) (*ServiceNowPreviewResponse, error) {
 	preview, err := s.BuildServiceNowPreview(ctx, cfg)
 	if err != nil {
@@ -325,48 +349,159 @@ func (s *Store) PushServiceNow(ctx context.Context, cfg ServiceNowConfig) (*Serv
 	}
 	base := strings.TrimRight(cfg.InstanceURL, "/")
 	client := &http.Client{Timeout: 15 * time.Second}
-	postRecord := func(table string, payload map[string]any) (bool, error) {
-		raw, _ := json.Marshal(payload)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/now/table/"+table, bytes.NewReader(raw))
+
+	lookupSysID := func(table, correlationID string) string {
+		if correlationID == "" {
+			return ""
+		}
+		q := url.Values{}
+		q.Set("sysparm_query", "correlation_id="+correlationID)
+		q.Set("sysparm_limit", "1")
+		q.Set("sysparm_fields", "sys_id")
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/now/table/"+table+"?"+q.Encode(), nil)
 		if err != nil {
-			return false, nil
+			return ""
+		}
+		req.SetBasicAuth(cfg.Username, cfg.Password)
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return ""
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			return ""
+		}
+		var out struct {
+			Result []struct {
+				SysID string `json:"sys_id"`
+			} `json:"result"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) == nil && len(out.Result) > 0 {
+			return strings.TrimSpace(out.Result[0].SysID)
+		}
+		return ""
+	}
+
+	upsertRecord := func(table string, payload map[string]any) (created bool, updated bool, err error) {
+		corrID, _ := payload["correlation_id"].(string)
+		existingSysID := lookupSysID(table, corrID)
+
+		method := http.MethodPost
+		targetURL := base + "/api/now/table/" + table
+		if existingSysID != "" {
+			method = http.MethodPatch
+			targetURL = base + "/api/now/table/" + table + "/" + url.PathEscape(existingSysID)
+		}
+
+		raw, _ := json.Marshal(payload)
+		req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(raw))
+		if err != nil {
+			return false, false, nil
 		}
 		req.SetBasicAuth(cfg.Username, cfg.Password)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
-		return resp.StatusCode < 300, nil
+		if resp.StatusCode >= 300 {
+			return false, false, nil
+		}
+		if method == http.MethodPatch {
+			return false, true, nil
+		}
+		return true, false, nil
 	}
 
-	syncedCMDB := 0
+	createdCMDB, updatedCMDB := 0, 0
 	for _, ci := range preview.CMDBRecords {
-		ok, err := postRecord("cmdb_ci_appl", ci)
+		cr, up, err := upsertRecord("cmdb_ci_appl", ci)
 		if err != nil {
 			preview.SyncNote = "ServiceNow CMDB push error: " + err.Error()
 			return preview, err
 		}
-		if ok {
-			syncedCMDB++
+		if cr {
+			createdCMDB++
+		} else if up {
+			updatedCMDB++
 		}
 	}
 
-	syncedInc := 0
+	createdInc, updatedInc := 0, 0
 	for _, inc := range preview.Incidents {
-		ok, err := postRecord("incident", inc)
+		cr, up, err := upsertRecord("incident", inc)
 		if err != nil {
 			preview.SyncNote = "ServiceNow incident push error: " + err.Error()
 			return preview, err
 		}
-		if ok {
-			syncedInc++
+		if cr {
+			createdInc++
+		} else if up {
+			updatedInc++
 		}
 	}
-	preview.SyncedCount = syncedCMDB + syncedInc
-	preview.SyncNote = fmt.Sprintf("Pushed %d CMDB CI(s) and %d incident(s) to %s", syncedCMDB, syncedInc, base)
+	preview.CreatedCount = createdCMDB + createdInc
+	preview.UpdatedCount = updatedCMDB + updatedInc
+	preview.SyncedCount = preview.CreatedCount + preview.UpdatedCount
+	preview.SyncNote = fmt.Sprintf("Idempotently synced %d CMDB CI(s) (%d new, %d updated) and %d incident(s) (%d new, %d updated) to %s",
+		createdCMDB+updatedCMDB, createdCMDB, updatedCMDB, createdInc+updatedInc, createdInc, updatedInc, base)
 	return preview, nil
+}
+
+// PushDXCatalog pushes Karon runtime scorecard entities directly to the DX (getdx.com) Web API (/entities.upsert).
+func (s *Store) PushDXCatalog(ctx context.Context, cfg DXConfig) (*DXSyncResponse, error) {
+	sc, err := s.GetScorecards(ctx)
+	if err != nil {
+		return nil, err
+	}
+	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if base == "" {
+		base = "https://api.getdx.com"
+	}
+	endpoint := base + "/entities.upsert"
+	resp := &DXSyncResponse{
+		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
+		LiveConnected: cfg.Enabled(),
+		Endpoint:      endpoint,
+		TotalEntities: len(sc.DXCatalogPreview),
+		Entities:      sc.DXCatalogPreview,
+	}
+	if !cfg.Enabled() {
+		resp.SyncNote = "Offline preview mode: set KARON_DX_API_TOKEN (and optional KARON_DX_API_URL) to push catalog entities directly to DX."
+		return resp, nil
+	}
+	if err := validateHTTPURL(endpoint); err != nil {
+		resp.SyncNote = "Invalid DX API URL: " + err.Error()
+		return resp, err
+	}
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	synced := 0
+	for _, entity := range sc.DXCatalogPreview {
+		raw, _ := json.Marshal(entity)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIToken))
+		req.Header.Set("Content-Type", "application/json")
+		httpResp, err := client.Do(req)
+		if err != nil {
+			resp.SyncedCount = synced
+			resp.SyncNote = fmt.Sprintf("DX push stopped after %d/%d entities: %v", synced, len(sc.DXCatalogPreview), err)
+			return resp, err
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(httpResp.Body, 4096))
+		httpResp.Body.Close()
+		if httpResp.StatusCode < 300 {
+			synced++
+		}
+	}
+	resp.SyncedCount = synced
+	resp.SyncNote = fmt.Sprintf("Upserted %d/%d live service entities to %s", synced, len(sc.DXCatalogPreview), endpoint)
+	return resp, nil
 }

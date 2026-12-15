@@ -82,6 +82,10 @@ services:
       KARON_SERVICENOW_INSTANCE: "http://mock-integrations:9099"
       KARON_SERVICENOW_USER: "svc_karon_mock"
       KARON_SERVICENOW_PASSWORD: "mock-servicenow-password"
+      KARON_DX_API_URL: "http://mock-integrations:9099/dx"
+      KARON_DX_API_TOKEN: "mock-dx-token"
+      KARON_OTLP_ENDPOINT: "http://mock-integrations:9099/otlp/v1/metrics"
+      KARON_OTLP_INTERVAL: "10s"
     command:
       - "--addr=:8443"
       - "--web-dir=/app/web"
