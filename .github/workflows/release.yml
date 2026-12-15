@@ -20,7 +20,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build static binaries
+      - name: Build static zero-CGO binaries (Linux, IBM Z s390x, IBM AIX, Windows, macOS)
         run: |
           mkdir -p dist
           VER="${GITHUB_REF_NAME#v}"
@@ -33,16 +33,41 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/karon-agent-windows-amd64.exe ./cmd/karon-agent
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/karon-agent-darwin-arm64 ./cmd/karon-agent
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/karon-server-linux-amd64 ./cmd/karon-server
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/karon-server-linux-arm64 ./cmd/karon-server
+
+      - name: Build native .deb and .rpm packages for karon-agent (amd64 & arm64)
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.1
+          for arch in amd64 arm64; do
+            KARON_VERSION="${VER}" NFPM_ARCH="${arch}" NFPM_BIN="dist/karon-agent-linux-${arch}" \
+              nfpm package -f deploy/packaging/nfpm.yaml -p deb -t "dist/karon-agent_${VER}_linux_${arch}.deb"
+            KARON_VERSION="${VER}" NFPM_ARCH="${arch}" NFPM_BIN="dist/karon-agent-linux-${arch}" \
+              nfpm package -f deploy/packaging/nfpm.yaml -p rpm -t "dist/karon-agent_${VER}_linux_${arch}.rpm"
+          done
+
+      - name: Generate CycloneDX 1.5 Release SBOM (dogfooding Syft)
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin v1.18.1
+          syft dir:. -o cyclonedx-json="dist/karon-${VER}.cdx.json"
+
+      - name: Generate SHA-256 checksums
+        run: |
           (cd dist && sha256sum karon-* > checksums.txt)
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v3
 
-      - name: Sign checksums with Sigstore Cosign (keyless)
+      - name: Sign checksums & SBOM with Sigstore Cosign (keyless)
         run: |
+          VER="${GITHUB_REF_NAME#v}"
           cosign sign-blob --yes \
             --bundle dist/checksums.txt.sigstore.json \
             dist/checksums.txt
+          cosign sign-blob --yes \
+            --bundle "dist/karon-${VER}.cdx.json.sigstore.json" \
+            "dist/karon-${VER}.cdx.json"
 
       - name: Publish GitHub Release
         env:

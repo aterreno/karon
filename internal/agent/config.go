@@ -15,6 +15,7 @@ type Config struct {
 	AgentID               string                 `yaml:"agent_id"`
 	ServerURL             string                 `yaml:"server_url"`
 	APIKey                string                 `yaml:"api_key"`
+	SpoolDir              string                 `yaml:"spool_dir,omitempty"` // Optional local disk spool directory for outage resilience (max 10 gzipped snapshots)
 	TLS                   TLSConfig              `yaml:"tls,omitempty"`
 	Interval              time.Duration          `yaml:"interval"`
 	App                   model.AppMeta          `yaml:"app"`
@@ -159,6 +160,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if v := os.Getenv("KARON_CRITICALITY"); v != "" {
 		cfg.App.Criticality = v
+	}
+	if v := strings.TrimSpace(os.Getenv("KARON_SPOOL_DIR")); v != "" {
+		cfg.SpoolDir = v
 	}
 	if v := strings.TrimSpace(os.Getenv("KARON_ZOSMF_URL")); v != "" {
 		zosApp := cfg.App

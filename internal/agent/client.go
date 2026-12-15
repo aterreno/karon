@@ -9,21 +9,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/aterreno/karon/internal/model"
 )
 
+const maxSpoolFiles = 10
+
 // Client submits collected snapshots to karon-server with gzip compression,
-// exponential backoff retries on transient errors, and optional enterprise CA / mTLS.
+// jittered exponential backoff retries on transient errors, optional bounded disk spooling,
+// and optional enterprise CA / mTLS.
 type Client struct {
 	serverURL    string
 	apiKey       string
+	spoolDir     string
 	httpClient   *http.Client
 	maxAttempts  int
 	retryBaseDur time.Duration
+}
+
+// SetSpoolDir enables optional bounded local disk spooling (max 10 gzipped snapshots)
+// so transient karon-server outages never lose discovery sweeps.
+func (c *Client) SetSpoolDir(dir string) {
+	c.spoolDir = strings.TrimSpace(dir)
 }
 
 func NewClient(serverURL, apiKey string) *Client {
@@ -78,7 +92,9 @@ func NewClientWithTLS(serverURL, apiKey string, tlsCfg TLSConfig) (*Client, erro
 	return c, nil
 }
 
-// Submit sends a Snapshot (gzip-compressed JSON) to POST /api/v1/snapshots with exponential backoff retries.
+// Submit sends a Snapshot (gzip-compressed JSON) to POST /api/v1/snapshots with jittered exponential backoff retries.
+// If SpoolDir is configured, failed transient submissions are spooled to disk (bounded FIFO) and automatically
+// flushed once karon-server recovers.
 func (c *Client) Submit(ctx context.Context, snap *model.Snapshot) error {
 	raw, err := json.Marshal(snap)
 	if err != nil {
@@ -95,6 +111,19 @@ func (c *Client) Submit(ctx context.Context, snap *model.Snapshot) error {
 	}
 	payload := buf.Bytes()
 
+	if err := c.postGzipPayload(ctx, payload); err != nil {
+		if c.spoolDir != "" {
+			_ = c.spoolPayload(payload)
+		}
+		return err
+	}
+	if c.spoolDir != "" {
+		c.FlushSpool(ctx)
+	}
+	return nil
+}
+
+func (c *Client) postGzipPayload(ctx context.Context, payload []byte) error {
 	attempts := c.maxAttempts
 	if attempts < 1 {
 		attempts = 1
@@ -135,7 +164,13 @@ func (c *Client) Submit(ctx context.Context, snap *model.Snapshot) error {
 		}
 
 		if attempt < attempts {
-			wait := baseDur << (attempt - 1)
+			baseWait := baseDur << (attempt - 1)
+			// ±25% jitter prevents fleet-wide synchronized retry storms after a server restart
+			jitterFactor := 0.75 + rand.Float64()*0.5
+			wait := time.Duration(float64(baseWait) * jitterFactor)
+			if wait < 10*time.Millisecond {
+				wait = 10 * time.Millisecond
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -144,6 +179,66 @@ func (c *Client) Submit(ctx context.Context, snap *model.Snapshot) error {
 		}
 	}
 	return lastErr
+}
+
+func (c *Client) spoolPayload(payload []byte) error {
+	if err := os.MkdirAll(c.spoolDir, 0o700); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("snap-%d.json.gz", time.Now().UTC().UnixNano())
+	dest := filepath.Join(c.spoolDir, name)
+	if err := os.WriteFile(dest, payload, 0o600); err != nil {
+		return err
+	}
+	// Enforce bounded disk queue (evict oldest beyond maxSpoolFiles)
+	entries, err := os.ReadDir(c.spoolDir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json.gz") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for len(names) > maxSpoolFiles {
+		_ = os.Remove(filepath.Join(c.spoolDir, names[0]))
+		names = names[1:]
+	}
+	return nil
+}
+
+// FlushSpool attempts to drain any previously spooled snapshots in FIFO order.
+func (c *Client) FlushSpool(ctx context.Context) int {
+	if c.spoolDir == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(c.spoolDir)
+	if err != nil {
+		return 0
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json.gz") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	flushed := 0
+	for _, name := range names {
+		full := filepath.Join(c.spoolDir, name)
+		data, err := os.ReadFile(full)
+		if err != nil {
+			continue
+		}
+		if err := c.postGzipPayload(ctx, data); err != nil {
+			break // Server unavailable again; keep remaining spooled items
+		}
+		_ = os.Remove(full)
+		flushed++
+	}
+	return flushed
 }
 
 // EvaluateSnapshotPolicy sends a candidate CI snapshot (e.g. from --scan-image) to

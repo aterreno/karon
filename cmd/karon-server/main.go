@@ -25,6 +25,15 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func main() {
 	defaultAddr := ":8080"
 	if p := os.Getenv("PORT"); p != "" {
@@ -64,6 +73,16 @@ func main() {
 		tlsClientCA       = flag.String("tls-client-ca", os.Getenv("KARON_TLS_CLIENT_CA"), "Optional CA certificate PEM path to verify agent mTLS client certificates")
 		mtlsRequireAgent  = flag.Bool("mtls-require-agent", os.Getenv("KARON_MTLS_REQUIRE_AGENT") == "true" || os.Getenv("KARON_MTLS_REQUIRE_AGENT") == "1", "Require a valid mTLS client certificate on agent ingest & CI gate endpoints")
 		mcpStdio          = flag.Bool("mcp-stdio", false, "Run read-only Model Context Protocol (MCP) JSON-RPC server over stdin/stdout and exit")
+		backupPath        = flag.String("backup", "", "Write a consistent SQLite hot backup (VACUUM INTO) to this path and exit")
+		oidcIssuer        = flag.String("oidc-issuer", os.Getenv("KARON_OIDC_ISSUER"), "Optional OIDC Discovery issuer URL (Google, Microsoft Entra ID, Okta, Keycloak)")
+		oidcProvider      = flag.String("oidc-provider", os.Getenv("KARON_OIDC_PROVIDER"), "Optional OIDC provider label override (google, entra, okta, oidc)")
+		oidcClientID      = flag.String("oidc-client-id", firstEnv("KARON_OIDC_CLIENT_ID", "KARON_GOOGLE_CLIENT_ID"), "Optional OIDC client ID")
+		oidcClientSecret  = flag.String("oidc-client-secret", firstEnv("KARON_OIDC_CLIENT_SECRET", "KARON_GOOGLE_CLIENT_SECRET"), "Optional OIDC client secret")
+		oidcRedirectURL   = flag.String("oidc-redirect-url", firstEnv("KARON_OIDC_REDIRECT_URL", "KARON_GOOGLE_REDIRECT_URL"), "Optional OIDC callback redirect URL")
+		oidcAllowedDom    = flag.String("oidc-allowed-domains", firstEnv("KARON_OIDC_ALLOWED_DOMAINS", "KARON_GOOGLE_ALLOWED_DOMAINS"), "Optional comma-separated allowed OIDC email domains")
+		otlpEndpoint      = flag.String("otlp-endpoint", os.Getenv("KARON_OTLP_ENDPOINT"), "Optional OpenTelemetry OTLP/HTTP endpoint (e.g. http://otel-collector:4318/v1/metrics)")
+		otlpHeaders       = flag.String("otlp-headers", os.Getenv("KARON_OTLP_HEADERS"), "Optional comma-separated OTLP HTTP headers (e.g. Authorization=Bearer xxx)")
+		otlpInterval      = flag.Duration("otlp-interval", envDuration("KARON_OTLP_INTERVAL", 60*time.Second), "OpenTelemetry OTLP metrics export interval")
 		digestInterval    = flag.Duration("digest-interval", envDuration("KARON_DIGEST_INTERVAL", 0), "Optional scheduled Slack executive digest interval (e.g. 168h for weekly; 0 disabled)")
 		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
 		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
@@ -103,6 +122,16 @@ func main() {
 		log.Fatalf("karon-server: %v", err)
 	}
 	defer store.Close()
+
+	if *backupPath != "" {
+		bCtx, bCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer bCancel()
+		if err := store.BackupSQLite(bCtx, *backupPath); err != nil {
+			log.Fatalf("karon-server --backup: %v", err)
+		}
+		log.Printf("[karon-server] consistent SQLite backup written to %s", *backupPath)
+		return
+	}
 
 	if *seedDemo {
 		ov, err := store.GetOverview(context.Background())
@@ -144,7 +173,7 @@ func main() {
 	})
 
 	var allowedDomains []string
-	if rawDom := os.Getenv("KARON_GOOGLE_ALLOWED_DOMAINS"); rawDom != "" {
+	if rawDom := *oidcAllowedDom; rawDom != "" {
 		for _, d := range strings.Split(rawDom, ",") {
 			if clean := strings.TrimSpace(d); clean != "" {
 				allowedDomains = append(allowedDomains, clean)
@@ -152,13 +181,17 @@ func main() {
 		}
 	}
 	authMgr := server.NewAuthManager(server.GoogleAuthConfig{
-		ClientID:       os.Getenv("KARON_GOOGLE_CLIENT_ID"),
-		ClientSecret:   os.Getenv("KARON_GOOGLE_CLIENT_SECRET"),
-		RedirectURL:    os.Getenv("KARON_GOOGLE_REDIRECT_URL"),
+		IssuerURL:      *oidcIssuer,
+		ProviderName:   *oidcProvider,
+		ClientID:       *oidcClientID,
+		ClientSecret:   *oidcClientSecret,
+		RedirectURL:    *oidcRedirectURL,
 		AllowedDomains: allowedDomains,
 		SessionSecret:  os.Getenv("KARON_SESSION_SECRET"),
 		DemoMode:       *seedDemo,
 	})
+
+	otlpExporter := server.NewOTLPExporter(*otlpEndpoint, *otlpHeaders)
 
 	tlsSettings := server.ServerTLSConfig{
 		CertFile:        *tlsCert,
@@ -186,6 +219,7 @@ func main() {
 		RequireAgentMTLS: tlsSettings.RequireAgentTLS,
 		TLSEnabled:       tlsSettings.Enabled(),
 		MTLSEnabled:      tlsSettings.MTLSEnabled(),
+		OTLPEnabled:      otlpExporter != nil,
 		ServiceNow: server.ServiceNowConfig{
 			InstanceURL: os.Getenv("KARON_SERVICENOW_INSTANCE"),
 			Username:    os.Getenv("KARON_SERVICENOW_USER"),
@@ -210,7 +244,7 @@ func main() {
 	// Warm up Anchore Grype vulnerability DB asynchronously on startup (if installed & enabled)
 	enricher.WarmupGrypeDB(ctx)
 
-	// Background periodic CVE + CISA KEV sync
+	// Background periodic CVE + CISA KEV sync (coordinated via PostgreSQL advisory lock in multi-replica HA)
 	if *cveSyncInterval > 0 {
 		go func() {
 			ticker := time.NewTicker(*cveSyncInterval)
@@ -220,9 +254,14 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDPeriodicCVESync)
+					if !ok {
+						continue
+					}
 					syncCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 					n, err := enricher.SyncAll(syncCtx)
 					cancel()
+					unlock()
 					if err != nil {
 						log.Printf("[karon-server] periodic CVE sync warning: %v", err)
 					} else {
@@ -243,9 +282,14 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDPeriodicPrune)
+					if !ok {
+						continue
+					}
 					pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 					res, err := store.PruneStaleData(pruneCtx, *hostTTL, *podTTL, *snapshotRetention)
 					cancel()
+					unlock()
 					if err != nil {
 						log.Printf("[karon-server] retention janitor warning: %v", err)
 					} else if res.PrunedHosts > 0 || res.PrunedSnapshots > 0 || res.PrunedApps > 0 {
@@ -267,13 +311,45 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDSlackDigest)
+					if !ok {
+						continue
+					}
 					dCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 					res, err := store.SendSlackDigest(dCtx, *webhookURL)
 					cancel()
+					unlock()
 					if err != nil {
 						log.Printf("[karon-server] scheduled Slack digest warning: %v", err)
 					} else {
 						log.Printf("[karon-server] scheduled Slack digest delivered: %s", res.DeliveryNote)
+					}
+				}
+			}
+		}()
+	}
+
+	// Optional OpenTelemetry OTLP/HTTP JSON metrics exporter (Datadog, Dynatrace, New Relic, Grafana Cloud, OTel Collector)
+	if otlpExporter != nil && *otlpInterval > 0 {
+		log.Printf("[karon-server] OpenTelemetry OTLP metrics export enabled -> %s (every %s)", otlpExporter.Endpoint, otlpInterval.String())
+		go func() {
+			ticker := time.NewTicker(*otlpInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					unlock, ok := store.TryAdvisoryLock(ctx, server.LockIDOTLPExport)
+					if !ok {
+						continue
+					}
+					oCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+					err := otlpExporter.PushOnce(oCtx, store)
+					cancel()
+					unlock()
+					if err != nil {
+						log.Printf("[karon-server] OTLP metrics export warning: %v", err)
 					}
 				}
 			}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 // ServerTLSConfig holds server-side TLS & mutual TLS (mTLS) file paths.
@@ -69,18 +70,25 @@ func BuildServerTLSConfig(cfg ServerTLSConfig) (*tls.Config, error) {
 // verifiedClientCertIdentity extracts the authenticated client certificate CommonName (or SAN)
 // if the incoming TLS connection presented a certificate verified against the configured ClientCAs.
 func verifiedClientCertIdentity(r *http.Request) (string, bool) {
+	id, _, ok := verifiedClientCertInfo(r)
+	return id, ok
+}
+
+// verifiedClientCertInfo extracts both the verified mTLS client identity and the leaf X.509 certificate's NotAfter expiry.
+func verifiedClientCertInfo(r *http.Request) (string, time.Time, bool) {
 	if r == nil || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
-		return "", false
+		return "", time.Time{}, false
 	}
 	leaf := r.TLS.PeerCertificates[0]
-	if cn := strings.TrimSpace(leaf.Subject.CommonName); cn != "" {
-		return cn, true
+	id := strings.TrimSpace(leaf.Subject.CommonName)
+	if id == "" && len(leaf.DNSNames) > 0 {
+		id = leaf.DNSNames[0]
 	}
-	if len(leaf.DNSNames) > 0 {
-		return leaf.DNSNames[0], true
+	if id == "" && len(leaf.URIs) > 0 {
+		id = leaf.URIs[0].String()
 	}
-	if len(leaf.URIs) > 0 {
-		return leaf.URIs[0].String(), true
+	if id == "" {
+		id = leaf.SerialNumber.String()
 	}
-	return leaf.SerialNumber.String(), true
+	return id, leaf.NotAfter.UTC(), true
 }

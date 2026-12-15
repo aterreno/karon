@@ -610,3 +610,39 @@ export interface MCPResponse {
   result?: Record<string, unknown>;
   error?: { code: number; message: string };
 }
+
+export interface AgentHealthView {
+  agent_id: string;
+  host_id: string;
+  hostname: string;
+  app_id: string;
+  agent_version: string;
+  platform: string;
+  os_name: string;
+  syft_available: boolean;
+  syft_version?: string;
+  last_duration_ms: number;
+  mtls_cn?: string;
+  mtls_cert_not_after?: string;
+  mtls_days_remaining?: number;
+  mtls_status: 'valid' | 'expiring_soon' | 'expired' | 'none' | string;
+  status: 'online' | 'stale' | 'offline' | string;
+  version_drift: boolean;
+  snapshot_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface AgentFleetSummary {
+  server_version: string;
+  total_agents: number;
+  online_agents: number;
+  stale_agents: number;
+  offline_agents: number;
+  mtls_authenticated: number;
+  mtls_expiring_soon: number;
+  mtls_expired: number;
+  version_drift_agents: number;
+  syft_enabled_agents: number;
+  agents: AgentHealthView[];
+}

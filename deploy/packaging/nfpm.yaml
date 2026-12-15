@@ -1,0 +1,30 @@
+# nFPM native Linux package specification (.deb and .rpm) for karon-agent
+# Used by .github/workflows/release.yml to publish official Debian/Ubuntu (.deb) & RHEL/Rocky/SLES (.rpm) packages.
+name: "karon-agent"
+arch: "${NFPM_ARCH}"
+platform: "linux"
+version: "${KARON_VERSION}"
+section: "admin"
+priority: "optional"
+maintainer: "Antonio Terreno <https://github.com/aterreno/karon>"
+description: |
+  Karon lightweight read-only runtime, served-folder, TLS certificate, and CycloneDX 1.5 SBOM discovery daemon.
+  Maps live running production workloads across bare metal, VMs, containers, and mainframes.
+vendor: "Karon Project"
+homepage: "https://github.com/aterreno/karon"
+license: "Apache-2.0"
+
+contents:
+  - src: "${NFPM_BIN}"
+    dst: /usr/local/bin/karon-agent
+    file_info:
+      mode: 0755
+  - src: configs/karon-agent.example.yaml
+    dst: /etc/karon/agent.yaml
+    type: config|noreplace
+    file_info:
+      mode: 0640
+  - src: deploy/systemd/karon-agent.service
+    dst: /usr/lib/systemd/system/karon-agent.service
+    file_info:
+      mode: 0644

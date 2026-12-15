@@ -261,6 +261,28 @@ func schemaStatements(dialect dbDialect) []string {
 			updated_at TEXT NOT NULL,
 			UNIQUE(cve_id, app_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS schema_migrations (
+			version INTEGER PRIMARY KEY,
+			name TEXT NOT NULL,
+			applied_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS agents (
+			agent_id TEXT PRIMARY KEY,
+			host_id TEXT NOT NULL DEFAULT '',
+			hostname TEXT NOT NULL DEFAULT '',
+			app_id TEXT NOT NULL DEFAULT '',
+			agent_version TEXT NOT NULL DEFAULT '',
+			platform TEXT NOT NULL DEFAULT '',
+			os_name TEXT NOT NULL DEFAULT '',
+			syft_available INTEGER NOT NULL DEFAULT 0,
+			syft_version TEXT NOT NULL DEFAULT '',
+			last_duration_ms INTEGER NOT NULL DEFAULT 0,
+			mtls_cn TEXT NOT NULL DEFAULT '',
+			mtls_cert_not_after TEXT NOT NULL DEFAULT '',
+			snapshot_count INTEGER NOT NULL DEFAULT 1,
+			first_seen_at TEXT NOT NULL,
+			last_seen_at TEXT NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(runtime, runtime_version)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(host_id)`,
@@ -280,5 +302,6 @@ func schemaStatements(dialect dbDialect) []string {
 		`CREATE INDEX IF NOT EXISTS idx_service_edges_source ON service_edges(source_app_id, source_host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_security_findings_app ON security_findings(app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_vex_cve_app ON vex_statements(cve_id, app_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_agents_last_seen ON agents(last_seen_at DESC)`,
 	}
 }

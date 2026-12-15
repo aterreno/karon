@@ -6,6 +6,36 @@ metadata:
   labels:
     {{- include "karon.labels" . | nindent 4 }}
     app.kubernetes.io/component: agent
+{{- if .Values.agent.rbac.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "karon.fullname" . }}-agent-pod-reader
+  labels:
+    {{- include "karon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "karon.fullname" . }}-agent-pod-reader
+  labels:
+    {{- include "karon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "karon.fullname" . }}-agent-pod-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "karon.fullname" . }}-agent
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -50,6 +80,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- if .Values.agent.spoolDir }}
+            - name: KARON_SPOOL_DIR
+              value: {{ .Values.agent.spoolDir | quote }}
+            {{- end }}
             {{- if .Values.agent.existingAuthSecret }}
             - name: KARON_API_KEY
               valueFrom:

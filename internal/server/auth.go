@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,8 +23,11 @@ const (
 	sessionDuration   = 24 * time.Hour
 )
 
-// GoogleAuthConfig enables optional Google OAuth2/OIDC SSO while preserving zero-login demo mode when unset.
+// GoogleAuthConfig enables optional OAuth2/OIDC SSO (Google Workspace, Microsoft Entra ID, Okta, Keycloak, Auth0)
+// while preserving zero-login demo mode when unset.
 type GoogleAuthConfig struct {
+	IssuerURL      string   // Optional OIDC issuer URL (e.g. https://login.microsoftonline.com/<tenant>/v2.0, https://acme.okta.com/oauth2/default); defaults to Google
+	ProviderName   string   // Optional display label (auto-inferred: google, entra, okta, oidc)
 	ClientID       string
 	ClientSecret   string
 	RedirectURL    string   // Optional explicit callback URL; auto-derived from request Host if empty
@@ -55,18 +60,43 @@ type AuthStatus struct {
 	IsDemoOverride bool         `json:"is_demo_override,omitempty"`
 }
 
-// AuthManager implements stateless HMAC-signed session cookies + Google OAuth2/OIDC authorization code flow.
+// AuthManager implements stateless HMAC-signed session cookies + provider-agnostic OAuth2/OIDC authorization code flow.
 type AuthManager struct {
 	cfg           GoogleAuthConfig
+	provider      string
 	secret        []byte
 	httpClient    *http.Client
+	mu            sync.RWMutex
+	discovered    bool
 	authURL       string
 	tokenURL      string
 	userInfoURL   string
 	allowedDomain map[string]bool
 }
 
+func inferOIDCProvider(issuer, explicit string) string {
+	if p := strings.ToLower(strings.TrimSpace(explicit)); p != "" {
+		return p
+	}
+	low := strings.ToLower(strings.TrimSpace(issuer))
+	switch {
+	case low == "" || strings.Contains(low, "accounts.google.com"):
+		return "google"
+	case strings.Contains(low, "microsoftonline.com") || strings.Contains(low, "sts.windows.net"):
+		return "entra"
+	case strings.Contains(low, "okta.com"):
+		return "okta"
+	case strings.Contains(low, "auth0.com"):
+		return "auth0"
+	case strings.Contains(low, "keycloak"):
+		return "keycloak"
+	default:
+		return "oidc"
+	}
+}
+
 func NewAuthManager(cfg GoogleAuthConfig) *AuthManager {
+	cfg.IssuerURL = strings.TrimRight(strings.TrimSpace(cfg.IssuerURL), "/")
 	cfg.ClientID = strings.TrimSpace(cfg.ClientID)
 	cfg.ClientSecret = strings.TrimSpace(cfg.ClientSecret)
 	cfg.RedirectURL = strings.TrimSpace(cfg.RedirectURL)
@@ -87,18 +117,77 @@ func NewAuthManager(cfg GoogleAuthConfig) *AuthManager {
 		}
 	}
 
-	return &AuthManager{
+	provider := inferOIDCProvider(cfg.IssuerURL, cfg.ProviderName)
+	am := &AuthManager{
 		cfg:           cfg,
+		provider:      provider,
 		secret:        secret,
 		httpClient:    &http.Client{Timeout: 10 * time.Second},
-		authURL:       "https://accounts.google.com/o/oauth2/v2/auth",
-		tokenURL:      "https://oauth2.googleapis.com/token",
-		userInfoURL:   "https://openidconnect.googleapis.com/v1/userinfo",
 		allowedDomain: allowed,
 	}
+	if cfg.IssuerURL == "" {
+		am.authURL = "https://accounts.google.com/o/oauth2/v2/auth"
+		am.tokenURL = "https://oauth2.googleapis.com/token"
+		am.userInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
+		am.discovered = true
+	}
+	return am
 }
 
-// Enabled reports whether Google SSO login is active. When false, Karon runs in open / demo mode.
+// ensureEndpoints resolves authorization/token/userinfo URLs via OIDC Discovery (<issuer>/.well-known/openid-configuration).
+func (a *AuthManager) ensureEndpoints(ctx context.Context) error {
+	a.mu.RLock()
+	if a.discovered && a.authURL != "" && a.tokenURL != "" {
+		a.mu.RUnlock()
+		return nil
+	}
+	a.mu.RUnlock()
+
+	if a.cfg.IssuerURL == "" {
+		return nil
+	}
+	wellKnown := a.cfg.IssuerURL + "/.well-known/openid-configuration"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("oidc discovery %s: %w", wellKnown, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("oidc discovery %s returned HTTP %d", wellKnown, resp.StatusCode)
+	}
+	var doc struct {
+		AuthEndpoint     string `json:"authorization_endpoint"`
+		TokenEndpoint    string `json:"token_endpoint"`
+		UserInfoEndpoint string `json:"userinfo_endpoint"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
+		return fmt.Errorf("decode oidc discovery: %w", err)
+	}
+	if doc.AuthEndpoint == "" || doc.TokenEndpoint == "" {
+		return fmt.Errorf("oidc discovery missing required endpoints")
+	}
+	a.mu.Lock()
+	a.authURL = doc.AuthEndpoint
+	a.tokenURL = doc.TokenEndpoint
+	a.userInfoURL = doc.UserInfoEndpoint
+	a.discovered = true
+	a.mu.Unlock()
+	return nil
+}
+
+// Provider returns the active OIDC provider identifier ("google", "entra", "okta", "oidc").
+func (a *AuthManager) Provider() string {
+	if a == nil {
+		return ""
+	}
+	return a.provider
+}
+
+// Enabled reports whether OIDC SSO login is active. When false, Karon runs in open / demo mode.
 func (a *AuthManager) Enabled() bool {
 	return a != nil && a.cfg.ClientID != "" && a.cfg.ClientSecret != ""
 }
@@ -113,13 +202,17 @@ func (a *AuthManager) Status(r *http.Request) AuthStatus {
 		}
 	}
 	user := a.CurrentUser(r)
+	loginPath := "/auth/google/login"
+	if a.provider != "google" {
+		loginPath = "/auth/oidc/login"
+	}
 	return AuthStatus{
 		SSOEnabled:    true,
-		Provider:      "google",
+		Provider:      a.provider,
 		DemoMode:      a.cfg.DemoMode,
 		Authenticated: user != nil,
 		User:          user,
-		LoginURL:      "/auth/google/login",
+		LoginURL:      loginPath,
 	}
 }
 
@@ -177,19 +270,31 @@ func (a *AuthManager) resolveRedirectURL(r *http.Request) string {
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
-	return fmt.Sprintf("%s://%s/auth/google/callback", scheme, r.Host)
+	callbackPath := "/auth/google/callback"
+	if a.provider != "google" || strings.HasPrefix(r.URL.Path, "/auth/oidc") {
+		callbackPath = "/auth/oidc/callback"
+	}
+	return fmt.Sprintf("%s://%s%s", scheme, r.Host, callbackPath)
 }
 
 func isSecureRequest(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// HandleGoogleLogin redirects the browser to Google's OAuth2 consent screen with a CSRF state cookie.
+// HandleGoogleLogin redirects the browser to the configured OIDC provider's consent screen with a CSRF state cookie.
 func (a *AuthManager) HandleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 	if !a.Enabled() {
 		http.Redirect(w, r, "/app", http.StatusFound)
 		return
 	}
+	if err := a.ensureEndpoints(r.Context()); err != nil {
+		writeError(w, http.StatusBadGateway, "oidc discovery failed: "+err.Error())
+		return
+	}
+	a.mu.RLock()
+	authEndpoint := a.authURL
+	a.mu.RUnlock()
+
 	stateBytes := make([]byte, 16)
 	_, _ = rand.Read(stateBytes)
 	state := hex.EncodeToString(stateBytes)
@@ -210,21 +315,32 @@ func (a *AuthManager) HandleGoogleLogin(w http.ResponseWriter, r *http.Request) 
 	q.Set("response_type", "code")
 	q.Set("scope", "openid email profile")
 	q.Set("state", state)
-	q.Set("prompt", "select_account")
-	if len(a.cfg.AllowedDomains) == 1 && strings.TrimSpace(a.cfg.AllowedDomains[0]) != "" {
-		q.Set("hd", strings.TrimSpace(a.cfg.AllowedDomains[0]))
+	if a.provider == "google" {
+		q.Set("prompt", "select_account")
+		if len(a.cfg.AllowedDomains) == 1 && strings.TrimSpace(a.cfg.AllowedDomains[0]) != "" {
+			q.Set("hd", strings.TrimSpace(a.cfg.AllowedDomains[0]))
+		}
 	}
 
-	http.Redirect(w, r, a.authURL+"?"+q.Encode(), http.StatusFound)
+	http.Redirect(w, r, authEndpoint+"?"+q.Encode(), http.StatusFound)
 }
 
 // HandleGoogleCallback validates CSRF state, exchanges the authorization code, verifies domain allow-list,
-// and mints a signed HttpOnly session cookie.
+// and mints a signed HttpOnly session cookie (works for Google Workspace, Microsoft Entra ID, Okta, Keycloak, Auth0).
 func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	if !a.Enabled() {
 		http.Redirect(w, r, "/app", http.StatusFound)
 		return
 	}
+	if err := a.ensureEndpoints(r.Context()); err != nil {
+		writeError(w, http.StatusBadGateway, "oidc discovery failed: "+err.Error())
+		return
+	}
+	a.mu.RLock()
+	tokenEndpoint := a.tokenURL
+	userInfoEndpoint := a.userInfoURL
+	a.mu.RUnlock()
+
 	stateCookie, err := r.Cookie(stateCookieName)
 	if err != nil || stateCookie.Value == "" || stateCookie.Value != r.URL.Query().Get("state") {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
@@ -247,7 +363,7 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 	form.Set("redirect_uri", a.resolveRedirectURL(r))
 	form.Set("grant_type", "authorization_code")
 
-	tokReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, a.tokenURL, strings.NewReader(form.Encode()))
+	tokReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "oauth request build failed")
 		return
@@ -255,24 +371,24 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tokResp, err := a.httpClient.Do(tokReq)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "google token exchange failed")
+		writeError(w, http.StatusBadGateway, "oidc token exchange failed")
 		return
 	}
 	defer tokResp.Body.Close()
 	if tokResp.StatusCode >= 300 {
-		writeError(w, http.StatusUnauthorized, "google token exchange rejected")
+		writeError(w, http.StatusUnauthorized, "oidc token exchange rejected")
 		return
 	}
 	var tokBody struct {
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.NewDecoder(io.LimitReader(tokResp.Body, 1<<20)).Decode(&tokBody); err != nil || tokBody.AccessToken == "" {
-		writeError(w, http.StatusUnauthorized, "invalid google token payload")
+		writeError(w, http.StatusUnauthorized, "invalid oidc token payload")
 		return
 	}
 
-	// 2. Fetch verified Google OIDC userinfo
-	uiReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, a.userInfoURL, nil)
+	// 2. Fetch verified OIDC userinfo
+	uiReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, userInfoEndpoint, nil)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "userinfo request build failed")
 		return
@@ -280,29 +396,36 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 	uiReq.Header.Set("Authorization", "Bearer "+tokBody.AccessToken)
 	uiResp, err := a.httpClient.Do(uiReq)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "google userinfo fetch failed")
+		writeError(w, http.StatusBadGateway, "oidc userinfo fetch failed")
 		return
 	}
 	defer uiResp.Body.Close()
 	if uiResp.StatusCode >= 300 {
-		writeError(w, http.StatusUnauthorized, "google userinfo rejected")
+		writeError(w, http.StatusUnauthorized, "oidc userinfo rejected")
 		return
 	}
 	var profile struct {
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
-		Name          string `json:"name"`
-		Picture       string `json:"picture"`
-		HD            string `json:"hd"`
+		Email             string `json:"email"`
+		PreferredUsername string `json:"preferred_username"`
+		UPN               string `json:"upn"`
+		EmailVerified     bool   `json:"email_verified"`
+		Name              string `json:"name"`
+		Picture           string `json:"picture"`
+		HD                string `json:"hd"`
 	}
-	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 1<<20)).Decode(&profile); err != nil || profile.Email == "" {
-		writeError(w, http.StatusUnauthorized, "incomplete google user profile")
+	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 1<<20)).Decode(&profile); err != nil {
+		writeError(w, http.StatusUnauthorized, "incomplete oidc user profile")
+		return
+	}
+	email := firstNonEmpty(strings.TrimSpace(profile.Email), strings.TrimSpace(profile.PreferredUsername), strings.TrimSpace(profile.UPN))
+	if email == "" || !strings.Contains(email, "@") {
+		writeError(w, http.StatusUnauthorized, "incomplete oidc user profile")
 		return
 	}
 
 	domain := strings.ToLower(profile.HD)
 	if domain == "" {
-		if _, dom, ok := strings.Cut(profile.Email, "@"); ok {
+		if _, dom, ok := strings.Cut(email, "@"); ok {
 			domain = strings.ToLower(dom)
 		}
 	}
@@ -312,8 +435,8 @@ func (a *AuthManager) HandleGoogleCallback(w http.ResponseWriter, r *http.Reques
 	}
 
 	user := SessionUser{
-		Email:   profile.Email,
-		Name:    firstNonEmpty(profile.Name, profile.Email),
+		Email:   email,
+		Name:    firstNonEmpty(profile.Name, email),
 		Picture: profile.Picture,
 		Domain:  domain,
 		Exp:     time.Now().UTC().Add(sessionDuration).Unix(),

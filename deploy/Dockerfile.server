@@ -25,24 +25,34 @@ RUN VER="${KARON_VERSION:-$(cat /tmp/VERSION | tr -d '[:space:]')}" && \
       -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
       -o /out/karon-server ./cmd/karon-server
 
-FROM anchore/grype:latest AS grype
+FROM anchore/grype:v0.122.1 AS grype
 
-FROM alpine:3.21
+FROM alpine:3.22
 LABEL org.opencontainers.image.title="karon-server" \
       org.opencontainers.image.description="Central runtime landscape inventory, EOL radar, and OSV.dev + Grype CVE server" \
       org.opencontainers.image.source="https://github.com/aterreno/karon" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-RUN apk add --no-cache ca-certificates tzdata && mkdir -p /data
+RUN apk add --no-cache ca-certificates tzdata && \
+    addgroup -g 10001 -S karon && \
+    adduser -u 10001 -S -G karon -H -s /sbin/nologin karon && \
+    mkdir -p /data/grype-db /app /var/log/karon && \
+    chown -R 10001:10001 /data /app /var/log/karon
 WORKDIR /app
 COPY --from=grype /grype /usr/local/bin/grype
 COPY --from=go-builder /out/karon-server /usr/local/bin/karon-server
 COPY --from=web-builder /web/dist /app/web
+RUN chown -R 10001:10001 /app/web
 
 ENV KARON_DB=/data/karon.db
 ENV GRYPE_DB_CACHE_DIR=/data/grype-db
 EXPOSE 8080
 VOLUME ["/data"]
+
+USER 10001:10001
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:${PORT:-8080}/healthz || exit 1
 
 ENTRYPOINT ["/usr/local/bin/karon-server"]
 CMD ["--web-dir=/app/web"]

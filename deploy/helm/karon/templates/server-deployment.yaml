@@ -24,10 +24,15 @@ spec:
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
+      securityContext:
+        fsGroup: 10001
+        runAsNonRoot: true
       containers:
         - name: karon-server
           image: "{{ .Values.server.image.repository }}:{{ .Values.server.image.tag }}"
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.server.securityContext | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
@@ -59,6 +64,22 @@ spec:
               value: {{ .Values.server.retention.hostTTL | quote }}
             - name: KARON_SNAPSHOT_RETENTION
               value: {{ .Values.server.retention.snapshotRetention | quote }}
+            {{- if and .Values.server.tls.enabled .Values.server.tls.existingSecret }}
+            - name: KARON_TLS_CERT
+              value: "/etc/karon/tls/{{ .Values.server.tls.certKey }}"
+            - name: KARON_TLS_KEY
+              value: "/etc/karon/tls/{{ .Values.server.tls.keyKey }}"
+            {{- if .Values.server.tls.clientCaKey }}
+            - name: KARON_TLS_CLIENT_CA
+              value: "/etc/karon/tls/{{ .Values.server.tls.clientCaKey }}"
+            {{- end }}
+            - name: KARON_MTLS_REQUIRE_AGENT
+              value: {{ .Values.server.tls.requireAgentMtls | quote }}
+            {{- end }}
+            {{- if .Values.server.auditLog.enabled }}
+            - name: KARON_AUDIT_LOG
+              value: {{ .Values.server.auditLog.path | quote }}
+            {{- end }}
             {{- if .Values.server.auth.existingSecret }}
             - name: KARON_API_KEY
               valueFrom:
@@ -73,7 +94,39 @@ spec:
                   key: {{ .Values.server.auth.readApiKeySecretKey }}
                   optional: true
             {{- end }}
-            {{- if and .Values.server.auth.google.enabled .Values.server.auth.google.existingSecret }}
+            {{- if and .Values.server.auth.oidc.enabled .Values.server.auth.oidc.existingSecret }}
+            {{- if .Values.server.auth.oidc.issuer }}
+            - name: KARON_OIDC_ISSUER
+              value: {{ .Values.server.auth.oidc.issuer | quote }}
+            {{- end }}
+            {{- if .Values.server.auth.oidc.provider }}
+            - name: KARON_OIDC_PROVIDER
+              value: {{ .Values.server.auth.oidc.provider | quote }}
+            {{- end }}
+            - name: KARON_OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.oidc.existingSecret }}
+                  key: {{ .Values.server.auth.oidc.clientIdKey }}
+            - name: KARON_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.oidc.existingSecret }}
+                  key: {{ .Values.server.auth.oidc.clientSecretKey }}
+            - name: KARON_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.auth.oidc.existingSecret }}
+                  key: {{ .Values.server.auth.oidc.sessionSecretKey }}
+            {{- if .Values.server.auth.oidc.redirectUrl }}
+            - name: KARON_OIDC_REDIRECT_URL
+              value: {{ .Values.server.auth.oidc.redirectUrl | quote }}
+            {{- end }}
+            {{- if .Values.server.auth.oidc.allowedDomains }}
+            - name: KARON_OIDC_ALLOWED_DOMAINS
+              value: {{ .Values.server.auth.oidc.allowedDomains | quote }}
+            {{- end }}
+            {{- else if and .Values.server.auth.google.enabled .Values.server.auth.google.existingSecret }}
             - name: KARON_GOOGLE_CLIENT_ID
               valueFrom:
                 secretKeyRef:
@@ -105,6 +158,20 @@ spec:
                   name: {{ .Values.server.alerts.existingSecret }}
                   key: {{ .Values.server.alerts.webhookUrlKey }}
             {{- end }}
+            {{- if .Values.server.otlp.endpoint }}
+            - name: KARON_OTLP_ENDPOINT
+              value: {{ .Values.server.otlp.endpoint | quote }}
+            - name: KARON_OTLP_INTERVAL
+              value: {{ .Values.server.otlp.interval | quote }}
+            {{- if .Values.server.otlp.existingSecret }}
+            - name: KARON_OTLP_HEADERS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.server.otlp.existingSecret }}
+                  key: {{ .Values.server.otlp.headersKey }}
+                  optional: true
+            {{- end }}
+            {{- end }}
             {{- if .Values.server.llm.provider }}
             - name: KARON_LLM_PROVIDER
               value: {{ .Values.server.llm.provider | quote }}
@@ -128,12 +195,14 @@ spec:
             httpGet:
               path: /healthz
               port: http
+              scheme: {{ if .Values.server.tls.enabled }}HTTPS{{ else }}HTTP{{ end }}
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
               path: /healthz
               port: http
+              scheme: {{ if .Values.server.tls.enabled }}HTTPS{{ else }}HTTP{{ end }}
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
@@ -141,6 +210,15 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if and .Values.server.tls.enabled .Values.server.tls.existingSecret }}
+            - name: tls-certs
+              mountPath: /etc/karon/tls
+              readOnly: true
+            {{- end }}
+            {{- if .Values.server.auditLog.enabled }}
+            - name: audit-logs
+              mountPath: /var/log/karon
+            {{- end }}
       volumes:
         - name: data
           {{- if eq .Values.server.storage.type "sqlite" }}
@@ -149,4 +227,13 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if and .Values.server.tls.enabled .Values.server.tls.existingSecret }}
+        - name: tls-certs
+          secret:
+            secretName: {{ .Values.server.tls.existingSecret }}
+        {{- end }}
+        {{- if .Values.server.auditLog.enabled }}
+        - name: audit-logs
+          emptyDir: {}
+        {{- end }}
 {{- end }}

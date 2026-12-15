@@ -1156,9 +1156,17 @@ func SeedDemoData(ctx context.Context, store *Store) error {
 	}
 
 	for i := range snapshots {
-		if _, err := store.IngestSnapshot(ctx, &snapshots[i]); err != nil {
+		appID, err := store.IngestSnapshot(ctx, &snapshots[i])
+		if err != nil {
 			return err
 		}
+		mtlsCN := snapshots[i].AgentID
+		certExp := now.Add(240 * 24 * time.Hour)
+		if i == 2 {
+			// Showcase expiring-soon mTLS client certificate warning in the demo Agents Health view
+			certExp = now.Add(12 * 24 * time.Hour)
+		}
+		_ = store.RecordAgentHeartbeat(ctx, &snapshots[i], appID, mtlsCN, certExp)
 	}
 
 	// Pre-populate well-known real-world CVEs for the seeded packages (OSV.dev / Grype live sync enriches further!)

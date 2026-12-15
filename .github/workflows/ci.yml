@@ -37,21 +37,76 @@ jobs:
       - name: Build binaries
         run: make build-go
 
-      - name: Lint Kubernetes Helm chart
+      - name: Lint Kubernetes Helm chart (SQLite + Postgres HA + mTLS + OIDC + OTLP)
         run: |
           helm lint deploy/helm/karon
           helm template karon deploy/helm/karon > /dev/null
           helm template karon deploy/helm/karon \
+            --set server.replicas=2 \
             --set server.storage.type=postgres \
-            --set server.storage.postgresDsn=postgres://karon:pass@pg:5432/karon \
-            --set server.auth.google.enabled=true \
-            --set server.auth.google.existingSecret=karon-google-sso > /dev/null
+            --set server.storage.existingSecret=pg-secret \
+            --set server.tls.enabled=true \
+            --set server.tls.existingSecret=karon-tls \
+            --set server.tls.requireAgentMtls=true \
+            --set server.auditLog.enabled=true \
+            --set server.auth.oidc.enabled=true \
+            --set server.auth.oidc.issuer=https://login.microsoftonline.com/tenant/v2.0 \
+            --set server.auth.oidc.existingSecret=karon-oidc \
+            --set server.otlp.endpoint=http://otel-collector:4318 \
+            --set server.podDisruptionBudget.enabled=true \
+            --set server.serviceMonitor.enabled=true > /dev/null
 
       - name: Local multi-runtime E2E suite
         run: ./scripts/e2e-local.sh
 
+      - name: Real Chromium Browser E2E (Playwright against live karon-server)
+        run: |
+          ./bin/karon-server --addr=127.0.0.1:18080 --db=/tmp/karon-pw-e2e.db --web-dir=web/dist --seed-demo --enable-grype=false &
+          SRV_PID=$!
+          trap "kill $SRV_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          mkdir -p /tmp/karon-pw && npm --prefix /tmp/karon-pw install --no-save playwright@1.51.1
+          /tmp/karon-pw/node_modules/.bin/playwright install chromium --only-shell
+          NODE_PATH=/tmp/karon-pw/node_modules KARON_E2E_URL=http://127.0.0.1:18080 node web/e2e/run-playwright.cjs
+
+  mock-prod-smoke:
+    name: Docker Compose Mock-Prod Smoke (Postgres 16 + mTLS + Grype)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Boot core mock-prod stack (Postgres 16 + PKI + mTLS + Grype + live workloads)
+        run: |
+          docker compose -f testenv/mock-prod/docker-compose.yml up -d --build \
+            pki-init karon-db mock-integrations karon-server karon-ui-proxy \
+            prod-postgres prod-redis prod-checkout-node agent-checkout \
+            prod-erp-legacy agent-erp prod-portal-edge agent-portal \
+            prod-legacy-posix
+
+      - name: Verify Postgres 16 + strict mTLS + live CVE/KEV + Agent mTLS Expiry Radar
+        run: |
+          for i in $(seq 1 45); do
+            APPS="$(curl -fsS http://127.0.0.1:8080/api/v1/apps 2>/dev/null | node -e 'try{console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).length)}catch{console.log(0)}' || echo 0)"
+            if [ "$APPS" -ge 4 ]; then break; fi
+            sleep 2
+          done
+          CODE="$(curl -k -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' https://127.0.0.1:8443/api/v1/snapshots)"
+          test "$CODE" = "401"
+          curl -fsS http://127.0.0.1:8080/api/v1/agents | node -e '
+            const f = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (f.total_agents < 4 || f.mtls_authenticated < 4 || f.mtls_expiring_soon < 1) {
+              console.error("FAIL: unexpected fleet:", f);
+              process.exit(1);
+            }
+            console.log("PASS: Mock-prod smoke verified Postgres + strict mTLS +", f.total_agents, "live agents (", f.mtls_expiring_soon, "expiring cert detected)!");
+          '
+          docker compose -f testenv/mock-prod/docker-compose.yml down -v
+
   test-windows-agent:
-    name: Windows Server Agent (IIS / .NET / NuGet)
+    name: Windows Server Agent (IIS / .NET / NuGet / WinService)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,7 +131,7 @@ jobs:
 
   deploy-render-demo:
     name: Trigger Render Demo Deploy
-    needs: [test-and-e2e, test-windows-agent]
+    needs: [test-and-e2e, mock-prod-smoke, test-windows-agent]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
@@ -86,8 +141,6 @@ jobs:
         run: |
           if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
             echo "RENDER_DEPLOY_HOOK_URL secret not set — skipping Render deploy trigger."
-            echo "To enable automatic post-CI force deploys on Render, run:"
-            echo "  gh secret set RENDER_DEPLOY_HOOK_URL --body 'https://api.render.com/deploy/srv-...?key=...'"
             exit 0
           fi
           curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"

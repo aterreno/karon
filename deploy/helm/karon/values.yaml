@@ -1,6 +1,7 @@
-# Karon Enterprise Helm Chart Values
-# Supports zero-config SQLite (single replica) or external PostgreSQL (multi-replica HA),
-# optional Google Workspace OIDC SSO, optional AI Modernization LLM provider, and read-only hostPID DaemonSet.
+# Karon Enterprise Helm Chart Values (v1.0.0 GA)
+# Supports zero-config SQLite (single replica) or external PostgreSQL (multi-replica HA with advisory locks),
+# TLS/mTLS agent authentication, provider-agnostic OIDC SSO (Google, Entra ID, Okta, Keycloak),
+# OpenTelemetry OTLP metrics export, SHA-256 SIEM audit log, and zero-config K8s pod auto-attribution DaemonSet.
 
 server:
   enabled: true
@@ -12,6 +13,14 @@ server:
   service:
     type: ClusterIP
     port: 8080
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
   enableGrype: true
   seedDemo: false
   retention:
@@ -19,7 +28,7 @@ server:
     hostTTL: "72h"
     snapshotRetention: "168h"
   storage:
-    # "sqlite" (uses PVC) or "postgres" (multi-replica HA via external Postgres DSN / Secret)
+    # "sqlite" (uses PVC) or "postgres" (multi-replica HA via external Postgres DSN / Secret + pg_try_advisory_lock)
     type: sqlite
     sqlitePath: /data/karon.db
     pvcSize: 5Gi
@@ -28,12 +37,35 @@ server:
     postgresDsn: ""
     existingSecret: ""
     existingSecretDsnKey: "postgres-dsn"
+  tls:
+    # Optional native HTTPS & strict agent mTLS (mount Secret containing tls.crt, tls.key, and optional ca.crt)
+    enabled: false
+    existingSecret: ""
+    certKey: "tls.crt"
+    keyKey: "tls.key"
+    clientCaKey: "ca.crt"
+    requireAgentMtls: false
+  auditLog:
+    # Optional append-only SHA-256 hash-chained SIEM JSONL audit log
+    enabled: false
+    path: /var/log/karon/audit.jsonl
   auth:
     # Optional constant-time Bearer token Secrets (set existingSecret to avoid plaintext values)
     existingSecret: ""
     apiKeySecretKey: "api-key"
     readApiKeySecretKey: "read-api-key"
-    # Optional Google Workspace OIDC SSO (when unset, Demo/Open Read or Bearer auth applies)
+    # Optional provider-agnostic OIDC SSO (Google Workspace, Microsoft Entra ID, Okta, Keycloak, Auth0)
+    oidc:
+      enabled: false
+      issuer: ""
+      provider: ""
+      existingSecret: ""
+      clientIdKey: "oidc-client-id"
+      clientSecretKey: "oidc-client-secret"
+      sessionSecretKey: "session-secret"
+      redirectUrl: ""
+      allowedDomains: ""
+    # Legacy alias for Google Workspace OIDC SSO (fully supported for backward compatibility)
     google:
       enabled: false
       existingSecret: ""
@@ -46,6 +78,12 @@ server:
     # Optional Slack / MS Teams / generic JSON webhook Secret
     existingSecret: ""
     webhookUrlKey: "webhook-url"
+  otlp:
+    # Optional OpenTelemetry OTLP/HTTP JSON metrics export (Datadog, Dynatrace, New Relic, Grafana Cloud, OTel Collector)
+    endpoint: ""
+    interval: "60s"
+    existingSecret: ""
+    headersKey: "otlp-headers"
   llm:
     # Optional AI Modernization narrative provider: gemini | openai | ollama
     provider: ""
@@ -53,6 +91,13 @@ server:
     endpoint: ""
     existingSecret: ""
     apiKeyKey: "llm-api-key"
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+  serviceMonitor:
+    enabled: false
+    interval: "30s"
+    labels: {}
   resources:
     requests:
       cpu: 100m
@@ -67,9 +112,13 @@ agent:
     repository: ghcr.io/aterreno/karon-agent
     tag: "latest"
     pullPolicy: IfNotPresent
+  # Zero-config Kubernetes Pod/Namespace/Image auto-attribution via minimal read-only ClusterRole (pods: get, list)
+  rbac:
+    create: true
   # Override to point DaemonSet at a central Karon server outside this cluster
   serverUrl: ""
   interval: "120s"
+  spoolDir: "/tmp/karon-spool"
   appName: "k8s-cluster-node"
   env: "prod"
   team: "platform-infra"

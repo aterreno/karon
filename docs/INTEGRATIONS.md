@@ -255,3 +255,36 @@ Block merges or deployments introducing CISA KEVs, high-risk copyleft licenses (
       --app="order-api" --env="prod" --policy-fail-on=high
 ```
 Exits `0` on `PASS` and `2` on `FAIL` with a JSON violation report to stdout.
+
+---
+
+## 10. OpenTelemetry (OTLP/HTTP Metrics — Datadog, Dynatrace, New Relic, Grafana Cloud)
+
+Stream live Karon KPIs (`karon.apps.total`, `karon.vulnerabilities.critical`, `karon.vulnerabilities.kev`, `karon.eol.processes`, `karon.attack_paths.total`, `karon.agents.online`, `karon.agents.mtls_expiring`) directly to any OTLP/HTTP Collector without installing extra SDKs:
+
+```bash
+./bin/karon-server --addr=:8443 --db="$KARON_DB" \
+  --otlp-endpoint="https://otlp-gateway-prod-eu-west-0.grafana.net/otlp/v1/metrics" \
+  --otlp-headers="Authorization=Basic ${GRAFANA_OTLP_TOKEN}" \
+  --otlp-interval=60s
+```
+
+---
+
+## 11. Enterprise OIDC SSO (Google Workspace, Microsoft Entra ID, Okta, Keycloak)
+
+Karon supports standard OpenID Connect Discovery (`/.well-known/openid-configuration`) for zero-friction corporate SSO:
+
+```bash
+# Microsoft Entra ID (Azure AD)
+export KARON_OIDC_ISSUER="https://login.microsoftonline.com/<TENANT_ID>/v2.0"
+export KARON_OIDC_CLIENT_ID="<APP_CLIENT_ID>"
+export KARON_OIDC_CLIENT_SECRET="<APP_CLIENT_SECRET>"
+export KARON_OIDC_ALLOWED_DOMAINS="your-org.com"
+export KARON_SESSION_SECRET="$(openssl rand -hex 32)"
+
+# Okta (same variables — just swap the issuer URL)
+export KARON_OIDC_ISSUER="https://your-org.okta.com/oauth2/default"
+```
+
+Register callback URL `https://<your-karon-host>/auth/oidc/callback` (or `/auth/google/callback` for Google Workspace). Combine with `--rbac-file` for per-team RBAC isolation.

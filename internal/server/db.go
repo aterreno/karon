@@ -154,6 +154,7 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_score REAL NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_percentile REAL NOT NULL DEFAULT 0`)
 	}
+	s.recordSchemaMigration(context.Background())
 	return nil
 }
 

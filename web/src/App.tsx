@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Award,
@@ -39,27 +39,29 @@ import type {
   SyncStatus,
   VulnerabilitySummary,
 } from './types';
-import { LandingPage } from './components/LandingPage';
-import { DocsPage } from './components/DocsPage';
 import { OverviewPage } from './components/OverviewPage';
-import { AppsPage } from './components/AppsPage';
-import { AppDetailPage } from './components/AppDetailPage';
-import { RuntimesPage } from './components/RuntimesPage';
-import { LegacyRadarPage } from './components/LegacyRadarPage';
-import { LandscapeMapPage } from './components/LandscapeMapPage';
-import { VulnerabilitiesPage } from './components/VulnerabilitiesPage';
-import { ComponentsPage } from './components/ComponentsPage';
-import { HostsPage } from './components/HostsPage';
-import { ChangesPage } from './components/ChangesPage';
-import { CompliancePage } from './components/CompliancePage';
-import { ScorecardsPage } from './components/ScorecardsPage';
-import { PoliciesPage } from './components/PoliciesPage';
-import { LicensesPage } from './components/LicensesPage';
-import { PosturePage } from './components/PosturePage';
-import { IntegrationsPage } from './components/IntegrationsPage';
 import { CommandPalette } from './components/CommandPalette';
 import { OnboardModal } from './components/OnboardModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+
+// Route-level & tab-level code splitting keeps initial JS chunk lean (<250 KB gzipped)
+const LandingPage = lazy(() => import('./components/LandingPage').then((m) => ({ default: m.LandingPage })));
+const DocsPage = lazy(() => import('./components/DocsPage').then((m) => ({ default: m.DocsPage })));
+const AppsPage = lazy(() => import('./components/AppsPage').then((m) => ({ default: m.AppsPage })));
+const AppDetailPage = lazy(() => import('./components/AppDetailPage').then((m) => ({ default: m.AppDetailPage })));
+const RuntimesPage = lazy(() => import('./components/RuntimesPage').then((m) => ({ default: m.RuntimesPage })));
+const LegacyRadarPage = lazy(() => import('./components/LegacyRadarPage').then((m) => ({ default: m.LegacyRadarPage })));
+const LandscapeMapPage = lazy(() => import('./components/LandscapeMapPage').then((m) => ({ default: m.LandscapeMapPage })));
+const VulnerabilitiesPage = lazy(() => import('./components/VulnerabilitiesPage').then((m) => ({ default: m.VulnerabilitiesPage })));
+const ComponentsPage = lazy(() => import('./components/ComponentsPage').then((m) => ({ default: m.ComponentsPage })));
+const HostsPage = lazy(() => import('./components/HostsPage').then((m) => ({ default: m.HostsPage })));
+const ChangesPage = lazy(() => import('./components/ChangesPage').then((m) => ({ default: m.ChangesPage })));
+const CompliancePage = lazy(() => import('./components/CompliancePage').then((m) => ({ default: m.CompliancePage })));
+const ScorecardsPage = lazy(() => import('./components/ScorecardsPage').then((m) => ({ default: m.ScorecardsPage })));
+const PoliciesPage = lazy(() => import('./components/PoliciesPage').then((m) => ({ default: m.PoliciesPage })));
+const LicensesPage = lazy(() => import('./components/LicensesPage').then((m) => ({ default: m.LicensesPage })));
+const PosturePage = lazy(() => import('./components/PosturePage').then((m) => ({ default: m.PosturePage })));
+const IntegrationsPage = lazy(() => import('./components/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })));
 import {
   buildExternalDemoUrl,
   IS_STATIC_SITE,
@@ -242,26 +244,56 @@ export default function App() {
 
   const appVersion = (
     overview?.server_version ||
-    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '0.9.0')
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '1.0.0')
   ).replace(/^v/, '');
 
+  const pageFallback = (
+    <div className="flex min-h-[240px] items-center justify-center gap-2 text-xs text-slate-400">
+      <RefreshCw className="h-4 w-4 animate-spin text-indigo-400" />
+      <span>Loading view...</span>
+    </div>
+  );
+
   if (view.kind === 'home') {
-    return <LandingPage overview={overview} onLaunchDemo={launchDemo} onOpenDocs={openDocs} />;
+    return (
+      <Suspense fallback={pageFallback}>
+        <LandingPage overview={overview} onLaunchDemo={launchDemo} onOpenDocs={openDocs} />
+      </Suspense>
+    );
   }
 
   if (view.kind === 'docs') {
     return (
-      <DocsPage
-        slug={view.slug}
-        version={appVersion}
-        onSelectGuide={openDocs}
-        onGoHome={goHome}
-        onLaunchDemo={launchDemo}
-      />
+      <Suspense fallback={pageFallback}>
+        <DocsPage
+          slug={view.slug}
+          version={appVersion}
+          onSelectGuide={openDocs}
+          onGoHome={goHome}
+          onLaunchDemo={launchDemo}
+        />
+      </Suspense>
     );
   }
 
   if (authStatus?.sso_enabled && !authStatus.authenticated) {
+    const providerLabels: Record<string, string> = {
+      google: 'Google Workspace',
+      entra: 'Microsoft Entra ID',
+      okta: 'Okta',
+      keycloak: 'Keycloak',
+      auth0: 'Auth0',
+    };
+    const providerButtonLabels: Record<string, string> = {
+      google: 'Google',
+      entra: 'Microsoft Entra ID',
+      okta: 'Okta',
+      keycloak: 'Keycloak',
+      auth0: 'Auth0',
+    };
+    const providerKey = authStatus.provider || 'google';
+    const providerName = providerLabels[providerKey] || 'Enterprise OIDC';
+    const buttonName = providerButtonLabels[providerKey] || providerName;
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 px-6 text-slate-100">
         <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-8 shadow-2xl">
@@ -277,19 +309,19 @@ export default function App() {
 
           <div className="mt-6 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-4 text-xs text-slate-300">
             <div className="flex items-center gap-2 font-semibold text-indigo-200">
-              <Lock className="h-3.5 w-3.5 text-indigo-400" /> Google Workspace SSO Required
+              <Lock className="h-3.5 w-3.5 text-indigo-400" /> {providerName} SSO Required
             </div>
             <p className="mt-1.5 leading-relaxed text-slate-400">
-              Sign in with your authorized Google account to inspect production runtimes, SBOMs, drift history, and
-              compliance audit packs.
+              Sign in with your authorized {providerName} identity to inspect production runtimes, SBOMs, drift history,
+              and compliance audit packs.
             </p>
           </div>
 
           <a
-            href={authStatus.login_url || '/auth/google/login'}
+            href={authStatus.login_url || '/auth/oidc/login'}
             className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-500"
           >
-            Sign in with Google
+            Sign in with {buttonName}
           </a>
 
           <button
@@ -588,45 +620,47 @@ export default function App() {
               />
             )}
 
-            {tab === 'scorecards' && <ScorecardsPage />}
+            <Suspense fallback={pageFallback}>
+              {tab === 'scorecards' && <ScorecardsPage />}
 
-            {tab === 'policies' && <PoliciesPage onSelectApp={openApp} />}
+              {tab === 'policies' && <PoliciesPage onSelectApp={openApp} />}
 
-            {tab === 'posture' && <PosturePage onSelectApp={openApp} />}
+              {tab === 'posture' && <PosturePage onSelectApp={openApp} />}
 
-            {tab === 'licenses' && <LicensesPage onSelectApp={openApp} />}
+              {tab === 'licenses' && <LicensesPage onSelectApp={openApp} />}
 
-            {tab === 'integrations' && <IntegrationsPage />}
+              {tab === 'integrations' && <IntegrationsPage />}
 
-            {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
+              {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
 
-            {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
+              {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
 
-            {tab === 'changes' && <ChangesPage events={changes} onSelectApp={openApp} />}
+              {tab === 'changes' && <ChangesPage events={changes} onSelectApp={openApp} />}
 
-            {tab === 'compliance' && <CompliancePage />}
+              {tab === 'compliance' && <CompliancePage />}
 
-            {tab === 'apps' &&
-              (selectedAppId ? (
-                <AppDetailPage appId={selectedAppId} onBack={() => setSelectedAppId(null)} />
-              ) : (
-                <AppsPage apps={apps} onSelectApp={openApp} />
-              ))}
+              {tab === 'apps' &&
+                (selectedAppId ? (
+                  <AppDetailPage appId={selectedAppId} onBack={() => setSelectedAppId(null)} />
+                ) : (
+                  <AppsPage apps={apps} onSelectApp={openApp} />
+                ))}
 
-            {tab === 'runtimes' && <RuntimesPage rows={runtimes} onSelectApp={openApp} />}
+              {tab === 'runtimes' && <RuntimesPage rows={runtimes} onSelectApp={openApp} />}
 
-            {tab === 'vulnerabilities' && (
-              <VulnerabilitiesPage
-                vulns={vulns}
-                onSelectApp={openApp}
-                canWriteVEX={authStatus?.can_write_vex ?? true}
-                onVEXUpdated={loadAll}
-              />
-            )}
+              {tab === 'vulnerabilities' && (
+                <VulnerabilitiesPage
+                  vulns={vulns}
+                  onSelectApp={openApp}
+                  canWriteVEX={authStatus?.can_write_vex ?? true}
+                  onVEXUpdated={loadAll}
+                />
+              )}
 
-            {tab === 'components' && <ComponentsPage onSelectApp={openApp} />}
+              {tab === 'components' && <ComponentsPage onSelectApp={openApp} />}
 
-            {tab === 'hosts' && <HostsPage hosts={hosts} />}
+              {tab === 'hosts' && <HostsPage hosts={hosts} />}
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>

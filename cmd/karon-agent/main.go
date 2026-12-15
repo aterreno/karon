@@ -140,13 +140,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("karon-agent: tls setup error: %v", err)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	if cfg.SpoolDir != "" {
+		client.SetSpoolDir(cfg.SpoolDir)
+	}
 
 	// Pre-Deploy CI Image Policy Gate mode (--scan-image)
 	if *scanImage != "" {
-		snap, err := agent.ScanContainerImage(ctx, *scanImage, cfg, agentVersion)
+		ciCtx, ciStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer ciStop()
+		snap, err := agent.ScanContainerImage(ciCtx, *scanImage, cfg, agentVersion)
 		if err != nil {
 			log.Fatalf("karon-agent --scan-image: %v", err)
 		}
@@ -156,7 +158,7 @@ func main() {
 			_ = enc.Encode(snap)
 			return
 		}
-		passed, reportBytes, err := client.EvaluateSnapshotPolicy(ctx, snap, *policyFailOn)
+		passed, reportBytes, err := client.EvaluateSnapshotPolicy(ciCtx, snap, *policyFailOn)
 		if err != nil {
 			log.Fatalf("karon-agent policy gate error: %v", err)
 		}
@@ -167,148 +169,159 @@ func main() {
 		return
 	}
 
-	submitOrPrint := func(snap *model.Snapshot) {
-		if *dryRun {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			if err := enc.Encode(snap); err != nil {
-				log.Printf("[karon-agent] encode error: %v", err)
+	runDaemon := func(ctx context.Context) {
+		submitOrPrint := func(snap *model.Snapshot) {
+			if *dryRun {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(snap); err != nil {
+					log.Printf("[karon-agent] encode error: %v", err)
+				}
+				return
 			}
-			return
-		}
-		if err := client.Submit(ctx, snap); err != nil {
-			log.Printf("[karon-agent] submit failed (%s): %v", snap.AgentID, err)
-		} else {
-			log.Printf("[karon-agent] submitted snapshot (%s) to %s successfully", snap.AgentID, cfg.ServerURL)
-		}
-	}
-
-	scanCount := 0
-	runScan := func() {
-		scanCount++
-		if scanCount%20 == 0 {
-			crawler.ResetCaches()
+			if err := client.Submit(ctx, snap); err != nil {
+				log.Printf("[karon-agent] submit failed (%s): %v", snap.AgentID, err)
+			} else {
+				log.Printf("[karon-agent] submitted snapshot (%s) to %s successfully", snap.AgentID, cfg.ServerURL)
+			}
 		}
 
-		if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly {
-			log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
-
-			hostInfo := agent.CollectHostInfo()
-			procs, err := crawler.Crawl()
-			if err != nil {
-				log.Printf("[karon-agent] process crawl error: %v", err)
-			}
-			sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
-			tlsCerts := agent.CollectTLSCerts(procs, cfg.Scan.ScanTLSCerts)
-			findings := agent.AuditProcessPosture(hostInfo, procs)
-
-			snap := &model.Snapshot{
-				SchemaVersion:    "1.0",
-				AgentID:          cfg.AgentID,
-				AgentVersion:     agentVersion,
-				CollectedAt:      time.Now().UTC(),
-				App:              cfg.App,
-				Host:             hostInfo,
-				Processes:        procs,
-				TLSCerts:         tlsCerts,
-				SecurityFindings: findings,
-				SBOM:             sbom,
-				Scanner:          scannerInfo,
+		scanCount := 0
+		runScan := func() {
+			scanCount++
+			if scanCount%20 == 0 {
+				crawler.ResetCaches()
 			}
 
-			log.Printf("[karon-agent] discovered os=%s %s arch=%s platform=%s processes=%d tls_certs=%d findings=%d sbom_components=%d syft=%v (%dms)",
-				hostInfo.OSName, hostInfo.OSVersion, hostInfo.Arch, hostInfo.Platform,
-				len(procs), len(tlsCerts), len(findings), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
+			if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly {
+				log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
 
-			submitOrPrint(snap)
-		}
+				hostInfo := agent.CollectHostInfo()
+				procs, err := crawler.Crawl()
+				if err != nil {
+					log.Printf("[karon-agent] process crawl error: %v", err)
+				}
+				sbom, scannerInfo := sbomCollector.Collect(hostInfo, procs)
+				tlsCerts := agent.CollectTLSCerts(procs, cfg.Scan.ScanTLSCerts)
+				findings := agent.AuditProcessPosture(hostInfo, procs)
 
-		for _, target := range cfg.ZOSMFTargets {
-			log.Printf("[karon-agent] polling IBM z/OSMF target=%s url=%s ...", target.Name, target.URL)
-			snap, err := agent.CollectZOSMF(ctx, target, agentVersion)
-			if err != nil {
-				log.Printf("[karon-agent] z/OSMF poll error (%s): %v", target.URL, err)
-				continue
-			}
-			log.Printf("[karon-agent] discovered z/OS lpar=%s os=%s %s jobs=%d sbom_components=%d (%dms)",
-				snap.Host.Hostname, snap.Host.OSName, snap.Host.OSVersion,
-				len(snap.Processes), len(snap.SBOM.Components), snap.Scanner.DurationMS)
-			submitOrPrint(snap)
-		}
+				snap := &model.Snapshot{
+					SchemaVersion:    "1.0",
+					AgentID:          cfg.AgentID,
+					AgentVersion:     agentVersion,
+					CollectedAt:      time.Now().UTC(),
+					App:              cfg.App,
+					Host:             hostInfo,
+					Processes:        procs,
+					TLSCerts:         tlsCerts,
+					SecurityFindings: findings,
+					SBOM:             sbom,
+					Scanner:          scannerInfo,
+				}
 
-		for _, target := range cfg.VCenterTargets {
-			log.Printf("[karon-agent] polling VMware vCenter target=%s url=%s ...", target.Name, target.URL)
-			snaps, err := agent.CollectVCenter(ctx, target, agentVersion)
-			if err != nil {
-				log.Printf("[karon-agent] vCenter poll error (%s): %v", target.URL, err)
-				continue
-			}
-			log.Printf("[karon-agent] discovered vCenter + %d ESXi hosts from %s", len(snaps)-1, target.URL)
-			for _, snap := range snaps {
+				log.Printf("[karon-agent] discovered os=%s %s arch=%s platform=%s processes=%d tls_certs=%d findings=%d sbom_components=%d syft=%v (%dms)",
+					hostInfo.OSName, hostInfo.OSVersion, hostInfo.Arch, hostInfo.Platform,
+					len(procs), len(tlsCerts), len(findings), len(sbom.Components), scannerInfo.SyftAvailable, scannerInfo.DurationMS)
+
 				submitOrPrint(snap)
 			}
-		}
 
-		for _, target := range cfg.AWSLambdaTargets {
-			log.Printf("[karon-agent] polling AWS Lambda region=%s ...", target.Region)
-			snap, err := agent.CollectAWSLambda(ctx, target, agentVersion)
-			if err != nil {
-				log.Printf("[karon-agent] AWS Lambda poll error (%s): %v", target.Region, err)
-				continue
+			for _, target := range cfg.ZOSMFTargets {
+				log.Printf("[karon-agent] polling IBM z/OSMF target=%s url=%s ...", target.Name, target.URL)
+				snap, err := agent.CollectZOSMF(ctx, target, agentVersion)
+				if err != nil {
+					log.Printf("[karon-agent] z/OSMF poll error (%s): %v", target.URL, err)
+					continue
+				}
+				log.Printf("[karon-agent] discovered z/OS lpar=%s os=%s %s jobs=%d sbom_components=%d (%dms)",
+					snap.Host.Hostname, snap.Host.OSName, snap.Host.OSVersion,
+					len(snap.Processes), len(snap.SBOM.Components), snap.Scanner.DurationMS)
+				submitOrPrint(snap)
 			}
-			log.Printf("[karon-agent] discovered %d AWS Lambda functions in %s (%dms)",
-				len(snap.Processes), target.Region, snap.Scanner.DurationMS)
-			submitOrPrint(snap)
-		}
 
-		for _, target := range cfg.GCPServerlessTargets {
-			log.Printf("[karon-agent] polling GCP Serverless project=%s region=%s ...", target.Project, target.Region)
-			snap, err := agent.CollectGCPServerless(ctx, target, agentVersion)
-			if err != nil {
-				log.Printf("[karon-agent] GCP Serverless poll error (%s/%s): %v", target.Project, target.Region, err)
-				continue
+			for _, target := range cfg.VCenterTargets {
+				log.Printf("[karon-agent] polling VMware vCenter target=%s url=%s ...", target.Name, target.URL)
+				snaps, err := agent.CollectVCenter(ctx, target, agentVersion)
+				if err != nil {
+					log.Printf("[karon-agent] vCenter poll error (%s): %v", target.URL, err)
+					continue
+				}
+				log.Printf("[karon-agent] discovered vCenter + %d ESXi hosts from %s", len(snaps)-1, target.URL)
+				for _, snap := range snaps {
+					submitOrPrint(snap)
+				}
 			}
-			log.Printf("[karon-agent] discovered %d GCP Functions/Cloud Run services in %s (%dms)",
-				len(snap.Processes), target.Project, snap.Scanner.DurationMS)
-			submitOrPrint(snap)
-		}
 
-		for _, target := range cfg.AzureFunctionsTargets {
-			log.Printf("[karon-agent] polling Azure Functions subscription=%s ...", target.SubscriptionID)
-			snap, err := agent.CollectAzureFunctions(ctx, target, agentVersion)
-			if err != nil {
-				log.Printf("[karon-agent] Azure Functions poll error (%s): %v", target.SubscriptionID, err)
-				continue
+			for _, target := range cfg.AWSLambdaTargets {
+				log.Printf("[karon-agent] polling AWS Lambda region=%s ...", target.Region)
+				snap, err := agent.CollectAWSLambda(ctx, target, agentVersion)
+				if err != nil {
+					log.Printf("[karon-agent] AWS Lambda poll error (%s): %v", target.Region, err)
+					continue
+				}
+				log.Printf("[karon-agent] discovered %d AWS Lambda functions in %s (%dms)",
+					len(snap.Processes), target.Region, snap.Scanner.DurationMS)
+				submitOrPrint(snap)
 			}
-			log.Printf("[karon-agent] discovered %d Azure Functions/App Services (%dms)",
-				len(snap.Processes), snap.Scanner.DurationMS)
-			submitOrPrint(snap)
+
+			for _, target := range cfg.GCPServerlessTargets {
+				log.Printf("[karon-agent] polling GCP Serverless project=%s region=%s ...", target.Project, target.Region)
+				snap, err := agent.CollectGCPServerless(ctx, target, agentVersion)
+				if err != nil {
+					log.Printf("[karon-agent] GCP Serverless poll error (%s/%s): %v", target.Project, target.Region, err)
+					continue
+				}
+				log.Printf("[karon-agent] discovered %d GCP Functions/Cloud Run services in %s (%dms)",
+					len(snap.Processes), target.Project, snap.Scanner.DurationMS)
+				submitOrPrint(snap)
+			}
+
+			for _, target := range cfg.AzureFunctionsTargets {
+				log.Printf("[karon-agent] polling Azure Functions subscription=%s ...", target.SubscriptionID)
+				snap, err := agent.CollectAzureFunctions(ctx, target, agentVersion)
+				if err != nil {
+					log.Printf("[karon-agent] Azure Functions poll error (%s): %v", target.SubscriptionID, err)
+					continue
+				}
+				log.Printf("[karon-agent] discovered %d Azure Functions/App Services (%dms)",
+					len(snap.Processes), snap.Scanner.DurationMS)
+				submitOrPrint(snap)
+			}
+
+			// Return transient scan buffers to the OS to keep idle RSS low
+			debug.FreeOSMemory()
 		}
 
-		// Return transient scan buffers to the OS to keep idle RSS low
-		debug.FreeOSMemory()
+		runScan()
+		if *once || *dryRun {
+			return
+		}
+
+		fmt.Fprintf(os.Stderr, "[karon-agent] daemon running; scanning every ~%s (±15%% jitter, GOMAXPROCS=1)\n", cfg.Interval)
+		rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+		timer := time.NewTimer(jitterDuration(cfg.Interval, rng))
+		defer timer.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				log.Printf("[karon-agent] shutting down cleanly")
+				return
+			case <-timer.C:
+				runScan()
+				timer.Reset(jitterDuration(cfg.Interval, rng))
+			}
+		}
 	}
 
-	runScan()
-	if *once || *dryRun {
+	// Native Windows Service Control Manager (SCM) lifecycle when installed as a Windows Service
+	if !*once && !*dryRun && maybeRunAsWindowsService(runDaemon) {
 		return
 	}
 
-	fmt.Fprintf(os.Stderr, "[karon-agent] daemon running; scanning every ~%s (±15%% jitter, GOMAXPROCS=1)\n", cfg.Interval)
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
-	timer := time.NewTimer(jitterDuration(cfg.Interval, rng))
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			log.Printf("[karon-agent] shutting down cleanly")
-			return
-		case <-timer.C:
-			runScan()
-			timer.Reset(jitterDuration(cfg.Interval, rng))
-		}
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	runDaemon(ctx)
 }
 
 func jitterDuration(base time.Duration, rng *rand.Rand) time.Duration {

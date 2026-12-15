@@ -1,5 +1,6 @@
 import type {
   AIFixKit,
+  AgentFleetSummary,
   AppDetailResponse,
   AppSummary,
   AuditLogResponse,
@@ -223,6 +224,8 @@ export const api = {
     const qs = sp.toString();
     return getJSON<VulnerabilitySummary[]>(`/api/v1/vulnerabilities${qs ? '?' + qs : ''}`);
   },
+
+  getAgentFleet: () => getJSON<AgentFleetSummary>('/api/v1/agents'),
 
   getSyncStatus: () => getJSON<SyncStatus>('/api/v1/vulnerabilities/status'),
 

@@ -30,6 +30,7 @@ var (
 // ProcessCrawler inspects running processes to discover runtimes, versions, and served directories.
 type ProcessCrawler struct {
 	cfg          *Config
+	k8sMapper    *K8sPodMapper
 	versionCache map[string]versionResult
 	goInfoCache  map[string]*buildinfo.BuildInfo
 	cobolCache   map[string]*cobolDetectResult
@@ -43,6 +44,7 @@ type versionResult struct {
 func NewProcessCrawler(cfg *Config) *ProcessCrawler {
 	return &ProcessCrawler{
 		cfg:          cfg,
+		k8sMapper:    NewInClusterK8sPodMapper(),
 		versionCache: make(map[string]versionResult),
 		goInfoCache:  make(map[string]*buildinfo.BuildInfo),
 		cobolCache:   make(map[string]*cobolDetectResult),
@@ -73,6 +75,11 @@ func (c *ProcessCrawler) boundCaches() {
 // Crawl discovers all running application runtimes and services on the host.
 func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 	c.boundCaches()
+	if c.k8sMapper != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = c.k8sMapper.Refresh(ctx)
+		cancel()
+	}
 	procs, err := process.Processes()
 	if err != nil {
 		return nil, err
@@ -153,6 +160,17 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 		DetectProcessProvenance(info, c.goInfoCache[info.Exe], envs)
 		appName, matched := c.cfg.ResolveAppMapping(info.ServedDir, info.Cmdline)
 		info.AppName = appName
+		if c.k8sMapper != nil {
+			if podMeta, ok := c.k8sMapper.LookupPID(p.Pid); ok {
+				if !matched && podMeta.AppName != "" {
+					info.AppName = podMeta.AppName
+					matched = true
+				}
+				if info.ImageRef == "" && podMeta.ImageRef != "" {
+					info.ImageRef = podMeta.ImageRef
+				}
+			}
+		}
 		if len(c.cfg.AppMappings) > 0 && !matched {
 			info.IsUnmapped = true
 		}

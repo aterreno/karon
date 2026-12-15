@@ -71,12 +71,17 @@ openssl x509 -req -in "$OUT/server.csr" -CA "$OUT/ca.crt" -CAkey "$OUT/ca.key" -
   -out "$OUT/server.crt" -days 365 -sha256 -extfile "$OUT/ca.cnf" -extensions server_ext >/dev/null 2>&1
 
 # 3. Per-host Agent mTLS client certificates (distinct CNs audited in Karon's SHA-256 SIEM log)
+#    agent-legacy-probe intentionally uses a 14-day cert to test live mTLS expiry radar alerts!
 for agent_cn in agent-checkout-prod agent-erp-legacy agent-portal-edge agent-rocky-rpm agent-legacy-probe agent-ibmz-s390x agent-enterprise-collector; do
+  CERT_DAYS=365
+  if [ "$agent_cn" = "agent-legacy-probe" ]; then
+    CERT_DAYS=14
+  fi
   openssl req -new -newkey rsa:2048 -nodes \
     -keyout "$OUT/${agent_cn}.key" -out "$OUT/${agent_cn}.csr" \
     -subj "/CN=${agent_cn}" >/dev/null 2>&1
   openssl x509 -req -in "$OUT/${agent_cn}.csr" -CA "$OUT/ca.crt" -CAkey "$OUT/ca.key" -CAcreateserial \
-    -out "$OUT/${agent_cn}.crt" -days 365 -sha256 -extfile "$OUT/ca.cnf" -extensions client_ext >/dev/null 2>&1
+    -out "$OUT/${agent_cn}.crt" -days "$CERT_DAYS" -sha256 -extfile "$OUT/ca.cnf" -extensions client_ext >/dev/null 2>&1
 done
 
 # 4. Genuine EXPIRED TLS certificate (expired 2024-06-01) for partner-portal-spa :8443

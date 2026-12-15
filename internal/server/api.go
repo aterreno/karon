@@ -83,9 +83,10 @@ type ServerOptions struct {
 	RequireAgentMTLS bool                // Require a verified mTLS client certificate on agent ingest & CI gate endpoints
 	TLSEnabled       bool                // True when karon-server is serving HTTPS
 	MTLSEnabled      bool                // True when karon-server has a client CA pool configured for mTLS
+	OTLPEnabled      bool                // True when OpenTelemetry OTLP metrics export is active
 	SyncCooldown     time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
 	Advisor          *RemediationAdvisor // Optional remediation & AI modernization advisor
-	Auth             *AuthManager        // Optional Google OAuth2/OIDC SSO manager (nil/disabled preserves demo mode)
+	Auth             *AuthManager        // Optional OAuth2/OIDC SSO manager (Google, Entra ID, Okta, Keycloak)
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -108,6 +109,7 @@ type Server struct {
 	requireAgentMTLS  bool
 	tlsEnabled        bool
 	mtlsEnabled       bool
+	otlpEnabled       bool
 	syncCooldown      time.Duration
 	syncMu            sync.Mutex
 	lastManualSync    time.Time
@@ -169,6 +171,7 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		requireAgentMTLS: opts.RequireAgentMTLS,
 		tlsEnabled:       opts.TLSEnabled,
 		mtlsEnabled:      opts.MTLSEnabled,
+		otlpEnabled:      opts.OTLPEnabled,
 		syncCooldown:     cooldown,
 		mux:              http.NewServeMux(),
 	}
@@ -222,12 +225,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	s.mux.HandleFunc("GET /auth/google/login", s.auth.HandleGoogleLogin)
 	s.mux.HandleFunc("GET /auth/google/callback", s.auth.HandleGoogleCallback)
+	s.mux.HandleFunc("GET /auth/oidc/login", s.auth.HandleGoogleLogin)
+	s.mux.HandleFunc("GET /auth/oidc/callback", s.auth.HandleGoogleCallback)
 	s.mux.HandleFunc("POST /auth/logout", s.auth.HandleLogout)
 
 	// Agent ingestion (protected by APIKey when configured)
 	s.mux.HandleFunc("POST /api/v1/snapshots", s.handleIngestSnapshot)
 
-	// Prometheus metrics & read/query APIs (protected by Google SSO session or ReadAPIKey when configured)
+	// Prometheus metrics & read/query APIs (protected by OIDC SSO session or ReadAPIKey when configured)
+	s.mux.HandleFunc("GET /api/v1/agents", s.withReadAuth(s.handleListAgents))
 	s.mux.HandleFunc("GET /metrics", s.withReadAuth(s.handleMetrics))
 	s.mux.HandleFunc("GET /api/v1/overview", s.withReadAuth(s.handleOverview))
 	s.mux.HandleFunc("GET /api/v1/apps", s.withReadAuth(s.handleListApps))
@@ -341,15 +347,28 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":             "ok",
 		"version":            version.Normalized(),
 		"db_backend":         s.store.Dialect(),
+		"schema_version":     s.store.SchemaVersion(r.Context()),
+		"ha_locks_enabled":   s.store.Dialect() == string(dialectPostgres),
 		"sso_enabled":        s.auth.Enabled(),
+		"oidc_provider":      s.auth.Provider(),
 		"ai_remediation_llm": s.advisor.Enabled(),
 		"tls_enabled":        s.tlsEnabled,
 		"mtls_enabled":       s.mtlsEnabled,
+		"otlp_enabled":       s.otlpEnabled,
 		"audit_log_file":     s.audit.FileEnabled(),
 		"mcp_enabled":        true,
 		"time":               time.Now().UTC().Format(time.RFC3339),
 		"cve":                s.enricher.Status(),
 	})
+}
+
+func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
+	fleet, err := s.store.ListAgentHealth(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, fleet)
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
@@ -390,6 +409,12 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if topo, err := s.store.GetServiceTopology(r.Context()); err == nil && topo != nil {
 		writeGauge("karon_attack_paths_total", "Live blast-radius attack paths from exposed/KEV workloads to Tier-1 services or datastores", int64(len(topo.AttackPaths)))
 	}
+	if fleet, err := s.store.ListAgentHealth(r.Context()); err == nil && fleet != nil {
+		writeGauge("karon_agents_online_total", "Connected healthy Karon agents seen within 10 minutes", int64(fleet.OnlineAgents))
+		writeGauge("karon_agents_stale_total", "Stale or offline Karon agents needing attention", int64(fleet.StaleAgents+fleet.OfflineAgents))
+		writeGauge("karon_agents_mtls_expiring_total", "Agents with mTLS client certificates expiring within 30 days or already expired", int64(fleet.MTLSExpiringSoon+fleet.MTLSExpired))
+		writeGauge("karon_agents_version_drift_total", "Connected agents running a different version than karon-server", int64(fleet.VersionDriftAgents))
+	}
 
 	fmt.Fprintf(&b, "# HELP karon_vulnerabilities_total Vulnerability instances grouped by severity\n# TYPE karon_vulnerabilities_total gauge\n")
 	for _, sev := range []string{"CRITICAL", "HIGH", "MEDIUM", "LOW"} {
@@ -403,7 +428,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
-	certCN, certOK := verifiedClientCertIdentity(r)
+	certCN, certNotAfter, certOK := verifiedClientCertInfo(r)
 	if s.requireAgentMTLS && !certOK {
 		s.audit.Record(AuditEvent{
 			Action:   "auth.denied",
@@ -475,6 +500,7 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to store snapshot")
 		return
 	}
+	_ = s.store.RecordAgentHeartbeat(r.Context(), &snap, appID, certCN, certNotAfter)
 	s.ingestedSnapshots.Add(1)
 	ingestActor := snap.AgentID
 	if certOK {

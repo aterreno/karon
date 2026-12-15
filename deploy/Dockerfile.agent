@@ -17,7 +17,7 @@ RUN VER="${KARON_VERSION:-$(cat /tmp/VERSION | tr -d '[:space:]')}" && \
 
 FROM anchore/syft:v1.18.1 AS syft
 
-FROM alpine:3.21
+FROM alpine:3.22
 LABEL org.opencontainers.image.title="karon-agent" \
       org.opencontainers.image.description="Lightweight read-only runtime, served-folder, and CycloneDX 1.5 SBOM discovery daemon" \
       org.opencontainers.image.source="https://github.com/aterreno/karon" \

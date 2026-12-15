@@ -228,7 +228,7 @@ PAYLOAD="$(cat <<EOF
 {
   "schema_version": "1.0",
   "agent_id": "karon-legacy-$(json_escape "$HOSTNAME_VAL")",
-  "agent_version": "0.9.0-posix",
+  "agent_version": "1.0.0-posix",
   "collected_at": "${COLLECTED_AT}",
   "app": {
     "name": "$(json_escape "$APP_NAME")",

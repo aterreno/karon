@@ -66,6 +66,7 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 curl -fsS "${BASE_URL}/api/v1/health" >"$TMP_DIR/health.json"
+curl -fsS "${BASE_URL}/api/v1/agents" >"$TMP_DIR/agents.json"
 curl -fsS "${BASE_URL}/api/v1/overview" >"$TMP_DIR/overview.json"
 curl -fsS "${BASE_URL}/api/v1/apps" >"$TMP_DIR/apps.json"
 curl -fsS "${BASE_URL}/api/v1/hosts" >"$TMP_DIR/hosts.json"
@@ -95,6 +96,7 @@ const read = (f) => JSON.parse(fs.readFileSync(dir + "/" + f, "utf8"));
 const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.exit(1); } };
 
 const health = read("health.json");
+const agents = read("agents.json");
 const ov = read("overview.json");
 const apps = read("apps.json");
 const hosts = read("hosts.json");
@@ -114,8 +116,11 @@ const mockEvents = read("mock-events.json");
 const metrics = fs.readFileSync(dir + "/metrics.txt", "utf8");
 
 assert(health.db_backend === "postgres", "expected postgres backend, got: " + health.db_backend);
+assert(health.schema_version >= 10 && health.ha_locks_enabled === true, "expected schema_version>=10 + Postgres HA locks: " + JSON.stringify(health));
 assert(health.tls_enabled === true && health.mtls_enabled === true, "expected TLS+mTLS enabled: " + JSON.stringify(health));
 assert(health.audit_log_file === true && health.mcp_enabled === true, "expected audit_log_file+mcp enabled");
+assert(agents.total_agents >= 10 && agents.mtls_authenticated >= 10 && agents.mtls_expiring_soon >= 1,
+  "expected >=10 live mTLS agents and >=1 expiring-soon mTLS cert alert, got: " + JSON.stringify(agents));
 
 const appNames = new Set(apps.map((a) => a.name));
 for (const expected of [
