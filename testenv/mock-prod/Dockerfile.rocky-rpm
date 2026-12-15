@@ -1,0 +1,20 @@
+# Real Rocky Linux 8 (RHEL 8 compatible RPM distro) container running karon-agent natively
+# so CollectHostInfo() reads real Rocky Linux 8 /etc/os-release and real `rpm -qa` OS packages!
+FROM --platform=$BUILDPLATFORM golang:alpine AS agent-build
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+WORKDIR /src
+COPY VERSION /tmp/VERSION
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN VER="$(cat /tmp/VERSION | tr -d '[:space:]')" && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+      -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
+      -o /out/karon-agent ./cmd/karon-agent
+
+FROM rockylinux:8
+COPY --from=agent-build /out/karon-agent /usr/local/bin/karon-agent
+RUN chmod +x /usr/local/bin/karon-agent
+ENTRYPOINT ["/bin/sh", "/scripts/rocky-start.sh"]

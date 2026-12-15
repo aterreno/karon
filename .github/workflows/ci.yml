@@ -50,9 +50,33 @@ jobs:
       - name: Local multi-runtime E2E suite
         run: ./scripts/e2e-local.sh
 
+  test-windows-agent:
+    name: Windows Server Agent (IIS / .NET / NuGet)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run Go agent unit tests natively on Windows Server
+        run: go test -v ./internal/agent/...
+
+      - name: Build & execute karon-agent.exe live on Windows Server (--once --dry-run)
+        shell: pwsh
+        run: |
+          go build -o karon-agent.exe ./cmd/karon-agent
+          $snapJson = .\karon-agent.exe --once --dry-run --app="win-iis-ci" --env="prod" --team="store-systems"
+          $snap = $snapJson | ConvertFrom-Json
+          if ($snap.host.os -ne "windows") { throw "Expected host.os=windows, got $($snap.host.os)" }
+          if (-not $snap.host.hostname) { throw "Expected non-empty Windows hostname" }
+          Write-Host "PASS: Verified live karon-agent.exe on Windows Server ($($snap.host.os_name) $($snap.host.os_version), arch=$($snap.host.arch), procs=$($snap.processes.Count))"
+
   deploy-render-demo:
     name: Trigger Render Demo Deploy
-    needs: test-and-e2e
+    needs: [test-and-e2e, test-windows-agent]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:

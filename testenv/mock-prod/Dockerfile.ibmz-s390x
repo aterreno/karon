@@ -1,0 +1,36 @@
+# Multi-stage Real IBM Z (s390x) Container for Karon Mock-Prod Lab
+# Stage 1 compiles the static Linux s390x karon-agent natively at host speed;
+# Stage 2 runs under Docker QEMU s390x, compiles a genuine native s390x GnuCOBOL ELF binary
+# (libcob.so.4), and monitors it live over mTLS!
+FROM --platform=$BUILDPLATFORM golang:alpine AS agent-s390x
+WORKDIR /src
+COPY VERSION /tmp/VERSION
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN VER="$(cat /tmp/VERSION | tr -d '[:space:]')" && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build \
+      -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
+      -o /out/karon-agent ./cmd/karon-agent
+
+FROM --platform=linux/s390x ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends gnucobol ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /opt/zlinux-ledger-cobol
+COPY testenv/mainframe-lab/ledger-svc.cbl /opt/zlinux-ledger-cobol/ledger-svc.cbl
+RUN cobc -x -O2 -o /opt/zlinux-ledger-cobol/ledger-daemon /opt/zlinux-ledger-cobol/ledger-svc.cbl && \
+    touch -d "2021-08-19 09:00:00" \
+      /opt/zlinux-ledger-cobol \
+      /opt/zlinux-ledger-cobol/ledger-svc.cbl \
+      /opt/zlinux-ledger-cobol/ledger-daemon
+
+COPY --from=agent-s390x /out/karon-agent /usr/local/bin/karon-agent
+RUN chmod +x /usr/local/bin/karon-agent
+
+COPY testenv/mock-prod/workloads/ibmz-start.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+ENTRYPOINT ["/entrypoint.sh"]

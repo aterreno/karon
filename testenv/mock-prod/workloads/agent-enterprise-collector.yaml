@@ -1,0 +1,92 @@
+agent_id: "agent-enterprise-collector"
+server_url: "https://karon-server:8443"
+interval: 25s
+tls:
+  ca_cert: "/pki/ca.crt"
+  client_cert: "/pki/agent-enterprise-collector.crt"
+  client_key: "/pki/agent-enterprise-collector.key"
+
+# Skip local collector container crawl; poll ALL 5 agentless enterprise platforms over mTLS!
+zosmf_only: true
+
+app:
+  name: "enterprise-agentless-collector"
+  environment: "prod"
+  team: "infrastructure-platform"
+  business_unit: "Infrastructure & Cloud"
+  criticality: "tier-1"
+
+# 1. Classic IBM z/OS (CICS 5.5, Enterprise COBOL 6.2, Db2 12.1, IBM MQ 9.3, USS Liberty)
+zosmf_targets:
+  - name: "core-ledger-cics"
+    url: "http://mock-zosmf:10443"
+    username: "KARONRO"
+    password: "mock-zosmf-password"
+    insecure_skip_verify: true
+    app:
+      name: "core-ledger-cics"
+      environment: "prod"
+      team: "core-mainframe"
+      owner: "arthur@example.org"
+      business_unit: "Core Banking & Ledger"
+      criticality: "tier-1"
+
+# 2. VMware vCenter 7.0.3 + ESXi 6.5 [EOL], ESXi 7.0.3 [EOL], ESXi 8.0.3
+vcenter_targets:
+  - name: "vcenter-dc1.mock.internal"
+    url: "http://mock-integrations:9099"
+    username: "karon-ro@vsphere.local"
+    password: "mock-vcenter-password"
+    insecure_skip_verify: true
+    app:
+      name: "vmware-dc1-virtualization"
+      environment: "prod"
+      team: "infrastructure-platform"
+      owner: "sarah@example.org"
+      business_unit: "Infrastructure & Cloud"
+      criticality: "tier-1"
+
+# 3. AWS Lambda (eu-west-2 — EOL nodejs18.x, python3.8 & ARM64 Go)
+aws_lambda_targets:
+  - name: "aws-lambda-eu-west-2"
+    region: "eu-west-2"
+    endpoint_url: "http://mock-integrations:9099"
+    access_key_id: "AKIAMOCKKARONTEST0001"
+    secret_access_key: "mock-secret-key-for-local-sigv4-testing"
+    app:
+      name: "aws-commerce-lambdas"
+      environment: "prod"
+      team: "commerce-platform"
+      owner: "elena@example.org"
+      business_unit: "Digital Commerce"
+      criticality: "tier-1"
+
+# 4. Google Cloud Functions v2 & Cloud Run (europe-west2 — EOL python39 + Cloud Run container)
+gcp_serverless_targets:
+  - name: "gcp-serverless-eu-west2"
+    project: "acme-retail-prod"
+    region: "europe-west2"
+    access_token: "mock-gcp-oauth-token"
+    functions_base_url: "http://mock-integrations:9099"
+    cloudrun_base_url: "http://mock-integrations:9099"
+    app:
+      name: "gcp-loyalty-serverless"
+      environment: "prod"
+      team: "digital-experience"
+      owner: "priya@example.org"
+      business_unit: "Digital Channels"
+      criticality: "tier-2"
+
+# 5. Microsoft Azure Functions & App Service (UK South — EOL .NET 6 & Node 18)
+azure_functions_targets:
+  - name: "azure-billing-functions"
+    subscription_id: "11112222-3333-4444-5555-666677778888"
+    access_token: "mock-azure-arm-token"
+    endpoint_url: "http://mock-integrations:9099"
+    app:
+      name: "azure-billing-functions"
+      environment: "prod"
+      team: "finance-platform"
+      owner: "hannah@example.org"
+      business_unit: "Operations & Logistics"
+      criticality: "tier-2"

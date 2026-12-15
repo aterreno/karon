@@ -2,7 +2,7 @@
 set -eu
 
 OUT="/pki"
-if [ -f "$OUT/ca.crt" ] && [ -f "$OUT/server.crt" ] && [ -f "$OUT/portal-expired.crt" ] && [ -f "$OUT/portal-expiring.crt" ]; then
+if [ -f "$OUT/ca.crt" ] && [ -f "$OUT/server.crt" ] && [ -f "$OUT/portal-expired.crt" ] && [ -f "$OUT/portal-expiring.crt" ] && [ -f "$OUT/agent-enterprise-collector.crt" ] && [ -f "$OUT/agent-ibmz-s390x.crt" ]; then
   echo "[pki-init] Existing PKI certificates found in $OUT; skipping regeneration."
   exit 0
 fi
@@ -71,7 +71,7 @@ openssl x509 -req -in "$OUT/server.csr" -CA "$OUT/ca.crt" -CAkey "$OUT/ca.key" -
   -out "$OUT/server.crt" -days 365 -sha256 -extfile "$OUT/ca.cnf" -extensions server_ext >/dev/null 2>&1
 
 # 3. Per-host Agent mTLS client certificates (distinct CNs audited in Karon's SHA-256 SIEM log)
-for agent_cn in agent-checkout-prod agent-erp-legacy agent-portal-edge; do
+for agent_cn in agent-checkout-prod agent-erp-legacy agent-portal-edge agent-rocky-rpm agent-legacy-probe agent-ibmz-s390x agent-enterprise-collector; do
   openssl req -new -newkey rsa:2048 -nodes \
     -keyout "$OUT/${agent_cn}.key" -out "$OUT/${agent_cn}.csr" \
     -subj "/CN=${agent_cn}" >/dev/null 2>&1

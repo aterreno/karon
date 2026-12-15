@@ -1,12 +1,14 @@
 name: karon-mock-prod
 
-# Zero-cost ($0) Fake Enterprise Production Estate for Karon end-to-end validation.
-# Zero synthetic --seed-demo data: every app, runtime, CVE, CISA KEV, AGPL license,
-# expired/expiring TLS cert, Shadow IT process, hardening finding, live TCP attack path,
-# mTLS agent CN, Slack/ServiceNow/DX payload, MCP tool call, and SIEM audit line is 100% live.
+# Zero-cost ($0) Full Multi-Platform Fake Enterprise Production Estate for Karon.
+# ZERO synthetic --seed-demo data: every app, host, OS (Alpine apk, Rocky Linux 8 rpm,
+# Debian dpkg, IBM Z s390x GnuCOBOL, IBM z/OS CICS/COBOL/Db2/MQ, VMware vCenter + ESXi 6.5/7.0/8.0,
+# AWS Lambda, GCP Cloud Functions/Run, Azure Functions, Legacy Kernel 2.6 POSIX probe),
+# CVE, CISA KEV, AGPL license, expired/expiring TLS cert, Shadow IT, hardening finding,
+# live TCP attack path, mTLS CN, Slack/ServiceNow/DX delivery, MCP tool, and SIEM audit line is 100% live!
 
 services:
-  # 1. Ephemeral Corporate PKI (Root CA + karon-server TLS + 3 mTLS agent certs + expired/expiring portal certs)
+  # 1. Ephemeral Corporate PKI (Root CA + karon-server TLS + 7 mTLS agent certs + expired/expiring portal certs)
   pki-init:
     image: alpine/openssl:latest
     entrypoint: ["/bin/sh", "/scripts/pki-init.sh"]
@@ -27,8 +29,7 @@ services:
       timeout: 3s
       retries: 15
 
-  # 3. Local Mock 3rd-Party Receiver (Slack Webhooks + ServiceNow Table API + DX Entities API)
-  #    Open http://127.0.0.1:9099 to watch live Slack/ServiceNow/DX payloads arrive in real time!
+  # 3. Local Mock 3rd-Party Receiver & Cloud/vSphere API Emulator (http://localhost:9099)
   mock-integrations:
     image: node:20-alpine
     command: ["node", "/app/server.js"]
@@ -42,7 +43,21 @@ services:
       timeout: 3s
       retries: 10
 
-  # 4. Central karon-server (PostgreSQL 16 + HTTPS/mTLS + Anchore Grype + OSV.dev + SHA-256 SIEM audit.jsonl)
+  # 4. Classic IBM z/OSMF REST API Emulator (z/OS 2.4, CICS 5.5, COBOL 6.2, Db2 12.1, IBM MQ 9.3)
+  mock-zosmf:
+    image: python:3.9-alpine
+    command: ["python3", "/app/zosmf-sim.py"]
+    environment:
+      ZOSMF_PORT: "10443"
+    volumes:
+      - ../mainframe-lab/zosmf-sim.py:/app/zosmf-sim.py:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:10443/zosmf/info >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # 5. Central karon-server (PostgreSQL 16 + HTTPS/mTLS + Anchore Grype + OSV.dev + SHA-256 SIEM audit.jsonl)
   karon-server:
     build:
       context: ../..
@@ -81,8 +96,7 @@ services:
       timeout: 5s
       retries: 20
 
-  # 5. Browser-friendly HTTP -> HTTPS reverse proxy so http://127.0.0.1:8080/app opens with zero self-signed cert prompts
-  #    (Agents still authenticate directly against https://karon-server:8443 using strict X.509 mTLS!)
+  # 6. Browser-friendly HTTP -> HTTPS proxy (http://localhost:8080/app with zero cert prompt; agents still use strict mTLS on :8443!)
   karon-ui-proxy:
     image: nginx:alpine
     depends_on:
@@ -93,7 +107,7 @@ services:
     volumes:
       - ./ui-proxy.conf:/etc/nginx/conf.d/default.conf:ro
 
-  # 6. Live Prometheus scraping https://karon-server:8443/metrics -> http://127.0.0.1:9090
+  # 7. Live Prometheus scraping https://karon-server:8443/metrics -> http://localhost:9090
   prometheus:
     image: prom/prometheus:latest
     depends_on:
@@ -104,7 +118,7 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
 
-  # 7. Simulated Production Datastores (live TCP targets for Attack-Path Topology Graph)
+  # 8. Simulated Production Datastores (live TCP targets for Attack-Path Topology Graph)
   prod-postgres:
     image: postgres:16-alpine
     hostname: prod-postgres-01
@@ -117,7 +131,7 @@ services:
     image: redis:7-alpine
     hostname: prod-redis-01
 
-  # 8. Fake Prod Host #1: checkout-api (EOL Node 18 + vulnerable npm + AGPL license + Git provenance + live Postgres/Redis TCP edges)
+  # 9. Host #1 (Alpine apk): checkout-api — EOL Node 18 + vulnerable npm + AGPL license + Git provenance + live Postgres/Redis TCP edges
   prod-checkout-node:
     image: node:18-alpine
     hostname: dc1-k8s-checkout01
@@ -140,20 +154,20 @@ services:
         condition: service_started
     pid: "service:prod-checkout-node"
     network_mode: "service:prod-checkout-node"
-    cap_add:
-      - SYS_PTRACE
+    cap_add: [SYS_PTRACE]
     command: ["--config=/etc/karon/agent.yaml"]
     volumes:
       - ./workloads/agent-checkout.yaml:/etc/karon/agent.yaml:ro
       - pki:/pki:ro
       - checkout-data:/opt/checkout-api:ro
 
-  # 9. Fake Prod Host #2: warehouse-erp-legacy (EOL Python 3.9 + CISA KEV Log4j/Spring pom.xml + 2021 legacy age + JDWP :5005 + root + secret-in-cmdline + Shadow IT promo-2020)
+  # 10. Host #2 (Alpine apk): warehouse-erp-legacy — EOL Python 3.9 + CISA KEV Log4j/Spring + 2021 age + JDWP :5005 + root + secret-in-cmdline + Shadow IT
   prod-erp-legacy:
     image: python:3.9-alpine
     hostname: dc2-vmw-erp01
     depends_on:
       - prod-postgres
+      - prod-redis
     entrypoint: ["/bin/sh", "/scripts/erp-start.sh"]
     volumes:
       - ./workloads/erp-start.sh:/scripts/erp-start.sh:ro
@@ -171,8 +185,7 @@ services:
         condition: service_started
     pid: "service:prod-erp-legacy"
     network_mode: "service:prod-erp-legacy"
-    cap_add:
-      - SYS_PTRACE
+    cap_add: [SYS_PTRACE]
     command: ["--config=/etc/karon/agent.yaml"]
     volumes:
       - ./workloads/agent-erp.yaml:/etc/karon/agent.yaml:ro
@@ -180,7 +193,7 @@ services:
       - erp-data:/opt/tomcat-erp/webapps:ro
       - shadow-data:/var/www/promo-2020:ro
 
-  # 10. Fake Prod Host #3: partner-portal-spa (EOL Nginx 1.24 + static jQuery/Handlebars/Lodash SPA + EXPIRED :8443 TLS cert + 7-day EXPIRING PEM + plain HTTP :80)
+  # 11. Host #3 (Alpine apk): partner-portal-spa — EOL Nginx 1.24 + SPA jQuery/Handlebars/Lodash + EXPIRED :8443 cert + 7-day expiring PEM + HTTP :80
   prod-portal-edge:
     image: nginx:1.24-alpine
     hostname: dc1-edge-portal01
@@ -205,14 +218,81 @@ services:
         condition: service_started
     pid: "service:prod-portal-edge"
     network_mode: "service:prod-portal-edge"
-    cap_add:
-      - SYS_PTRACE
+    cap_add: [SYS_PTRACE]
     command: ["--config=/etc/karon/agent.yaml"]
     volumes:
       - ./workloads/agent-portal.yaml:/etc/karon/agent.yaml:ro
       - pki:/pki:ro
       - portal-data:/var/www/partner-portal:ro
       - portal-nginx:/etc/nginx/conf.d:ro
+
+  # 12. Host #4 (Real Rocky Linux 8 — RHEL-family RPM DB!): billing-rpm-service (native karon-agent + rpm -qa + Rust/PHP/Ruby lockfiles)
+  prod-rocky-rpm:
+    build:
+      context: ../..
+      dockerfile: testenv/mock-prod/Dockerfile.rocky-rpm
+    hostname: dc1-rhel-billing01
+    depends_on:
+      karon-server:
+        condition: service_healthy
+    volumes:
+      - ./workloads/rocky-start.sh:/scripts/rocky-start.sh:ro
+      - ./workloads/agent-rocky.yaml:/etc/karon/agent.yaml:ro
+      - pki:/pki:ro
+      - rocky-data:/opt/billing-rpm-svc
+
+  # 13. Host #5 (Real Debian 11 dpkg + Zero-Dependency Kernel 2.6/AIX 7.1 POSIX Probe): legacy-posix-payroll
+  prod-legacy-posix:
+    image: python:3.9-slim-bullseye
+    hostname: dc2-legacy-posix01
+    depends_on:
+      karon-server:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/scripts/legacy-probe-start.sh"]
+    volumes:
+      - ./workloads/legacy-probe-start.sh:/scripts/legacy-probe-start.sh:ro
+      - ../../scripts/karon-legacy-probe.sh:/scripts/karon-legacy-probe.sh:ro
+      - pki:/pki:ro
+
+  # 14. Host #6 (REAL IBM Z s390x QEMU Ubuntu 24.04 + Compiled Native GnuCOBOL ELF + karon-agent-linux-s390x over mTLS!)
+  prod-ibmz-s390x:
+    build:
+      context: ../..
+      dockerfile: testenv/mock-prod/Dockerfile.ibmz-s390x
+    platform: linux/s390x
+    hostname: ibmz-lpar-cobol01
+    depends_on:
+      karon-server:
+        condition: service_healthy
+    environment:
+      KARON_AGENT_ID: "agent-ibmz-s390x"
+      KARON_PLATFORM: "ibm-z"
+      KARON_CA_CERT: "/pki/ca.crt"
+      KARON_CLIENT_CERT: "/pki/agent-ibmz-s390x.crt"
+      KARON_CLIENT_KEY: "/pki/agent-ibmz-s390x.key"
+      KARON_BUSINESS_UNIT: "Core Banking & Ledger"
+      KARON_CRITICALITY: "tier-1"
+    volumes:
+      - pki:/pki:ro
+
+  # 15. Agentless Enterprise Collector (mTLS CN=agent-enterprise-collector):
+  #     Polls Classic IBM z/OS (z/OSMF) + VMware vCenter/ESXi (6.5/7.0/8.0) + AWS Lambda + GCP Functions/Run + Azure Functions!
+  agent-enterprise-collector:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.agent
+    hostname: karon-enterprise-collector
+    depends_on:
+      karon-server:
+        condition: service_healthy
+      mock-zosmf:
+        condition: service_healthy
+      mock-integrations:
+        condition: service_healthy
+    command: ["--config=/etc/karon/agent.yaml"]
+    volumes:
+      - ./workloads/agent-enterprise-collector.yaml:/etc/karon/agent.yaml:ro
+      - pki:/pki:ro
 
 volumes:
   pki:
@@ -222,3 +302,4 @@ volumes:
   shadow-data:
   portal-data:
   portal-nginx:
+  rocky-data:

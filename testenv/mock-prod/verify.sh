@@ -6,16 +6,17 @@ HTTPS_URL="${KARON_MOCK_HTTPS_URL:-https://127.0.0.1:8443}"
 MOCK_INT_URL="${KARON_MOCK_INT_URL:-http://127.0.0.1:9099}"
 PROM_URL="${KARON_PROM_URL:-http://127.0.0.1:9090}"
 
-echo "==> [1/6] Waiting for karon-server (PostgreSQL 16 + mTLS + Grype) & all 3 mTLS agents to report..."
-for i in $(seq 1 45); do
+echo "==> [1/6] Waiting for karon-server (PostgreSQL 16 + mTLS + Grype) & ALL multi-platform agents (Linux, Rocky, POSIX, IBM Z s390x, z/OS, VMware, AWS, GCP, Azure)..."
+for i in $(seq 1 60); do
   HEALTH="$(curl -fsS "${BASE_URL}/api/v1/health" 2>/dev/null || true)"
   APP_CNT="$(curl -fsS "${BASE_URL}/api/v1/apps" 2>/dev/null | node -e 'try{const a=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(a.length)}catch{console.log(0)}' 2>/dev/null || echo 0)"
-  if [ "$APP_CNT" -ge 3 ]; then
-    echo "    All $APP_CNT live production apps discovered!"
+  if [ "$APP_CNT" -ge 11 ]; then
+    echo "    All $APP_CNT live multi-platform production apps discovered!"
     break
   fi
-  if [ "$i" -eq 45 ]; then
-    echo "FAIL: Timed out waiting for 3 mock-prod apps (got $APP_CNT). Health: $HEALTH"
+  if [ "$i" -eq 60 ]; then
+    echo "FAIL: Timed out waiting for 11 mock-prod apps (got $APP_CNT). Health: $HEALTH"
+    curl -fsS "${BASE_URL}/api/v1/apps" 2>/dev/null | node -e 'const a=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log("Discovered:", a.map(x=>x.name))' || true
     exit 1
   fi
   sleep 2
@@ -60,6 +61,8 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 curl -fsS "${BASE_URL}/api/v1/health" >"$TMP_DIR/health.json"
 curl -fsS "${BASE_URL}/api/v1/overview" >"$TMP_DIR/overview.json"
 curl -fsS "${BASE_URL}/api/v1/apps" >"$TMP_DIR/apps.json"
+curl -fsS "${BASE_URL}/api/v1/hosts" >"$TMP_DIR/hosts.json"
+curl -fsS "${BASE_URL}/api/v1/runtimes" >"$TMP_DIR/runtimes.json"
 curl -fsS "${BASE_URL}/api/v1/vulnerabilities" >"$TMP_DIR/vulns.json"
 curl -fsS "${BASE_URL}/api/v1/legacy" >"$TMP_DIR/legacy.json"
 curl -fsS "${BASE_URL}/api/v1/licenses" >"$TMP_DIR/licenses.json"
@@ -87,6 +90,8 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
 const health = read("health.json");
 const ov = read("overview.json");
 const apps = read("apps.json");
+const hosts = read("hosts.json");
+const runtimes = read("runtimes.json");
 const vulns = read("vulns.json");
 const legacy = read("legacy.json");
 const licenses = read("licenses.json");
@@ -106,9 +111,31 @@ assert(health.tls_enabled === true && health.mtls_enabled === true, "expected TL
 assert(health.audit_log_file === true && health.mcp_enabled === true, "expected audit_log_file+mcp enabled");
 
 const appNames = new Set(apps.map((a) => a.name));
-for (const expected of ["checkout-api", "warehouse-erp-legacy", "partner-portal-spa"]) {
-  assert(appNames.has(expected), "missing live discovered app: " + expected + " (got " + [...appNames] + ")");
+for (const expected of [
+  "checkout-api",
+  "warehouse-erp-legacy",
+  "partner-portal-spa",
+  "billing-rpm-service",
+  "legacy-posix-payroll",
+  "zlinux-ledger-cobol",
+  "core-ledger-cics",
+  "vmware-dc1-virtualization",
+  "aws-commerce-lambdas",
+  "gcp-loyalty-serverless",
+  "azure-billing-functions",
+]) {
+  assert(appNames.has(expected), "missing live discovered app: " + expected + " (got " + [...appNames].sort() + ")");
 }
+
+const platforms = new Set(hosts.map((h) => h.platform));
+for (const plat of ["ibm-z", "ibm-zos", "vcenter", "vmware-esxi", "aws-lambda", "gcp-serverless", "azure-functions"]) {
+  assert(platforms.has(plat), "missing live platform: " + plat + " (got " + [...platforms].sort() + ")");
+}
+const hostArches = new Set(hosts.map((h) => h.arch));
+assert(hostArches.has("s390x"), "expected live IBM Z s390x architecture host: " + [...hostArches]);
+const rtNames = new Set(runtimes.map((r) => r.runtime));
+assert(rtNames.has("cobol"), "expected live compiled GnuCOBOL / z/OS COBOL runtime discovery: " + [...rtNames]);
+assert(rtNames.has("cics") && rtNames.has("esxi"), "expected live CICS and ESXi runtime discovery: " + [...rtNames]);
 
 assert(ov.eol_processes >= 2, "expected >=2 EOL runtimes (Node 18 / Python 3.9 / Nginx 1.24), got " + ov.eol_processes);
 assert(ov.shadow_processes >= 1, "expected >=1 unmapped Shadow IT process (promo-2020), got " + ov.shadow_processes);
