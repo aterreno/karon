@@ -68,9 +68,13 @@ jobs:
             if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then break; fi
             sleep 1
           done
-          mkdir -p /tmp/karon-pw && npm --prefix /tmp/karon-pw install --no-save playwright@1.51.1
-          /tmp/karon-pw/node_modules/.bin/playwright install chromium --only-shell
-          NODE_PATH=/tmp/karon-pw/node_modules KARON_E2E_URL=http://127.0.0.1:18080 node web/e2e/run-playwright.cjs
+          mkdir -p /tmp/karon-pw && npm --prefix /tmp/karon-pw install --no-save playwright@latest
+          if command -v google-chrome >/dev/null 2>&1; then
+            PLAYWRIGHT_CHANNEL=chrome NODE_PATH=/tmp/karon-pw/node_modules KARON_E2E_URL=http://127.0.0.1:18080 node web/e2e/run-playwright.cjs
+          else
+            /tmp/karon-pw/node_modules/.bin/playwright install chromium --only-shell
+            NODE_PATH=/tmp/karon-pw/node_modules KARON_E2E_URL=http://127.0.0.1:18080 node web/e2e/run-playwright.cjs
+          fi
 
   mock-prod-smoke:
     name: Docker Compose Mock-Prod Smoke (Postgres 16 + mTLS + Grype)
