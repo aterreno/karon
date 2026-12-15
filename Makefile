@@ -1,7 +1,7 @@
 VERSION ?= $(shell (git describe --tags --exact-match 2>/dev/null || cat VERSION) | sed 's/^v//')
 LDFLAGS := -s -w -X github.com/aterreno/karon/internal/version.Version=$(VERSION)
 
-.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e test-guides fuzz bench dev-lab run-server run-agent-once docker-lab k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
+.PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e test-guides fuzz bench dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 
 build: build-go build-web
 
@@ -62,6 +62,24 @@ run-agent-once: build-go
 
 docker-lab:
 	docker compose -f deploy/docker-compose.test.yml up --build
+
+mock-prod:
+	docker compose -f testenv/mock-prod/docker-compose.yml up -d --build
+	@echo ""
+	@echo "Karon Fake Production Estate starting:"
+	@echo "  - Karon Console:            http://127.0.0.1:8080/app  (and https://127.0.0.1:8443)"
+	@echo "  - Mock Slack/Snow/DX Inbox: http://127.0.0.1:9099"
+	@echo "  - Prometheus Metrics:       http://127.0.0.1:9090"
+	@echo "Run 'make mock-prod-verify' in ~20s to validate the entire stack end-to-end."
+
+mock-prod-verify:
+	./testenv/mock-prod/verify.sh
+
+mock-prod-drift:
+	./testenv/mock-prod/drift.sh
+
+mock-prod-down:
+	docker compose -f testenv/mock-prod/docker-compose.yml down -v --remove-orphans
 
 setup-brew:
 	brew bundle

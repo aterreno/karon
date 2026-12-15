@@ -247,7 +247,8 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 			continue
 		}
 		isHighRiskEntry := start.KEVCount > 0 ||
-			(start.Exposure == "internet-exposed" && (start.CriticalCVEs > 0 || start.HasEOL || start.PostureCount > 0))
+			(start.Exposure == "internet-exposed" && (start.CriticalCVEs > 0 || start.HasEOL || start.PostureCount > 0)) ||
+			(start.Exposure == "network-exposed" && start.CriticalCVEs > 0)
 		if !isHighRiskEntry {
 			continue
 		}

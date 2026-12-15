@@ -1,0 +1,22 @@
+agent_id: "agent-erp-legacy"
+server_url: "https://karon-server:8443"
+interval: 20s
+tls:
+  ca_cert: "/pki/ca.crt"
+  client_cert: "/pki/agent-erp-legacy.crt"
+  client_key: "/pki/agent-erp-legacy.key"
+app:
+  name: "warehouse-erp-legacy"
+  environment: "prod"
+  team: "supply-chain"
+  owner: "marcus@example.org"
+  business_unit: "Operations & Logistics"
+  criticality: "tier-1"
+app_mappings:
+  - path_prefix: "/opt/tomcat-erp"
+    app_name: "warehouse-erp-legacy"
+scan:
+  scan_os_packages: true
+  scan_served_dirs: true
+  scan_tls_certs: true
+  use_syft: true

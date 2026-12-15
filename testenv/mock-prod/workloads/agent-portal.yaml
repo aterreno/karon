@@ -1,0 +1,22 @@
+agent_id: "agent-portal-edge"
+server_url: "https://karon-server:8443"
+interval: 20s
+tls:
+  ca_cert: "/pki/ca.crt"
+  client_cert: "/pki/agent-portal-edge.crt"
+  client_key: "/pki/agent-portal-edge.key"
+app:
+  name: "partner-portal-spa"
+  environment: "prod"
+  team: "digital-experience"
+  owner: "priya@example.org"
+  business_unit: "Digital Channels"
+  criticality: "tier-1"
+app_mappings:
+  - path_prefix: "/var/www/partner-portal"
+    app_name: "partner-portal-spa"
+scan:
+  scan_os_packages: true
+  scan_served_dirs: true
+  scan_tls_certs: true
+  use_syft: true

@@ -325,28 +325,48 @@ func (s *Store) PushServiceNow(ctx context.Context, cfg ServiceNowConfig) (*Serv
 	}
 	base := strings.TrimRight(cfg.InstanceURL, "/")
 	client := &http.Client{Timeout: 15 * time.Second}
-	synced := 0
-	for _, inc := range preview.Incidents {
-		raw, _ := json.Marshal(inc)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/now/table/incident", bytes.NewReader(raw))
+	postRecord := func(table string, payload map[string]any) (bool, error) {
+		raw, _ := json.Marshal(payload)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/now/table/"+table, bytes.NewReader(raw))
 		if err != nil {
-			continue
+			return false, nil
 		}
 		req.SetBasicAuth(cfg.Username, cfg.Password)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			preview.SyncNote = "ServiceNow push error: " + err.Error()
-			return preview, err
+			return false, err
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
-		if resp.StatusCode < 300 {
-			synced++
+		return resp.StatusCode < 300, nil
+	}
+
+	syncedCMDB := 0
+	for _, ci := range preview.CMDBRecords {
+		ok, err := postRecord("cmdb_ci_appl", ci)
+		if err != nil {
+			preview.SyncNote = "ServiceNow CMDB push error: " + err.Error()
+			return preview, err
+		}
+		if ok {
+			syncedCMDB++
 		}
 	}
-	preview.SyncedCount = synced
-	preview.SyncNote = fmt.Sprintf("Pushed %d incident(s) to %s", synced, base)
+
+	syncedInc := 0
+	for _, inc := range preview.Incidents {
+		ok, err := postRecord("incident", inc)
+		if err != nil {
+			preview.SyncNote = "ServiceNow incident push error: " + err.Error()
+			return preview, err
+		}
+		if ok {
+			syncedInc++
+		}
+	}
+	preview.SyncedCount = syncedCMDB + syncedInc
+	preview.SyncNote = fmt.Sprintf("Pushed %d CMDB CI(s) and %d incident(s) to %s", syncedCMDB, syncedInc, base)
 	return preview, nil
 }

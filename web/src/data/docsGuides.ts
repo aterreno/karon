@@ -132,12 +132,14 @@ cd karon
 brew bundle          # optional on macOS: installs Go, Node, Syft, Grype, kind, Lima
 make dev-lab         # karon-server + live Node, Python & Go workloads + karon-agent
 
-# Additional realistic local test labs:
+# Additional realistic local test labs ($0 — zero cloud spend):
+make mock-prod       # Full Fake Enterprise Prod: Postgres 16 + mTLS + Grype/Syft + 3 live apps + Mock Slack/ServiceNow/DX + Prometheus
+make mock-prod-verify && make mock-prod-drift   # End-to-end assertions + live drift injection
 make docker-lab      # Alpine Linux containers + Anchore Syft + Anchore Grype
 make k8s-lab         # Real local kind Kubernetes cluster + hostPID DaemonSet
 make vm-lab          # Real Ubuntu 24.04 Lima VM with backdated 2021 legacy service
 make mainframe-lab   # Real linux/s390x compiled COBOL daemon + z/OSMF REST emulator
-make test-guides     # Spins up clean Docker/Linux/Postgres/Helm/Cosign boxes to verify ALL 7 guides & tears down`,
+make test-guides     # Spins up clean Docker/Linux/Postgres/Helm/Cosign boxes to verify ALL guides & tears down`,
           },
         ],
       },

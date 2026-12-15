@@ -1,0 +1,224 @@
+name: karon-mock-prod
+
+# Zero-cost ($0) Fake Enterprise Production Estate for Karon end-to-end validation.
+# Zero synthetic --seed-demo data: every app, runtime, CVE, CISA KEV, AGPL license,
+# expired/expiring TLS cert, Shadow IT process, hardening finding, live TCP attack path,
+# mTLS agent CN, Slack/ServiceNow/DX payload, MCP tool call, and SIEM audit line is 100% live.
+
+services:
+  # 1. Ephemeral Corporate PKI (Root CA + karon-server TLS + 3 mTLS agent certs + expired/expiring portal certs)
+  pki-init:
+    image: alpine/openssl:latest
+    entrypoint: ["/bin/sh", "/scripts/pki-init.sh"]
+    volumes:
+      - ./pki-init.sh:/scripts/pki-init.sh:ro
+      - pki:/pki
+
+  # 2. Central PostgreSQL 16 database backing karon-server
+  karon-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: karon
+      POSTGRES_PASSWORD: karonpass
+      POSTGRES_DB: karon
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U karon -d karon"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  # 3. Local Mock 3rd-Party Receiver (Slack Webhooks + ServiceNow Table API + DX Entities API)
+  #    Open http://127.0.0.1:9099 to watch live Slack/ServiceNow/DX payloads arrive in real time!
+  mock-integrations:
+    image: node:20-alpine
+    command: ["node", "/app/server.js"]
+    ports:
+      - "127.0.0.1:9099:9099"
+    volumes:
+      - ./mock-integrations/server.js:/app/server.js:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9099/health >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # 4. Central karon-server (PostgreSQL 16 + HTTPS/mTLS + Anchore Grype + OSV.dev + SHA-256 SIEM audit.jsonl)
+  karon-server:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.server
+    depends_on:
+      pki-init:
+        condition: service_completed_successfully
+      karon-db:
+        condition: service_healthy
+      mock-integrations:
+        condition: service_healthy
+    environment:
+      KARON_DB: "postgres://karon:karonpass@karon-db:5432/karon?sslmode=disable"
+      KARON_SEED_DEMO: "false"
+      KARON_ENABLE_GRYPE: "true"
+      KARON_TLS_CERT: "/pki/server.crt"
+      KARON_TLS_KEY: "/pki/server.key"
+      KARON_TLS_CLIENT_CA: "/pki/ca.crt"
+      KARON_MTLS_REQUIRE_AGENT: "true"
+      KARON_AUDIT_LOG: "/var/log/karon/audit.jsonl"
+      KARON_WEBHOOK_URL: "http://mock-integrations:9099/slack/webhook"
+      KARON_SERVICENOW_INSTANCE: "http://mock-integrations:9099"
+      KARON_SERVICENOW_USER: "svc_karon_mock"
+      KARON_SERVICENOW_PASSWORD: "mock-servicenow-password"
+    command:
+      - "--addr=:8443"
+      - "--web-dir=/app/web/dist"
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - pki:/pki:ro
+      - audit-logs:/var/log/karon
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-check-certificate -qO- https://127.0.0.1:8443/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  # 5. Browser-friendly HTTP -> HTTPS reverse proxy so http://127.0.0.1:8080/app opens with zero self-signed cert prompts
+  #    (Agents still authenticate directly against https://karon-server:8443 using strict X.509 mTLS!)
+  karon-ui-proxy:
+    image: nginx:alpine
+    depends_on:
+      karon-server:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./ui-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+
+  # 6. Live Prometheus scraping https://karon-server:8443/metrics -> http://127.0.0.1:9090
+  prometheus:
+    image: prom/prometheus:latest
+    depends_on:
+      karon-server:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  # 7. Simulated Production Datastores (live TCP targets for Attack-Path Topology Graph)
+  prod-postgres:
+    image: postgres:16-alpine
+    hostname: prod-postgres-01
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: apppassword
+      POSTGRES_DB: commerce
+
+  prod-redis:
+    image: redis:7-alpine
+    hostname: prod-redis-01
+
+  # 8. Fake Prod Host #1: checkout-api (EOL Node 18 + vulnerable npm + AGPL license + Git provenance + live Postgres/Redis TCP edges)
+  prod-checkout-node:
+    image: node:18-alpine
+    hostname: dc1-k8s-checkout01
+    depends_on:
+      - prod-postgres
+      - prod-redis
+    entrypoint: ["/bin/sh", "/scripts/checkout-start.sh"]
+    volumes:
+      - ./workloads/checkout-start.sh:/scripts/checkout-start.sh:ro
+      - checkout-data:/opt/checkout-api
+
+  agent-checkout:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.agent
+    depends_on:
+      karon-server:
+        condition: service_healthy
+      prod-checkout-node:
+        condition: service_started
+    pid: "service:prod-checkout-node"
+    network_mode: "service:prod-checkout-node"
+    cap_add:
+      - SYS_PTRACE
+    command: ["--config=/etc/karon/agent.yaml"]
+    volumes:
+      - ./workloads/agent-checkout.yaml:/etc/karon/agent.yaml:ro
+      - pki:/pki:ro
+      - checkout-data:/opt/checkout-api:ro
+
+  # 9. Fake Prod Host #2: warehouse-erp-legacy (EOL Python 3.9 + CISA KEV Log4j/Spring pom.xml + 2021 legacy age + JDWP :5005 + root + secret-in-cmdline + Shadow IT promo-2020)
+  prod-erp-legacy:
+    image: python:3.9-alpine
+    hostname: dc2-vmw-erp01
+    depends_on:
+      - prod-postgres
+    entrypoint: ["/bin/sh", "/scripts/erp-start.sh"]
+    volumes:
+      - ./workloads/erp-start.sh:/scripts/erp-start.sh:ro
+      - erp-data:/opt/tomcat-erp/webapps
+      - shadow-data:/var/www/promo-2020
+
+  agent-erp:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.agent
+    depends_on:
+      karon-server:
+        condition: service_healthy
+      prod-erp-legacy:
+        condition: service_started
+    pid: "service:prod-erp-legacy"
+    network_mode: "service:prod-erp-legacy"
+    cap_add:
+      - SYS_PTRACE
+    command: ["--config=/etc/karon/agent.yaml"]
+    volumes:
+      - ./workloads/agent-erp.yaml:/etc/karon/agent.yaml:ro
+      - pki:/pki:ro
+      - erp-data:/opt/tomcat-erp/webapps:ro
+      - shadow-data:/var/www/promo-2020:ro
+
+  # 10. Fake Prod Host #3: partner-portal-spa (EOL Nginx 1.24 + static jQuery/Handlebars/Lodash SPA + EXPIRED :8443 TLS cert + 7-day EXPIRING PEM + plain HTTP :80)
+  prod-portal-edge:
+    image: nginx:1.24-alpine
+    hostname: dc1-edge-portal01
+    depends_on:
+      pki-init:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "/scripts/portal-start.sh"]
+    volumes:
+      - ./workloads/portal-start.sh:/scripts/portal-start.sh:ro
+      - pki:/pki:ro
+      - portal-data:/var/www/partner-portal
+      - portal-nginx:/etc/nginx/conf.d
+
+  agent-portal:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.agent
+    depends_on:
+      karon-server:
+        condition: service_healthy
+      prod-portal-edge:
+        condition: service_started
+    pid: "service:prod-portal-edge"
+    network_mode: "service:prod-portal-edge"
+    cap_add:
+      - SYS_PTRACE
+    command: ["--config=/etc/karon/agent.yaml"]
+    volumes:
+      - ./workloads/agent-portal.yaml:/etc/karon/agent.yaml:ro
+      - pki:/pki:ro
+      - portal-data:/var/www/partner-portal:ro
+      - portal-nginx:/etc/nginx/conf.d:ro
+
+volumes:
+  pki:
+  audit-logs:
+  checkout-data:
+  erp-data:
+  shadow-data:
+  portal-data:
+  portal-nginx:
