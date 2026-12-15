@@ -40,6 +40,8 @@ var eolCatalog = map[string]eolProduct{
 	"nodejs": {
 		latest: "22 LTS",
 		cycles: []eolCycle{
+			{cycle: "10", eolDate: "2021-04-30"},
+			{cycle: "12", eolDate: "2022-04-30"},
 			{cycle: "14", eolDate: "2023-04-30"},
 			{cycle: "16", eolDate: "2023-09-11"},
 			{cycle: "18", eolDate: "2025-04-30"},
@@ -53,6 +55,8 @@ var eolCatalog = map[string]eolProduct{
 		latest: "3.13",
 		cycles: []eolCycle{
 			{cycle: "2.7", eolDate: "2020-01-01"},
+			{cycle: "3.5", eolDate: "2020-09-13"},
+			{cycle: "3.6", eolDate: "2021-12-23"},
 			{cycle: "3.7", eolDate: "2023-06-27"},
 			{cycle: "3.8", eolDate: "2024-10-07"},
 			{cycle: "3.9", eolDate: "2025-10-31"},
@@ -79,6 +83,8 @@ var eolCatalog = map[string]eolProduct{
 	"php": {
 		latest: "8.4",
 		cycles: []eolCycle{
+			{cycle: "7.2", eolDate: "2020-11-30"},
+			{cycle: "7.3", eolDate: "2021-12-06"},
 			{cycle: "7.4", eolDate: "2022-11-28"},
 			{cycle: "8.0", eolDate: "2023-11-26"},
 			{cycle: "8.1", eolDate: "2025-12-31"},
@@ -120,7 +126,7 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"dotnet": {
-		latest: "9.0",
+		latest: "10.0 LTS",
 		cycles: []eolCycle{
 			{cycle: "3.1", eolDate: "2022-12-13"},
 			{cycle: "5", eolDate: "2022-05-10"},
@@ -144,7 +150,7 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"nginx": {
-		latest: "1.26",
+		latest: "1.28",
 		cycles: []eolCycle{
 			{cycle: "1.22", eolDate: "2023-04-11"},
 			{cycle: "1.24", eolDate: "2024-05-29"},
@@ -263,6 +269,7 @@ var eolCatalog = map[string]eolProduct{
 	"ubuntu": {
 		latest: "24.04 LTS",
 		cycles: []eolCycle{
+			{cycle: "16.04", eolDate: "2021-04-30"},
 			{cycle: "18.04", eolDate: "2023-05-31"},
 			{cycle: "20.04", eolDate: "2025-05-31"},
 			{cycle: "22.04", eolDate: "2027-04-01"},
@@ -273,6 +280,7 @@ var eolCatalog = map[string]eolProduct{
 	"rhel": {
 		latest: "9",
 		cycles: []eolCycle{
+			{cycle: "6", eolDate: "2020-11-30"},
 			{cycle: "7", eolDate: "2024-06-30"},
 			{cycle: "8", eolDate: "2029-05-31"},
 			{cycle: "9", eolDate: "2032-05-31"},
@@ -281,6 +289,7 @@ var eolCatalog = map[string]eolProduct{
 	"debian": {
 		latest: "12",
 		cycles: []eolCycle{
+			{cycle: "9", eolDate: "2022-06-30"},
 			{cycle: "10", eolDate: "2024-06-30"},
 			{cycle: "11", eolDate: "2026-08-31"},
 			{cycle: "12", eolDate: "2028-06-30"},
@@ -299,7 +308,7 @@ var eolCatalog = map[string]eolProduct{
 		},
 	},
 	"alpine": {
-		latest: "3.21",
+		latest: "3.22",
 		cycles: []eolCycle{
 			{cycle: "3.17", eolDate: "2024-11-22"},
 			{cycle: "3.18", eolDate: "2025-05-09"},
@@ -307,6 +316,7 @@ var eolCatalog = map[string]eolProduct{
 			{cycle: "3.20", eolDate: "2026-04-01"},
 			{cycle: "3.21", eolDate: "2026-11-01"},
 			{cycle: "3.22", eolDate: "2027-05-01"},
+			{cycle: "3.23", eolDate: "2027-11-01"},
 		},
 	},
 }
@@ -330,7 +340,7 @@ func EvaluateRuntimeEOL(runtimeName, version string, now time.Time) EOLInfo {
 func EvaluateOSEOL(distro, version string, now time.Time) EOLInfo {
 	key := strings.ToLower(strings.TrimSpace(distro))
 	switch {
-	case strings.Contains(key, "redhat") || strings.Contains(key, "rhel") || strings.Contains(key, "centos"):
+	case strings.Contains(key, "redhat") || strings.Contains(key, "rhel") || strings.Contains(key, "centos") || strings.Contains(key, "rocky") || strings.Contains(key, "alma"):
 		key = "rhel"
 	case strings.Contains(key, "ubuntu"):
 		key = "ubuntu"

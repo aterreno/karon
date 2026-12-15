@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -108,8 +110,8 @@ func TestCollectVCenterModernAndLegacy(t *testing.T) {
 	if len(snaps) != 3 {
 		t.Fatalf("expected 3 snapshots (1 vCenter + 2 ESXi), got %d", len(snaps))
 	}
-	if snaps[0].Host.Platform != "vcenter" || snaps[0].Host.OSVersion != "7.0.3.01700" {
-		t.Errorf("unexpected vCenter host: %+v", snaps[0].Host)
+	if snaps[0].Host.Platform != "vcenter" || snaps[0].Host.OSVersion != "7.0.3.01700" || snaps[0].Host.Hostname != "vcenter-dc1" {
+		t.Errorf("unexpected vCenter host (should preserve explicit target.Name): %+v", snaps[0].Host)
 	}
 	if snaps[1].Host.Platform != "vmware-esxi" || snaps[1].Host.OSVersion != "8.0.3" {
 		t.Errorf("unexpected ESXi host 1: %+v", snaps[1].Host)
@@ -159,5 +161,29 @@ func TestCollectVCenterModernAndLegacy(t *testing.T) {
 	}
 	if legacySnaps[0].Host.OSVersion != "6.7.0.55000" || legacySnaps[1].Host.OSVersion != "6.5.0" {
 		t.Errorf("unexpected legacy versions: vc=%s esxi=%s", legacySnaps[0].Host.OSVersion, legacySnaps[1].Host.OSVersion)
+	}
+}
+
+func TestScanBinaryServiceVersion(t *testing.T) {
+	tmpDir := t.TempDir()
+	crawler := NewProcessCrawler(&Config{})
+	cases := []struct {
+		name    string
+		rt      string
+		content []byte
+		want    string
+	}{
+		{"nginx", "nginx", []byte("\x00\x01ELF...nginx/1.24.0\x00Server: nginx\x00"), "1.24.0"},
+		{"apache", "apache", []byte("\x00Apache/2.4.58 (Unix)\x00"), "2.4.58"},
+		{"haproxy", "haproxy", []byte("\x00HAProxy version 2.8.3-86e043a\x00"), "2.8.3"},
+	}
+	for _, tc := range cases {
+		p := filepath.Join(tmpDir, tc.name)
+		if err := os.WriteFile(p, tc.content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := crawler.scanBinaryServiceVersion(p, tc.rt); got.version != tc.want {
+			t.Errorf("scanBinaryServiceVersion(%s, %s) = %q, want %q", tc.name, tc.rt, got.version, tc.want)
+		}
 	}
 }

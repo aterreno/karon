@@ -198,3 +198,64 @@ func TestParseGrypeJSONAndToggle(t *testing.T) {
 		t.Fatal("expected GrypeAvailable=false after SetGrypeEnabled(false)")
 	}
 }
+
+func TestIngestServerlessNoPhantomParentApp(t *testing.T) {
+	store, err := OpenStore(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	snap := &model.Snapshot{
+		SchemaVersion: "1.0",
+		AgentID:       "karon-aws-lambda-test",
+		CollectedAt:   time.Now().UTC(),
+		App:           model.AppMeta{Name: "aws-commerce-lambdas", Environment: "prod", Team: "commerce"},
+		Host:          model.HostInfo{Hostname: "aws-lambda-eu-west-2", MachineID: "aws-lambda-eu-west-2", OS: "linux", Platform: "aws-lambda"},
+		Processes: []model.ProcessInfo{
+			{PID: 1, Name: "checkout-webhooks", AppName: "checkout-webhooks", Runtime: "nodejs", RuntimeVersion: "18", ServedDir: "arn:aws:lambda:eu-west-2:123:function:checkout-webhooks"},
+			{PID: 2, Name: "invoice-pdf-gen", AppName: "invoice-pdf-gen", Runtime: "python", RuntimeVersion: "3.8", ServedDir: "arn:aws:lambda:eu-west-2:123:function:invoice-pdf-gen"},
+		},
+		SBOM: model.CycloneDXBOM{
+			BOMFormat:   "CycloneDX",
+			SpecVersion: "1.5",
+			Version:     1,
+			Components: []model.CycloneDXComponent{
+				{
+					Type:       "application",
+					Name:       "checkout-webhooks",
+					Version:    "nodejs18.x",
+					PURL:       "pkg:generic/aws-lambda/checkout-webhooks@nodejs18.x",
+					Properties: []model.CycloneDXProperty{{Name: "karon:source_dir", Value: "arn:aws:lambda:eu-west-2:123:function:checkout-webhooks"}},
+				},
+				{
+					Type:       "application",
+					Name:       "invoice-pdf-gen",
+					Version:    "python3.8",
+					PURL:       "pkg:generic/aws-lambda/invoice-pdf-gen@python3.8",
+					Properties: []model.CycloneDXProperty{{Name: "karon:source_dir", Value: "arn:aws:lambda:eu-west-2:123:function:invoice-pdf-gen"}},
+				},
+			},
+		},
+	}
+
+	if _, err := store.IngestSnapshot(ctx, snap); err != nil {
+		t.Fatalf("IngestSnapshot: %v", err)
+	}
+	apps, err := store.ListApps(ctx, "", "", "")
+	if err != nil {
+		t.Fatalf("ListApps: %v", err)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("expected exactly 2 child apps and ZERO phantom parent app, got %d: %+v", len(apps), apps)
+	}
+	for _, a := range apps {
+		if a.Name == "aws-commerce-lambdas" {
+			t.Fatalf("phantom parent app aws-commerce-lambdas should not be persisted when all processes/components map to child apps")
+		}
+		if a.HostCount == 0 || a.ProcessCount == 0 || a.ComponentCount == 0 {
+			t.Fatalf("expected non-zero counts for child app %s, got %+v", a.Name, a)
+		}
+	}
+}

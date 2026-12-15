@@ -3,15 +3,20 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aterreno/karon/internal/model"
@@ -19,17 +24,20 @@ import (
 
 // CVEEnricher joins collected SBOM components against open CVE databases (OSV.dev & optional Grype).
 type CVEEnricher struct {
-	store          *Store
-	httpClient     *http.Client
-	osvBaseURL     string
-	notifier       *AlertNotifier
-	grypeAvailable bool
-	grypeEnabled   bool
-	mu             sync.Mutex
-	grypeMu        sync.Mutex
-	syncing        bool
-	lastSyncAt     time.Time
-	lastSyncCount  int
+	store            *Store
+	httpClient       *http.Client
+	osvBaseURL       string
+	notifier         *AlertNotifier
+	grypeAvailable   bool
+	grypeEnabled     bool
+	grypeWarming     atomic.Bool
+	mu               sync.Mutex
+	grypeMu          sync.Mutex
+	syncing          bool
+	resyncPending    bool
+	lastSyncAt       time.Time
+	lastSyncCount    int
+	lastSyncedDigest string
 }
 
 func NewCVEEnricher(store *Store) *CVEEnricher {
@@ -81,7 +89,7 @@ func (e *CVEEnricher) Status() SyncStatus {
 }
 
 // WarmupGrypeDB asynchronously downloads/updates the Grype vulnerability DB once on startup
-// so subsequent SBOM scans execute cleanly in milliseconds without lock contention.
+// so subsequent SBOM scans execute cleanly in milliseconds without blocking OSV.dev enrichment.
 func (e *CVEEnricher) WarmupGrypeDB(ctx context.Context) {
 	e.mu.Lock()
 	enabled := e.grypeAvailable && e.grypeEnabled
@@ -89,7 +97,13 @@ func (e *CVEEnricher) WarmupGrypeDB(ctx context.Context) {
 	if !enabled {
 		return
 	}
+	e.grypeWarming.Store(true)
 	go func() {
+		defer func() {
+			e.grypeWarming.Store(false)
+			// Immediately schedule a follow-up CVE sync so Grype enriches all components ingested during warmup.
+			e.triggerAsyncSync(true, true)
+		}()
 		e.grypeMu.Lock()
 		defer e.grypeMu.Unlock()
 		log.Printf("[cve-enricher] warming up Anchore Grype vulnerability DB...")
@@ -103,10 +117,20 @@ func (e *CVEEnricher) WarmupGrypeDB(ctx context.Context) {
 	}()
 }
 
-// TriggerAsyncSync starts a debounced background CVE sync (skips if already running or synced within 30s).
+// TriggerAsyncSync starts a debounced background CVE sync. If a sync is already in progress,
+// marks resyncPending so newly-arrived hosts are coalesced into one immediate follow-up pass.
 func (e *CVEEnricher) TriggerAsyncSync() {
+	e.triggerAsyncSync(false, false)
+}
+
+func (e *CVEEnricher) triggerAsyncSync(bypassDebounce, forceScan bool) {
 	e.mu.Lock()
-	if e.syncing || (!e.lastSyncAt.IsZero() && time.Since(e.lastSyncAt) < 30*time.Second) {
+	if e.syncing {
+		e.resyncPending = true
+		e.mu.Unlock()
+		return
+	}
+	if !bypassDebounce && !e.lastSyncAt.IsZero() && time.Since(e.lastSyncAt) < 30*time.Second {
 		e.mu.Unlock()
 		return
 	}
@@ -115,7 +139,7 @@ func (e *CVEEnricher) TriggerAsyncSync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		if n, err := e.SyncAll(ctx); err != nil {
+		if n, err := e.syncAll(ctx, forceScan); err != nil {
 			log.Printf("[karon-server] background CVE sync note: %v", err)
 		} else if n > 0 {
 			log.Printf("[karon-server] background CVE sync enriched %d vulnerability links", n)
@@ -126,22 +150,61 @@ func (e *CVEEnricher) TriggerAsyncSync() {
 // SyncAll queries OSV.dev and Anchore Grype (when installed & enabled) for every distinct component PURL stored in Karon,
 // refreshes the CISA KEV catalog, and dispatches optional webhook alerts for new CRITICAL / KEV findings.
 func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
+	return e.syncAll(ctx, true)
+}
+
+func (e *CVEEnricher) syncAll(ctx context.Context, force bool) (int, error) {
 	e.mu.Lock()
 	if e.syncing {
+		e.resyncPending = true
 		e.mu.Unlock()
 		return 0, nil
 	}
 	e.syncing = true
+	e.resyncPending = false
 	useGrype := e.grypeAvailable && e.grypeEnabled
+	runGrype := useGrype && !e.grypeWarming.Load()
+	prevDigest := e.lastSyncedDigest
+	prevSyncAt := e.lastSyncAt
 	notifier := e.notifier
 	e.mu.Unlock()
 
+	ranFullSync := false
+	currentDigest := ""
 	defer func() {
 		e.mu.Lock()
 		e.syncing = false
-		e.lastSyncAt = time.Now().UTC()
+		if ranFullSync {
+			e.lastSyncAt = time.Now().UTC()
+			if currentDigest != "" {
+				e.lastSyncedDigest = currentDigest
+			}
+		}
+		shouldResync := e.resyncPending
+		e.resyncPending = false
 		e.mu.Unlock()
+		if shouldResync {
+			go func() {
+				time.Sleep(2 * time.Second)
+				e.triggerAsyncSync(true, false)
+			}()
+		}
 	}()
+
+	comps, err := e.store.ListUniqueQueryableComponents(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(comps) == 0 {
+		return 0, nil
+	}
+
+	// Deduplicate steady-state background syncs when distinct PURLs + Grype readiness are unchanged (<10m).
+	currentDigest = computeComponentSyncDigest(comps, runGrype)
+	if !force && prevDigest != "" && currentDigest == prevDigest && !prevSyncAt.IsZero() && time.Since(prevSyncAt) < 10*time.Minute {
+		return 0, nil
+	}
+	ranFullSync = true
 
 	// 0. Refresh CISA Known Exploited Vulnerabilities (KEV) catalog (12h cached, gracefully offline-safe)
 	if kev := e.store.KEV(); kev != nil {
@@ -150,14 +213,6 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 			_ = e.store.RefreshKEVFlags(ctx)
 		}
 		kevCancel()
-	}
-
-	comps, err := e.store.ListUniqueQueryableComponents(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if len(comps) == 0 {
-		return 0, nil
 	}
 
 	totalMatched := 0
@@ -173,8 +228,8 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 		warnings = append(warnings, osvErr.Error())
 	}
 
-	// 2. Anchore Grype (serialized via grypeMu; excels at RHEL/Ubuntu/Debian/Alpine distro advisories + NVD)
-	if useGrype {
+	// 2. Anchore Grype (serialized via grypeMu; skipped while cold DB warmup is downloading so OSV.dev/KEV/EPSS publish immediately)
+	if runGrype {
 		bom := buildConsolidatedBOM(comps)
 		gCount, gErr := e.EnrichSBOMWithGrype(ctx, bom)
 		totalMatched += gCount
@@ -218,6 +273,25 @@ func (e *CVEEnricher) SyncAll(ctx context.Context) (int, error) {
 	return totalMatched, nil
 }
 
+func computeComponentSyncDigest(comps []DistinctQueryComponent, runGrype bool) string {
+	purls := make([]string, 0, len(comps))
+	for _, c := range comps {
+		purls = append(purls, c.PURL+"|"+c.Name+"@"+c.Version)
+	}
+	sort.Strings(purls)
+	h := sha256.New()
+	if runGrype {
+		h.Write([]byte("grype:1\n"))
+	} else {
+		h.Write([]byte("grype:0\n"))
+	}
+	for _, p := range purls {
+		h.Write([]byte(p))
+		h.Write([]byte("\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func buildConsolidatedBOM(comps []DistinctQueryComponent) model.CycloneDXBOM {
 	bom := model.CycloneDXBOM{
 		BOMFormat:   "CycloneDX",
@@ -256,14 +330,36 @@ func (e *CVEEnricher) EnrichSBOMWithGrype(ctx context.Context, bom model.Cyclone
 	if err != nil {
 		return 0, err
 	}
+	tmpFile, err := os.CreateTemp("", "karon-sbom-*.cdx.json")
+	if err != nil {
+		return 0, fmt.Errorf("create temp sbom for grype: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmpFile.Write(raw); err != nil {
+		tmpFile.Close()
+		return 0, fmt.Errorf("write temp sbom for grype: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return 0, fmt.Errorf("close temp sbom for grype: %w", err)
+	}
+
 	cmdCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(cmdCtx, "grype", "sbom:stdin", "-o", "json", "-q")
-	cmd.Stdin = bytes.NewReader(raw)
+	var stderrBuf bytes.Buffer
+	cmd := exec.CommandContext(cmdCtx, "grype", "sbom:"+tmpPath, "-o", "json", "-q")
+	cmd.Stderr = &stderrBuf
 	out, err := cmd.Output()
-	if err != nil || len(out) == 0 {
+	if err != nil {
+		msg := strings.TrimSpace(stderrBuf.String())
+		if msg != "" {
+			return 0, fmt.Errorf("%w: %s", err, msg)
+		}
 		return 0, err
+	}
+	if len(out) == 0 {
+		return 0, nil
 	}
 
 	records, err := parseGrypeJSON(out)

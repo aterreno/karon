@@ -134,9 +134,11 @@ func collectVCenterWithClient(ctx context.Context, target VCenterTarget, agentVe
 		}
 	}
 
-	vcHostname := target.Name
-	if u, err := url.Parse(baseURL); err == nil && u.Hostname() != "" {
-		vcHostname = u.Hostname()
+	vcHostname := strings.TrimSpace(target.Name)
+	if vcHostname == "" {
+		if u, err := url.Parse(baseURL); err == nil && u.Hostname() != "" {
+			vcHostname = u.Hostname()
+		}
 	}
 	if vcHostname == "" {
 		vcHostname = "vcenter-server"

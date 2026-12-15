@@ -213,9 +213,7 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	}
 
 	// Collect all logical apps represented in this snapshot (default app + any per-process app overrides)
-	appsToUpsert := map[string]model.AppMeta{
-		defaultAppID: snap.App,
-	}
+	appsToUpsert := map[string]model.AppMeta{}
 	dirToAppID := map[string]string{}
 	for _, p := range snap.Processes {
 		appName := snap.App.Name
@@ -231,6 +229,33 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		if p.ServedDir != "" {
 			dirToAppID[p.ServedDir] = aid
 		}
+	}
+	// Include defaultAppID if any component, TLS cert, or finding falls back to it, or if the snapshot has zero child apps
+	if len(appsToUpsert) == 0 {
+		appsToUpsert[defaultAppID] = snap.App
+	} else {
+		for _, c := range snap.SBOM.Components {
+			if _, mapped := dirToAppID[c.GetProperty("karon:source_dir")]; !mapped {
+				appsToUpsert[defaultAppID] = snap.App
+				break
+			}
+		}
+		for _, tc := range snap.TLSCerts {
+			if _, mapped := dirToAppID[tc.ServedDir]; !mapped {
+				appsToUpsert[defaultAppID] = snap.App
+				break
+			}
+		}
+	}
+	snapshotAppID := defaultAppID
+	if _, ok := appsToUpsert[snapshotAppID]; !ok {
+		// Multi-function serverless / pure-mapped host: attribute snapshot history row to first active child app (deterministically)
+		childIDs := make([]string, 0, len(appsToUpsert))
+		for aid := range appsToUpsert {
+			childIDs = append(childIDs, aid)
+		}
+		sort.Strings(childIDs)
+		snapshotAppID = childIDs[0]
 	}
 
 	// 2. Detect drift against previous sweep BEFORE replacing current host state
@@ -431,7 +456,7 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		SELECT sbom_sha256 FROM snapshots
 		WHERE app_id = ? AND host_id = ?
 		ORDER BY id DESC LIMIT 1
-	`, defaultAppID, hostID).Scan(&prevHash)
+	`, snapshotAppID, hostID).Scan(&prevHash)
 
 	storedSBOM := string(sbomJSON)
 	if prevHash != "" && prevHash == sbomHash {
@@ -445,7 +470,7 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	_, err = s.txExec(ctx, tx, `
 		INSERT INTO snapshots (agent_id, app_id, host_id, collected_at, syft_available, syft_version, duration_ms, raw_sbom_json, sbom_sha256)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, snap.AgentID, defaultAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, storedSBOM, sbomHash)
+	`, snap.AgentID, snapshotAppID, hostID, nowStr, syftInt, snap.Scanner.SyftVersion, snap.Scanner.DurationMS, storedSBOM, sbomHash)
 	if err != nil {
 		return "", fmt.Errorf("insert snapshot: %w", err)
 	}
@@ -461,7 +486,7 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			_ = s.RecordDailyMetrics(ctx)
 		}
 	}
-	return defaultAppID, nil
+	return snapshotAppID, nil
 }
 
 // --- Query Types & Methods for API / Web UI ---

@@ -95,13 +95,23 @@ elif [ "$OS_RAW" = "linux" ]; then
   fi
 fi
 
-# Collect running application processes via POSIX ps
+# Collect running application processes via POSIX ps (or /proc fallback on minimal Linux)
 PROCS_JSON=""
 PROC_SEP=""
 TMP_PS="$(mktemp 2>/dev/null || echo "/tmp/karon-ps-$$")"
 trap 'rm -f "$TMP_PS"' EXIT
 
-ps -ef 2>/dev/null > "$TMP_PS" || true
+if command -v ps >/dev/null 2>&1; then
+  ps -ef 2>/dev/null > "$TMP_PS" || true
+elif [ "$OS_RAW" = "linux" ] && [ -d /proc ]; then
+  for pdir in /proc/[0-9]*; do
+    [ -r "$pdir/cmdline" ] || continue
+    pid_num="${pdir#/proc/}"
+    cmd_str="$(tr '\000' ' ' < "$pdir/cmdline" 2>/dev/null | sed 's/ *$//' || true)"
+    [ -n "$cmd_str" ] || continue
+    printf 'root %s 1 0 00:00 ? 00:00:00 %s\n' "$pid_num" "$cmd_str" >> "$TMP_PS"
+  done
+fi
 
 while IFS= read -r line; do
   # Skip header and self
@@ -143,14 +153,28 @@ while IFS= read -r line; do
     CWD_VAL="$(procwdx "$P_PID" 2>/dev/null | awk '{print $2}' | sed 's:/*$::')"
   fi
 
-  P_NAME="$(printf '%s' "$P_CMD" | awk '{print $1}' | sed 's:.*/::')"
+  P_EXE="$(printf '%s' "$P_CMD" | awk '{print $1}')"
+  P_NAME="$(printf '%s' "$P_EXE" | sed 's:.*/::')"
+  RT_VER=""
+  if [ -n "$P_EXE" ] && command -v "$P_EXE" >/dev/null 2>&1; then
+    case "$RT" in
+      python) RT_VER="$("$P_EXE" --version 2>&1 | sed -n 's/^Python \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+      nodejs) RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/^v\([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+      java)   RT_VER="$("$P_EXE" -version 2>&1 | sed -n 's/.*version "\([^"]*\)".*/\1/p' | head -n 1 || true)" ;;
+      php)    RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/^PHP \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+      ruby)   RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/^ruby \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+      nginx)  RT_VER="$("$P_EXE" -v 2>&1 | sed -n 's/.*nginx\/\([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)" ;;
+    esac
+  fi
+
   E_USER="$(json_escape "$P_USER")"
   E_NAME="$(json_escape "$P_NAME")"
   E_CMD="$(json_escape "$(printf '%s' "$P_CMD" | cut -c1-400)")"
   E_CWD="$(json_escape "$CWD_VAL")"
   E_FW="$(json_escape "$FW")"
+  E_RTVER="$(json_escape "$RT_VER")"
 
-  PROCS_JSON="${PROCS_JSON}${PROC_SEP}{\"pid\":${P_PID},\"ppid\":${P_PPID:-1},\"user\":\"${E_USER}\",\"name\":\"${E_NAME}\",\"cmdline\":\"${E_CMD}\",\"cwd\":\"${E_CWD}\",\"served_dir\":\"${E_CWD}\",\"runtime\":\"${RT}\",\"framework\":\"${E_FW}\",\"app_name\":\"$(json_escape "$APP_NAME")\"}"
+  PROCS_JSON="${PROCS_JSON}${PROC_SEP}{\"pid\":${P_PID},\"ppid\":${P_PPID:-1},\"user\":\"${E_USER}\",\"name\":\"${E_NAME}\",\"cmdline\":\"${E_CMD}\",\"cwd\":\"${E_CWD}\",\"served_dir\":\"${E_CWD}\",\"runtime\":\"${RT}\",\"runtime_version\":\"${E_RTVER}\",\"framework\":\"${E_FW}\",\"app_name\":\"$(json_escape "$APP_NAME")\"}"
   PROC_SEP=","
 done < "$TMP_PS"
 
@@ -185,13 +209,26 @@ elif command -v rpm >/dev/null 2>&1; then
     PKG_COUNT=$((PKG_COUNT + 1))
   done < "$TMP_PKGS"
   rm -f "$TMP_PKGS"
+elif command -v dpkg-query >/dev/null 2>&1; then
+  TMP_PKGS="$(mktemp 2>/dev/null || echo "/tmp/karon-pkgs-$$")"
+  dpkg-query -W -f='${Package}\t${Version}\n' 2>/dev/null | head -n "$MAX_PKGS" > "$TMP_PKGS" || true
+  while IFS="$(printf '\t')" read -r P_N P_V; do
+    [ -z "$P_N" ] && continue
+    E_N="$(json_escape "$P_N")"
+    E_V="$(json_escape "$P_V")"
+    PURL="pkg:deb/${OS_DISTRO}/${E_N}@${E_V}"
+    COMPS_JSON="${COMPS_JSON}${COMP_SEP}{\"bom-ref\":\"${PURL}\",\"type\":\"operating-system\",\"name\":\"${E_N}\",\"version\":\"${E_V}\",\"purl\":\"${PURL}\",\"properties\":[{\"name\":\"karon:ecosystem\",\"value\":\"Debian\"},{\"name\":\"karon:scanner\",\"value\":\"legacy-probe-dpkg\"}]}"
+    COMP_SEP=","
+    PKG_COUNT=$((PKG_COUNT + 1))
+  done < "$TMP_PKGS"
+  rm -f "$TMP_PKGS"
 fi
 
 PAYLOAD="$(cat <<EOF
 {
   "schema_version": "1.0",
   "agent_id": "karon-legacy-$(json_escape "$HOSTNAME_VAL")",
-  "agent_version": "0.3.0-posix",
+  "agent_version": "0.9.0-posix",
   "collected_at": "${COLLECTED_AT}",
   "app": {
     "name": "$(json_escape "$APP_NAME")",

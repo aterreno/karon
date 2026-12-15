@@ -10,12 +10,12 @@ echo "==> [1/6] Waiting for karon-server (PostgreSQL 16 + mTLS + Grype) & ALL mu
 for i in $(seq 1 60); do
   HEALTH="$(curl -fsS "${BASE_URL}/api/v1/health" 2>/dev/null || true)"
   APP_CNT="$(curl -fsS "${BASE_URL}/api/v1/apps" 2>/dev/null | node -e 'try{const a=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(a.length)}catch{console.log(0)}' 2>/dev/null || echo 0)"
-  if [ "$APP_CNT" -ge 11 ]; then
+  if [ "$APP_CNT" -ge 15 ]; then
     echo "    All $APP_CNT live multi-platform production apps discovered!"
     break
   fi
   if [ "$i" -eq 60 ]; then
-    echo "FAIL: Timed out waiting for 11 mock-prod apps (got $APP_CNT). Health: $HEALTH"
+    echo "FAIL: Timed out waiting for 15 mock-prod apps (got $APP_CNT). Health: $HEALTH"
     curl -fsS "${BASE_URL}/api/v1/apps" 2>/dev/null | node -e 'const a=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log("Discovered:", a.map(x=>x.name))' || true
     exit 1
   fi
@@ -32,7 +32,14 @@ echo "    PASS: Unauthenticated snapshot rejected with HTTP 401 (mTLS enforced).
 
 echo "==> [3/6] Triggering live CVE sync (Anchore Grype + OSV.dev + CISA KEV + EPSS)..."
 curl -fsS -X POST "${BASE_URL}/api/v1/vulnerabilities/sync" >/dev/null || true
-sleep 2
+for i in $(seq 1 20); do
+  KEV_CNT="$(curl -fsS "${BASE_URL}/api/v1/overview" 2>/dev/null | node -e 'try{const o=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(o.kev_count||0)}catch{console.log(0)}' 2>/dev/null || echo 0)"
+  if [ "$KEV_CNT" -ge 1 ]; then
+    echo "    Live CVE/KEV enrichment active ($KEV_CNT CISA KEVs detected)!"
+    break
+  fi
+  sleep 2
+done
 
 echo "==> [4/6] Triggering live Slack Digest, ServiceNow Sync & DX Catalog Sync into Mock Receiver (${MOCK_INT_URL})..."
 curl -fsS -X POST "${BASE_URL}/api/v1/integrations/slack/digest" >/dev/null
@@ -120,12 +127,42 @@ for (const expected of [
   "zlinux-ledger-cobol",
   "core-ledger-cics",
   "vmware-dc1-virtualization",
-  "aws-commerce-lambdas",
-  "gcp-loyalty-serverless",
-  "azure-billing-functions",
+  "checkout-webhooks",
+  "invoice-pdf-gen",
+  "loyalty-points-fn",
+  "store-locator-run",
+  "azure-billing-fn",
+  "supplier-edi-app",
 ]) {
   assert(appNames.has(expected), "missing live discovered app: " + expected + " (got " + [...appNames].sort() + ")");
 }
+
+// Assert ZERO empty phantom parent apps (0 hosts / 0 procs / 0 comps)
+const emptyApps = apps.filter((a) => a.host_count === 0 && a.process_count === 0 && a.component_count === 0);
+assert(emptyApps.length === 0, "found empty phantom app rows: " + JSON.stringify(emptyApps.map((a) => a.id)));
+
+// Assert sidecar Nginx version extracted cleanly (nginx 1.24.0)
+const portalApp = apps.find((a) => a.name === "partner-portal-spa");
+assert(portalApp && (portalApp.runtimes || []).some((r) => r.includes("nginx 1.24")),
+  "expected partner-portal-spa nginx 1.24.x version, got: " + JSON.stringify(portalApp && portalApp.runtimes));
+
+// Assert POSIX legacy probe collected real processes, Python version, AND Debian dpkg OS packages
+const legacyPosixApp = apps.find((a) => a.name === "legacy-posix-payroll");
+assert(legacyPosixApp && legacyPosixApp.process_count >= 1 && legacyPosixApp.component_count >= 50,
+  "expected legacy-posix-payroll procs>=1 and dpkg comps>=50, got: " + JSON.stringify(legacyPosixApp));
+assert((legacyPosixApp.runtimes || []).some((r) => r.includes("python 3.9")),
+  "expected legacy-posix-payroll python 3.9.x version, got: " + JSON.stringify(legacyPosixApp.runtimes));
+
+// Assert Rocky Linux 8 Python 3.6.8 EOL detection & Rocky OS lifecycle classification
+const billingRpmApp = apps.find((a) => a.name === "billing-rpm-service");
+assert(billingRpmApp && billingRpmApp.has_eol === true,
+  "expected billing-rpm-service (Python 3.6.8) to be flagged has_eol=true, got: " + JSON.stringify(billingRpmApp));
+assert(hosts.some((h) => h.hostname === "dc1-rhel-billing01" && h.os_eol_status === "supported"),
+  "expected Rocky 8.10 host dc1-rhel-billing01 os_eol_status=supported, got: " + JSON.stringify(hosts.filter((h) => h.hostname === "dc1-rhel-billing01")));
+
+// Assert vCenter preserved explicit operator target.Name (not proxy hostname)
+assert(hosts.some((h) => h.hostname === "vcenter-dc1.mock.internal" && h.platform === "vcenter"),
+  "expected vCenter hostname vcenter-dc1.mock.internal, got: " + JSON.stringify(hosts.filter((h) => h.platform === "vcenter")));
 
 const platforms = new Set(hosts.map((h) => h.platform));
 for (const plat of ["ibm-z", "ibm-zos", "vcenter", "vmware-esxi", "aws-lambda", "gcp-serverless", "azure-functions"]) {

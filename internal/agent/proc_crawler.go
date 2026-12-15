@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -740,15 +741,58 @@ func (c *ProcessCrawler) inspectPHP(pi *model.ProcessInfo, args []string) {
 	pi.Framework = detectPHPFramework(pi.ServedDir)
 }
 
+var (
+	reNginxBinVer  = regexp.MustCompile(`nginx/(\d+\.\d+\.\d+)`)
+	reApacheBinVer = regexp.MustCompile(`Apache/(\d+\.\d+\.\d+)`)
+	reHAProxyBinVer = regexp.MustCompile(`HAProxy\s+version\s+(\d+\.\d+\.\d+)`)
+)
+
 func (c *ProcessCrawler) inspectSimpleService(pi *model.ProcessInfo, rt, flag string, args []string) {
 	pi.Runtime = rt
 	vr := c.execVersion(pi.Exe, flag)
+	if vr.version == "" && runtime.GOOS == "linux" && pi.PID > 0 {
+		procExe := fmt.Sprintf("/proc/%d/exe", pi.PID)
+		if vr2 := c.execVersion(procExe, flag); vr2.version != "" {
+			vr = vr2
+		} else if vr3 := c.scanBinaryServiceVersion(procExe, rt); vr3.version != "" {
+			vr = vr3
+		}
+	}
 	pi.RuntimeVersion = vr.version
 	pi.RuntimeDetail = vr.detail
 	pi.ServedDir = pi.Cwd
 	if pi.ServedDir == "" && pi.Exe != "" {
 		pi.ServedDir = filepath.Dir(pi.Exe)
 	}
+}
+
+func (c *ProcessCrawler) scanBinaryServiceVersion(binPath, rt string) versionResult {
+	var re *regexp.Regexp
+	switch rt {
+	case "nginx":
+		re = reNginxBinVer
+	case "apache":
+		re = reApacheBinVer
+	case "haproxy":
+		re = reHAProxyBinVer
+	default:
+		return versionResult{}
+	}
+	key := "binscan|" + rt + "|" + binPath
+	if cached, ok := c.versionCache[key]; ok {
+		return cached
+	}
+	data, err := readFileCapped(binPath, 6<<20)
+	if err != nil {
+		return versionResult{}
+	}
+	res := versionResult{}
+	if m := re.FindSubmatch(data); len(m) == 2 {
+		res.version = string(m[1])
+		res.detail = string(m[0])
+	}
+	c.versionCache[key] = res
+	return res
 }
 
 func (c *ProcessCrawler) inspectGoBinary(pi *model.ProcessInfo, bi *buildinfo.BuildInfo) {
