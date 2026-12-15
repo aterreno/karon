@@ -289,11 +289,18 @@ func parsePnpmLock(path, sourceDir string) []model.CycloneDXComponent {
 	return comps
 }
 
+func isAbsAnyOS(dir string) bool {
+	if filepath.IsAbs(dir) || strings.HasPrefix(dir, "/") {
+		return true
+	}
+	return len(dir) >= 3 && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/')
+}
+
 // parseNginxRootFromConfig extracts the first served `root <dir>;` directory from nginx config text.
 func parseNginxRootFromConfig(content string) string {
 	for _, m := range reNginxRoot.FindAllStringSubmatch(content, -1) {
 		dir := strings.Trim(strings.TrimSpace(m[1]), `"'`)
-		if dir != "" && filepath.IsAbs(dir) {
+		if dir != "" && isAbsAnyOS(dir) {
 			return dir
 		}
 	}
@@ -304,7 +311,7 @@ func parseNginxRootFromConfig(content string) string {
 func parseApacheDocRootFromConfig(content string) string {
 	for _, m := range reApacheDocRoot.FindAllStringSubmatch(content, -1) {
 		dir := strings.Trim(strings.TrimSpace(m[1]), `"'`)
-		if dir != "" && filepath.IsAbs(dir) {
+		if dir != "" && isAbsAnyOS(dir) {
 			return dir
 		}
 	}
