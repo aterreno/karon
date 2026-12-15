@@ -75,6 +75,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' \
 curl -fsS "${BASE_URL}/api/v1/audit" >"$TMP_DIR/audit.json"
 curl -fsS "${MOCK_INT_URL}/events" >"$TMP_DIR/mock-events.json"
 curl -fsS "${BASE_URL}/metrics" >"$TMP_DIR/metrics.txt"
+curl -fsS "${BASE_URL}/app" >"$TMP_DIR/ui.html"
 
 echo "==> [6/6] Running comprehensive live production assertions..."
 node -e '
@@ -148,6 +149,8 @@ assert(providers.has("servicenow-incident"), "mock-integrations did not receive 
 assert(providers.has("dx"), "mock-integrations did not receive DX entities: " + [...providers]);
 
 assert(metrics.includes("karon_attack_paths_total") && metrics.includes("karon_high_risk_licenses_total"), "missing Prometheus gauges");
+const uiHtml = fs.readFileSync(dir + "/ui.html", "utf8");
+assert(uiHtml.includes("<div id=\"root\">"), "Web UI SPA /app did not serve index.html");
 
 console.log("");
 console.log("=======================================================================");

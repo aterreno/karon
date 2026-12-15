@@ -69,7 +69,7 @@ services:
       KARON_SERVICENOW_PASSWORD: "mock-servicenow-password"
     command:
       - "--addr=:8443"
-      - "--web-dir=/app/web/dist"
+      - "--web-dir=/app/web"
     ports:
       - "127.0.0.1:8443:8443"
     volumes:
