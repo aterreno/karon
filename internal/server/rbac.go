@@ -26,9 +26,15 @@ type RBACConfig struct {
 type AccessContext struct {
 	Role           string   `json:"role"`            // admin, security_auditor, team_member
 	AllowedTeams   []string `json:"allowed_teams"`   // empty means all teams allowed
+	CanAdmin       bool     `json:"can_admin"`       // true only for admin role (CVE sync, Slack/ServiceNow/DX push)
 	CanWriteVEX    bool     `json:"can_write_vex"`   // true for admin & team_member (for their teams)
 	RBACEnabled    bool     `json:"rbac_enabled"`    // true when YAML RBAC rules are loaded
 	IsDemoOverride bool     `json:"is_demo_override"` // true when previewing role via X-Karon-Demo-Role in demo mode
+}
+
+// IsTeamScoped reports whether this caller is restricted to a subset of teams.
+func (a AccessContext) IsTeamScoped() bool {
+	return len(a.AllowedTeams) > 0
 }
 
 // CanAccessTeam reports whether the caller may inspect resources owned by team.
@@ -79,10 +85,10 @@ func (e *RBACEngine) Resolve(r *http.Request, user *SessionUser, ssoEnabled bool
 	// Production SSO mode: never allow demo override headers; match strictly against verified SSO user.
 	if ssoEnabled {
 		if user == nil {
-			return AccessContext{Role: "anonymous", CanWriteVEX: false, RBACEnabled: e != nil && e.enabled}
+			return AccessContext{Role: "anonymous", CanAdmin: false, CanWriteVEX: false, RBACEnabled: e != nil && e.enabled}
 		}
 		if e == nil || !e.enabled {
-			return AccessContext{Role: "admin", CanWriteVEX: true, RBACEnabled: false}
+			return AccessContext{Role: "admin", CanAdmin: true, CanWriteVEX: true, RBACEnabled: false}
 		}
 		email := strings.ToLower(strings.TrimSpace(user.Email))
 		dom := strings.ToLower(strings.TrimSpace(user.Domain))
@@ -118,6 +124,7 @@ func (e *RBACEngine) Resolve(r *http.Request, user *SessionUser, ssoEnabled bool
 
 	return AccessContext{
 		Role:        "admin",
+		CanAdmin:    true,
 		CanWriteVEX: true,
 		RBACEnabled: e != nil && e.enabled,
 	}
@@ -127,10 +134,10 @@ func buildAccessContext(role string, teams []string, enabled, demoOverride bool)
 	r := strings.ToLower(strings.TrimSpace(role))
 	switch r {
 	case "admin":
-		return AccessContext{Role: "admin", CanWriteVEX: true, RBACEnabled: enabled, IsDemoOverride: demoOverride}
+		return AccessContext{Role: "admin", CanAdmin: true, CanWriteVEX: true, RBACEnabled: enabled, IsDemoOverride: demoOverride}
 	case "team_member":
-		return AccessContext{Role: "team_member", AllowedTeams: teams, CanWriteVEX: true, RBACEnabled: enabled, IsDemoOverride: demoOverride}
+		return AccessContext{Role: "team_member", AllowedTeams: teams, CanAdmin: false, CanWriteVEX: true, RBACEnabled: enabled, IsDemoOverride: demoOverride}
 	default:
-		return AccessContext{Role: "security_auditor", AllowedTeams: teams, CanWriteVEX: false, RBACEnabled: enabled, IsDemoOverride: demoOverride}
+		return AccessContext{Role: "security_auditor", AllowedTeams: teams, CanAdmin: false, CanWriteVEX: false, RBACEnabled: enabled, IsDemoOverride: demoOverride}
 	}
 }

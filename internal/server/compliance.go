@@ -64,6 +64,10 @@ func (s *Store) EvaluateCompliance(ctx context.Context, framework string) (*Comp
 		return nil, err
 	}
 
+	return evaluateComplianceFromData(fw, ov, apps, hosts, vulns, certs), nil
+}
+
+func evaluateComplianceFromData(fw string, ov *OverviewResponse, apps []AppSummary, hosts []HostSummary, vulns []VulnerabilitySummary, certs []TLSCertView) *ComplianceReport {
 	now := time.Now().UTC()
 
 	// Pre-compute live audit metrics
@@ -317,7 +321,7 @@ func (s *Store) EvaluateCompliance(ctx context.Context, framework string) (*Comp
 	sum := sha256.Sum256(canonical)
 	report.SHA256Digest = hex.EncodeToString(sum[:])
 	report.MarkdownReport = renderComplianceMarkdown(report)
-	return report, nil
+	return report
 }
 
 func renderComplianceMarkdown(r *ComplianceReport) string {

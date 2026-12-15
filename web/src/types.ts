@@ -280,9 +280,11 @@ export interface AuthStatus {
   login_url?: string;
   role?: string;
   allowed_teams?: string[];
+  can_admin?: boolean;
   can_write_vex?: boolean;
   rbac_enabled?: boolean;
   is_demo_override?: boolean;
+  available_teams?: string[];
 }
 
 export interface SyncStatus {

@@ -367,8 +367,39 @@ export default function App() {
     setDemoRole(nextRole);
     setDemoRoleHeader(nextRole);
     setSelectedAppId(null);
+    setSyncMsg('');
     loadAll();
   };
+
+  const effectiveRole = authStatus?.sso_enabled
+    ? authStatus.role || 'anonymous'
+    : demoRole === 'security_auditor'
+      ? 'security_auditor'
+      : demoRole.startsWith('team:')
+        ? 'team_member'
+        : authStatus?.role || 'admin';
+  const canAdmin = authStatus?.sso_enabled
+    ? (authStatus.can_admin ?? effectiveRole === 'admin')
+    : effectiveRole === 'admin';
+  const canWriteVEX = authStatus?.sso_enabled
+    ? (authStatus.can_write_vex ?? effectiveRole !== 'security_auditor')
+    : effectiveRole !== 'security_auditor';
+  const allowedTeams = authStatus?.sso_enabled
+    ? authStatus.allowed_teams || []
+    : demoRole.startsWith('team:')
+      ? [demoRole.slice(5)]
+      : [];
+  const previewTeams = (() => {
+    if (authStatus?.available_teams && authStatus.available_teams.length > 0) {
+      return authStatus.available_teams;
+    }
+    const fromApps = Array.from(new Set(apps.map((a) => a.team).filter((t) => t && t !== 'unassigned'))).sort();
+    if (fromApps.length > 0) return fromApps;
+    return ['fulfilment-eng', 'supply-chain', 'digital-experience', 'store-systems'];
+  })();
+  const roleRenderKey = authStatus?.sso_enabled
+    ? `${authStatus.role || 'anon'}::${(authStatus.allowed_teams || []).join(',')}`
+    : demoRole || 'admin';
 
   const navItems: { id: Tab; label: string; icon: typeof Activity; badge?: number }[] = [
     { id: 'overview', label: 'Landscape Overview', icon: Activity },
@@ -381,11 +412,11 @@ export default function App() {
     { id: 'changes', label: 'Change Timeline', icon: GitCommitHorizontal, badge: changes.length },
     { id: 'compliance', label: 'Compliance & Audit', icon: FileCheck2 },
     { id: 'integrations', label: 'Slack & ServiceNow', icon: Plug },
-    { id: 'apps', label: 'Applications', icon: Boxes, badge: apps.length || overview?.total_apps },
+    { id: 'apps', label: 'Applications', icon: Boxes, badge: overview ? overview.total_apps : apps.length },
     { id: 'runtimes', label: 'Runtimes & Folders', icon: Cpu, badge: overview?.total_processes },
-    { id: 'vulnerabilities', label: 'Vulnerabilities (CVEs)', icon: ShieldAlert, badge: vulns.length || overview?.unique_cves },
+    { id: 'vulnerabilities', label: 'Vulnerabilities (CVEs)', icon: ShieldAlert, badge: overview ? overview.unique_cves : vulns.length },
     { id: 'components', label: 'Libraries (SBOM)', icon: Layers },
-    { id: 'hosts', label: 'Hosts & OS', icon: Server, badge: overview?.total_hosts },
+    { id: 'hosts', label: 'Hosts & OS', icon: Server, badge: overview ? overview.total_hosts : hosts.length },
   ];
 
   return (
@@ -456,11 +487,13 @@ export default function App() {
               </button>
             </div>
           )}
-          {!authStatus?.user && authStatus?.demo_mode && (
+          {!authStatus?.user && !authStatus?.sso_enabled && (
             <div className="mb-2.5 space-y-2">
-              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center font-mono text-[10px] font-semibold text-emerald-300">
-                DEMO MODE · NO LOGIN REQUIRED
-              </div>
+              {authStatus?.demo_mode && (
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-center font-mono text-[10px] font-semibold text-emerald-300">
+                  DEMO MODE · NO LOGIN REQUIRED
+                </div>
+              )}
               <div>
                 <label
                   htmlFor="rbac-demo-select"
@@ -477,10 +510,11 @@ export default function App() {
                 >
                   <option value="">Admin (Full Estate)</option>
                   <option value="security_auditor">Security Auditor (Read-Only)</option>
-                  <option value="team:fulfilment-eng">Team: fulfilment-eng</option>
-                  <option value="team:supply-chain">Team: supply-chain</option>
-                  <option value="team:digital-experience">Team: digital-experience</option>
-                  <option value="team:store-systems">Team: store-systems</option>
+                  {previewTeams.map((teamName) => (
+                    <option key={teamName} value={`team:${teamName}`}>
+                      Team: {teamName}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -562,14 +596,42 @@ export default function App() {
             </button>
             <button
               onClick={handleSyncCVEs}
-              disabled={syncing}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+              disabled={syncing || !canAdmin}
+              title={!canAdmin ? 'Admin RBAC role required to trigger global CVE sync' : undefined}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <ShieldAlert className={`h-3.5 w-3.5 ${syncing ? 'animate-pulse' : ''}`} />
-              {syncing ? 'Syncing OSV.dev...' : 'Sync CVEs'}
+              {syncing ? 'Syncing OSV.dev...' : !canAdmin ? 'Sync CVEs (Admin)' : 'Sync CVEs'}
             </button>
           </div>
         </header>
+
+        {effectiveRole !== 'admin' && (
+          <div
+            data-testid="rbac-scope-banner"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-500/35 bg-indigo-950/45 px-6 py-2 text-xs text-indigo-100"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <UserCheck className="h-3.5 w-3.5 text-indigo-300" />
+              <span className="font-semibold uppercase tracking-wide text-indigo-200">
+                RBAC Scope Active: {effectiveRole === 'security_auditor' ? 'Security Auditor (Read-Only)' : `Team Member (${allowedTeams.join(', ')})`}
+              </span>
+              <span className="text-indigo-200/80">
+                {effectiveRole === 'security_auditor'
+                  ? '· Full-estate visibility · VEX triage, CVE sync & 3rd-party push actions locked (HTTP 403).'
+                  : `· Strictly scoped to ${allowedTeams.join(', ')} across all tabs & exports · VEX write enabled for own apps · Audit log & global syncs locked.`}
+              </span>
+            </div>
+            {(authStatus?.is_demo_override || demoRole !== '') && (
+              <button
+                onClick={() => handleRoleChange('')}
+                className="rounded-md border border-indigo-400/40 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 transition hover:bg-indigo-500/35"
+              >
+                Reset to Admin
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Mobile Nav */}
         <div className="flex gap-1.5 overflow-x-auto border-b border-slate-800 px-4 py-2 md:hidden">
@@ -621,27 +683,35 @@ export default function App() {
             )}
 
             <Suspense fallback={pageFallback}>
-              {tab === 'scorecards' && <ScorecardsPage />}
+              {tab === 'scorecards' && <ScorecardsPage key={`scorecards-${roleRenderKey}`} />}
 
-              {tab === 'policies' && <PoliciesPage onSelectApp={openApp} />}
+              {tab === 'policies' && <PoliciesPage key={`policies-${roleRenderKey}`} onSelectApp={openApp} />}
 
-              {tab === 'posture' && <PosturePage onSelectApp={openApp} />}
+              {tab === 'posture' && <PosturePage key={`posture-${roleRenderKey}`} onSelectApp={openApp} />}
 
-              {tab === 'licenses' && <LicensesPage onSelectApp={openApp} />}
+              {tab === 'licenses' && <LicensesPage key={`licenses-${roleRenderKey}`} onSelectApp={openApp} />}
 
-              {tab === 'integrations' && <IntegrationsPage />}
+              {tab === 'integrations' && (
+                <IntegrationsPage key={`integrations-${roleRenderKey}`} canAdmin={canAdmin} role={effectiveRole} />
+              )}
 
-              {tab === 'map' && <LandscapeMapPage apps={apps} onSelectApp={openApp} />}
+              {tab === 'map' && (
+                <LandscapeMapPage key={`map-${roleRenderKey}`} apps={apps} onSelectApp={openApp} />
+              )}
 
               {tab === 'legacy' && <LegacyRadarPage items={legacyItems} onSelectApp={openApp} />}
 
               {tab === 'changes' && <ChangesPage events={changes} onSelectApp={openApp} />}
 
-              {tab === 'compliance' && <CompliancePage />}
+              {tab === 'compliance' && <CompliancePage key={`compliance-${roleRenderKey}`} />}
 
               {tab === 'apps' &&
                 (selectedAppId ? (
-                  <AppDetailPage appId={selectedAppId} onBack={() => setSelectedAppId(null)} />
+                  <AppDetailPage
+                    key={`appdetail-${selectedAppId}-${roleRenderKey}`}
+                    appId={selectedAppId}
+                    onBack={() => setSelectedAppId(null)}
+                  />
                 ) : (
                   <AppsPage apps={apps} onSelectApp={openApp} />
                 ))}
@@ -652,14 +722,14 @@ export default function App() {
                 <VulnerabilitiesPage
                   vulns={vulns}
                   onSelectApp={openApp}
-                  canWriteVEX={authStatus?.can_write_vex ?? true}
+                  canWriteVEX={canWriteVEX}
                   onVEXUpdated={loadAll}
                 />
               )}
 
-              {tab === 'components' && <ComponentsPage onSelectApp={openApp} />}
+              {tab === 'components' && <ComponentsPage key={`components-${roleRenderKey}`} onSelectApp={openApp} />}
 
-              {tab === 'hosts' && <HostsPage hosts={hosts} />}
+              {tab === 'hosts' && <HostsPage key={`hosts-${roleRenderKey}`} hosts={hosts} />}
             </Suspense>
           </ErrorBoundary>
         </main>
@@ -667,6 +737,7 @@ export default function App() {
 
       <OnboardModal open={onboardOpen} onClose={() => setOnboardOpen(false)} />
       <CommandPalette
+        key={`cmd-${roleRenderKey}`}
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelectApp={openApp}

@@ -88,7 +88,16 @@ func (s *Store) BuildSlackDigest(ctx context.Context, webhookConfigured bool) (*
 	sc, _ := s.GetScorecards(ctx)
 	topo, _ := s.GetServiceTopology(ctx)
 	posture, _ := s.GetPostureSummary(ctx, "", "")
+	return buildSlackDigestFromData(webhookConfigured, ov, sc, topo, posture), nil
+}
 
+func buildSlackDigestFromData(
+	webhookConfigured bool,
+	ov *OverviewResponse,
+	sc *ScorecardsResponse,
+	topo *ServiceTopologyResponse,
+	posture *PostureSummaryResponse,
+) *SlackDigestResponse {
 	orgScore, orgGrade := 100, "A"
 	scoreDeltaStr := "0"
 	if sc != nil {
@@ -168,7 +177,7 @@ func (s *Store) BuildSlackDigest(ctx context.Context, webhookConfigured bool) (*
 		WebhookConfigured: webhookConfigured,
 		SummaryText:       summary,
 		SlackPayload:      payload,
-	}, nil
+	}
 }
 
 // SendSlackDigest builds and posts the Block Kit digest to webhookURL (or returns dry-run preview if unset).

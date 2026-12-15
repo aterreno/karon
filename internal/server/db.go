@@ -1338,9 +1338,23 @@ func (s *Store) ListLegacyRadar(ctx context.Context) ([]ProcessView, error) {
 
 // ExportInventoryCSV writes an executive CSV report of all discovered live runtimes, served folders, EOL status, ages, and CVE/KEV exposure.
 func (s *Store) ExportInventoryCSV(ctx context.Context, w io.Writer) error {
+	return s.ExportInventoryCSVForAccess(ctx, w, AccessContext{})
+}
+
+// ExportInventoryCSVForAccess writes a role/team-scoped executive CSV report.
+func (s *Store) ExportInventoryCSVForAccess(ctx context.Context, w io.Writer, acc AccessContext) error {
 	procs, err := s.queryProcesses(ctx, "")
 	if err != nil {
 		return err
+	}
+	if acc.IsTeamScoped() {
+		filtered := make([]ProcessView, 0, len(procs))
+		for _, p := range procs {
+			if acc.CanAccessTeam(p.Team) {
+				filtered = append(filtered, p)
+			}
+		}
+		procs = filtered
 	}
 
 	type appRisk struct {

@@ -55,9 +55,11 @@ type AuthStatus struct {
 	LoginURL       string       `json:"login_url,omitempty"`
 	Role           string       `json:"role,omitempty"`
 	AllowedTeams   []string     `json:"allowed_teams,omitempty"`
+	CanAdmin       bool         `json:"can_admin"`
 	CanWriteVEX    bool         `json:"can_write_vex"`
 	RBACEnabled    bool         `json:"rbac_enabled"`
 	IsDemoOverride bool         `json:"is_demo_override,omitempty"`
+	AvailableTeams []string     `json:"available_teams,omitempty"`
 }
 
 // AuthManager implements stateless HMAC-signed session cookies + provider-agnostic OAuth2/OIDC authorization code flow.

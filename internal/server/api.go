@@ -347,10 +347,32 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	acc := s.accessContext(r)
 	st.Role = acc.Role
 	st.AllowedTeams = acc.AllowedTeams
+	st.CanAdmin = acc.CanAdmin
 	st.CanWriteVEX = acc.CanWriteVEX
 	st.RBACEnabled = acc.RBACEnabled
 	st.IsDemoOverride = acc.IsDemoOverride
+	// Only expose distinct team names in open / demo preview mode (never under production SSO)
+	if !s.auth.Enabled() {
+		st.AvailableTeams = s.store.ListDistinctTeams(r.Context())
+	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) requireAdminRole(w http.ResponseWriter, r *http.Request, action string) (AccessContext, bool) {
+	acc := s.accessContext(r)
+	if !acc.CanAdmin {
+		s.audit.Record(AuditEvent{
+			Action:   "auth.denied",
+			Actor:    s.requestActor(r),
+			Role:     acc.Role,
+			SourceIP: requestSourceIP(r),
+			Target:   action,
+			Status:   "denied",
+		})
+		writeError(w, http.StatusForbidden, "current RBAC role ("+acc.Role+") cannot execute "+action+"; admin role required")
+		return acc, false
+	}
+	return acc, true
 }
 
 func (s *Server) requestActor(r *http.Request) string {
@@ -388,6 +410,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	fleet, err := s.store.ListAgentHealth(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	fleet, err = s.store.FilterAgentsForAccess(r.Context(), fleet, s.accessContext(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -581,7 +608,7 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
-	ov, err := s.store.GetOverview(r.Context())
+	ov, err := s.store.GetOverviewForAccess(r.Context(), s.accessContext(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -831,16 +858,10 @@ func (s *Server) handleGlobalSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	acc := s.accessContext(r)
-	if len(acc.AllowedTeams) > 0 {
-		filtered := make([]GlobalSearchHit, 0, len(resp.Hits))
-		for _, h := range resp.Hits {
-			if h.Team == "" || acc.CanAccessTeam(h.Team) {
-				filtered = append(filtered, h)
-			}
-		}
-		resp.Hits = filtered
-		resp.TotalHits = len(filtered)
+	resp, err = s.store.FilterSearchForAccess(r.Context(), resp, s.accessContext(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -851,15 +872,10 @@ func (s *Server) handleListLicenses(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	acc := s.accessContext(r)
-	if len(acc.AllowedTeams) > 0 {
-		filtered := make([]LicenseFinding, 0, len(resp.Findings))
-		for _, f := range resp.Findings {
-			if acc.CanAccessTeam(f.Team) {
-				filtered = append(filtered, f)
-			}
-		}
-		resp.Findings = filtered
+	resp, err = s.store.FilterLicensesForAccess(r.Context(), resp, s.accessContext(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -870,6 +886,7 @@ func (s *Server) handleScorecards(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	resp = FilterScorecardsForAccess(resp, s.accessContext(r))
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -880,6 +897,7 @@ func (s *Server) handleEvaluatePolicies(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	resp = FilterPoliciesForAccess(resp, s.accessContext(r))
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -926,6 +944,7 @@ func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	resp = FilterTopologyForAccess(resp, s.accessContext(r))
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -955,8 +974,9 @@ func (s *Server) handlePosture(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListVEX(w http.ResponseWriter, r *http.Request) {
+	acc := s.accessContext(r)
 	if strings.EqualFold(r.URL.Query().Get("format"), "openvex") {
-		doc, err := s.store.BuildOpenVEXDocument(r.Context())
+		doc, err := s.store.BuildOpenVEXForAccess(r.Context(), acc)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -970,11 +990,10 @@ func (s *Server) handleListVEX(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	acc := s.accessContext(r)
 	if len(acc.AllowedTeams) > 0 {
 		filtered := make([]VEXStatement, 0, len(items))
 		for _, it := range items {
-			if it.Team == "" || acc.CanAccessTeam(it.Team) {
+			if it.Team != "" && acc.CanAccessTeam(it.Team) {
 				filtered = append(filtered, it)
 			}
 		}
@@ -1062,7 +1081,7 @@ func (s *Server) handleDeleteVEX(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {
-	brief, err := s.store.BuildExecutiveBriefing(r.Context(), s.policyRules, s.policySource)
+	brief, err := s.store.BuildExecutiveBriefingForAccess(r.Context(), s.policyRules, s.policySource, s.accessContext(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1080,7 +1099,7 @@ func (s *Server) handleBriefing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSlackDigest(w http.ResponseWriter, r *http.Request) {
-	digest, err := s.store.BuildSlackDigest(r.Context(), s.webhookURL != "")
+	digest, err := s.store.BuildSlackDigestForAccess(r.Context(), s.webhookURL != "", s.accessContext(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1089,6 +1108,10 @@ func (s *Server) handleSlackDigest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSendSlackDigest(w http.ResponseWriter, r *http.Request) {
+	acc, ok := s.requireAdminRole(w, r, "POST /api/v1/integrations/slack/digest")
+	if !ok {
+		return
+	}
 	digest, err := s.store.SendSlackDigest(r.Context(), s.webhookURL)
 	status := "ok"
 	if err != nil {
@@ -1097,7 +1120,7 @@ func (s *Server) handleSendSlackDigest(w http.ResponseWriter, r *http.Request) {
 	s.audit.Record(AuditEvent{
 		Action:   "slack.digest_sent",
 		Actor:    s.requestActor(r),
-		Role:     s.accessContext(r).Role,
+		Role:     acc.Role,
 		SourceIP: requestSourceIP(r),
 		Target:   "slack-webhook",
 		Status:   status,
@@ -1116,10 +1139,19 @@ func (s *Server) handleServiceNowPreview(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	preview, err = s.store.FilterServiceNowPreviewForAccess(r.Context(), preview, s.accessContext(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, preview)
 }
 
 func (s *Server) handleServiceNowSync(w http.ResponseWriter, r *http.Request) {
+	acc, ok := s.requireAdminRole(w, r, "POST /api/v1/integrations/servicenow/sync")
+	if !ok {
+		return
+	}
 	res, err := s.store.PushServiceNow(r.Context(), s.serviceNow)
 	status := "ok"
 	if err != nil {
@@ -1128,7 +1160,7 @@ func (s *Server) handleServiceNowSync(w http.ResponseWriter, r *http.Request) {
 	s.audit.Record(AuditEvent{
 		Action:   "servicenow.synced",
 		Actor:    s.requestActor(r),
-		Role:     s.accessContext(r).Role,
+		Role:     acc.Role,
 		SourceIP: requestSourceIP(r),
 		Target:   firstNonEmpty(s.serviceNow.InstanceURL, "servicenow-preview"),
 		Status:   status,
@@ -1141,6 +1173,10 @@ func (s *Server) handleServiceNowSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDXSync(w http.ResponseWriter, r *http.Request) {
+	acc, ok := s.requireAdminRole(w, r, "POST /api/v1/integrations/dx/sync")
+	if !ok {
+		return
+	}
 	res, err := s.store.PushDXCatalog(r.Context(), s.dx)
 	status := "ok"
 	if err != nil {
@@ -1153,7 +1189,7 @@ func (s *Server) handleDXSync(w http.ResponseWriter, r *http.Request) {
 	s.audit.Record(AuditEvent{
 		Action:   "dx.synced",
 		Actor:    s.requestActor(r),
-		Role:     s.accessContext(r).Role,
+		Role:     acc.Role,
 		SourceIP: requestSourceIP(r),
 		Target:   "dx-catalog",
 		Status:   status,
@@ -1172,9 +1208,7 @@ func (s *Server) handleListRuntimes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if rows == nil {
-		rows = []RuntimeMatrixRow{}
-	}
+	rows = FilterRuntimesForAccess(rows, s.accessContext(r))
 	writeJSON(w, http.StatusOK, rows)
 }
 
@@ -1184,9 +1218,7 @@ func (s *Server) handleListLegacyRadar(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if rows == nil {
-		rows = []ProcessView{}
-	}
+	rows = FilterProcessesForAccess(rows, s.accessContext(r))
 	writeJSON(w, http.StatusOK, rows)
 }
 
@@ -1198,8 +1230,10 @@ func (s *Server) handleListChanges(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if events == nil {
-		events = []ChangeEvent{}
+	events, err = s.store.FilterChangesForAccess(r.Context(), events, s.accessContext(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, events)
 }
@@ -1210,14 +1244,16 @@ func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if certs == nil {
-		certs = []TLSCertView{}
+	certs, err = s.store.FilterCertificatesForAccess(r.Context(), certs, s.accessContext(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, certs)
 }
 
 func (s *Server) handleCompliance(w http.ResponseWriter, r *http.Request) {
-	report, err := s.store.EvaluateCompliance(r.Context(), r.URL.Query().Get("framework"))
+	report, err := s.store.EvaluateComplianceForAccess(r.Context(), r.URL.Query().Get("framework"), s.accessContext(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1228,7 +1264,7 @@ func (s *Server) handleCompliance(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleExportInventoryCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="karon-inventory.csv"`)
-	if err := s.store.ExportInventoryCSV(r.Context(), w); err != nil {
+	if err := s.store.ExportInventoryCSVForAccess(r.Context(), w, s.accessContext(r)); err != nil {
 		log.Printf("[karon-server] csv export error: %v", err)
 	}
 }
@@ -1239,8 +1275,10 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if hosts == nil {
-		hosts = []HostSummary{}
+	hosts, err = s.store.FilterHostsForAccess(r.Context(), hosts, s.accessContext(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, hosts)
 }
@@ -1249,7 +1287,7 @@ func (s *Server) handleListComponents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
-	comps, err := s.store.ListComponentsPaged(r.Context(), q.Get("q"), q.Get("ecosystem"), q.Get("app_id"), limit, offset)
+	comps, err := s.store.ListComponentsForAccess(r.Context(), q.Get("q"), q.Get("ecosystem"), q.Get("app_id"), limit, offset, s.accessContext(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1267,32 +1305,7 @@ func (s *Server) handleListVulnerabilities(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	acc := s.accessContext(r)
-	if len(acc.AllowedTeams) > 0 {
-		filtered := make([]VulnerabilitySummary, 0, len(vulns))
-		for _, v := range vulns {
-			keptTargets := make([]VulnImpactTarget, 0, len(v.BlastRadius))
-			appsSet := map[string]bool{}
-			hostsSet := map[string]bool{}
-			for _, br := range v.BlastRadius {
-				if acc.CanAccessTeam(br.Team) {
-					keptTargets = append(keptTargets, br)
-					appsSet[br.AppID] = true
-					hostsSet[br.HostID] = true
-				}
-			}
-			if len(keptTargets) > 0 {
-				v.BlastRadius = keptTargets
-				v.AffectedApps = len(appsSet)
-				v.AffectedHosts = len(hostsSet)
-				filtered = append(filtered, v)
-			}
-		}
-		vulns = filtered
-	}
-	if vulns == nil {
-		vulns = []VulnerabilitySummary{}
-	}
+	vulns = FilterVulnerabilitiesForAccess(vulns, s.accessContext(r))
 	writeJSON(w, http.StatusOK, vulns)
 }
 
@@ -1301,6 +1314,9 @@ func (s *Server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSyncVulnerabilities(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminRole(w, r, "POST /api/v1/vulnerabilities/sync"); !ok {
+		return
+	}
 	if s.syncCooldown > 0 {
 		s.syncMu.Lock()
 		if !s.lastManualSync.IsZero() {

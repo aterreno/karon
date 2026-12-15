@@ -323,11 +323,12 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 
 	switch name {
 	case "karon_overview":
-		ov, err := s.store.GetOverview(ctx)
+		ov, err := s.store.GetOverviewForAccess(ctx, acc)
 		if err != nil {
 			return "error loading overview: " + err.Error(), true
 		}
 		sc, _ := s.store.GetScorecards(ctx)
+		sc = FilterScorecardsForAccess(sc, acc)
 		out := map[string]any{"overview": ov}
 		if sc != nil {
 			out["org_hygiene_score"] = sc.OrgScore
@@ -344,8 +345,9 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if err != nil {
 			return "search failed: " + err.Error(), true
 		}
-		if len(acc.AllowedTeams) > 0 {
-			res = filterSearchByAccess(res, acc)
+		res, err = s.store.FilterSearchForAccess(ctx, res, acc)
+		if err != nil {
+			return "search filter failed: " + err.Error(), true
 		}
 		return marshalCleanJSON(res), false
 
@@ -411,6 +413,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if err != nil {
 			return "topology error: " + err.Error(), true
 		}
+		topo = FilterTopologyForAccess(topo, acc)
 		return marshalCleanJSON(map[string]any{
 			"attack_paths": topo.AttackPaths,
 			"edge_count":   len(topo.Edges),
@@ -427,6 +430,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if err != nil {
 			return "policy evaluation error: " + err.Error(), true
 		}
+		rep = FilterPoliciesForAccess(rep, acc)
 		return marshalCleanJSON(rep), false
 
 	case "karon_get_team_scorecards":
@@ -434,6 +438,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 		if err != nil {
 			return "scorecards error: " + err.Error(), true
 		}
+		sc = FilterScorecardsForAccess(sc, acc)
 		return marshalCleanJSON(sc), false
 
 	default:
@@ -444,7 +449,7 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, args map[strin
 func (s *Server) readMCPResource(ctx context.Context, uri string, acc AccessContext) (string, error) {
 	switch uri {
 	case "karon://overview":
-		ov, err := s.store.GetOverview(ctx)
+		ov, err := s.store.GetOverviewForAccess(ctx, acc)
 		if err != nil {
 			return "", err
 		}
@@ -457,6 +462,7 @@ func (s *Server) readMCPResource(ctx context.Context, uri string, acc AccessCont
 		if err != nil {
 			return "", err
 		}
+		sc = FilterScorecardsForAccess(sc, acc)
 		return marshalCleanJSON(sc), nil
 	default:
 		return "", fmt.Errorf("resource not found: %s", uri)
@@ -475,19 +481,4 @@ func (s *Server) resolveAppForMCP(ctx context.Context, query string) (string, *A
 		}
 	}
 	return "", nil, fmt.Errorf("application %q not found", query)
-}
-
-func filterSearchByAccess(res *GlobalSearchResponse, acc AccessContext) *GlobalSearchResponse {
-	if res == nil || len(acc.AllowedTeams) == 0 {
-		return res
-	}
-	filtered := make([]GlobalSearchHit, 0, len(res.Hits))
-	for _, h := range res.Hits {
-		if h.Team == "" || acc.CanAccessTeam(h.Team) {
-			filtered = append(filtered, h)
-		}
-	}
-	res.Hits = filtered
-	res.TotalHits = len(filtered)
-	return res
 }

@@ -48,6 +48,12 @@ function authHeaders(extra?: Record<string, string>): HeadersInit | undefined {
   return h;
 }
 
+function withDemoRoleParam(url: string): string {
+  if (!activeDemoRole) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}demo_role=${encodeURIComponent(activeDemoRole)}`;
+}
+
 async function getJSON<T>(url: string): Promise<T> {
   const headers = authHeaders();
   const res = headers ? await fetch(url, { headers }) : await fetch(url);
@@ -117,26 +123,26 @@ export const api = {
     getJSON<ComplianceReport>(`/api/v1/compliance?framework=${encodeURIComponent(framework)}`),
 
   getAppSBOMUrl: (id: string) =>
-    `/api/v1/apps/${encodeURIComponent(id)}/sbom`,
+    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/sbom`),
 
   getBackstageUrl: (id: string) =>
-    `/api/v1/apps/${encodeURIComponent(id)}/backstage`,
+    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/backstage`),
 
   getAppRenovateUrl: (id: string, download = true) =>
-    `/api/v1/apps/${encodeURIComponent(id)}/renovate${download ? '?download=1' : ''}`,
+    withDemoRoleParam(`/api/v1/apps/${encodeURIComponent(id)}/renovate${download ? '?download=1' : ''}`),
 
   getAppAIPrompts: (id: string) =>
     getJSON<AIFixKit>(`/api/v1/apps/${encodeURIComponent(id)}/ai-prompts`),
 
   getOrgRenovatePresetUrl: (download = false) =>
-    `/api/v1/renovate-preset.json${download ? '?download=1' : ''}`,
+    withDemoRoleParam(`/api/v1/renovate-preset.json${download ? '?download=1' : ''}`),
 
   getOrgRenovatePreset: () => getJSON<Record<string, unknown>>('/api/v1/renovate-preset.json'),
 
   getAuditLog: (limit = 25) => getJSON<AuditLogResponse>(`/api/v1/audit?limit=${limit}`),
 
   getAuditJsonlUrl: (download = true) =>
-    `/api/v1/audit?format=jsonl${download ? '&download=1' : ''}`,
+    withDemoRoleParam(`/api/v1/audit?format=jsonl${download ? '&download=1' : ''}`),
 
   callMCP: (method: string, params?: Record<string, unknown>) =>
     sendJSON<MCPResponse>('/api/v1/mcp', 'POST', {
@@ -181,10 +187,10 @@ export const api = {
 
   deleteVEX: (id: number) => sendJSON<{ status: string }>(`/api/v1/vex/${id}`, 'DELETE'),
 
-  getOpenVEXUrl: () => '/api/v1/vex?format=openvex',
+  getOpenVEXUrl: () => withDemoRoleParam('/api/v1/vex?format=openvex'),
 
   getBriefingHtmlUrl: (download = false) =>
-    `/api/v1/briefing?format=html${download ? '&download=1' : ''}`,
+    withDemoRoleParam(`/api/v1/briefing?format=html${download ? '&download=1' : ''}`),
 
   getSlackDigest: () => getJSON<SlackDigestResponse>('/api/v1/integrations/slack/digest'),
 
@@ -202,7 +208,7 @@ export const api = {
 
   listLegacyRadar: () => getJSON<ProcessView[]>('/api/v1/legacy'),
 
-  getExportCSVUrl: () => '/api/v1/export/inventory.csv',
+  getExportCSVUrl: () => withDemoRoleParam('/api/v1/export/inventory.csv'),
 
   listHosts: (platform?: string) =>
     getJSON<HostSummary[]>(
@@ -232,7 +238,10 @@ export const api = {
   getSyncStatus: () => getJSON<SyncStatus>('/api/v1/vulnerabilities/status'),
 
   triggerCVESync: async () => {
-    const res = await fetch('/api/v1/vulnerabilities/sync', { method: 'POST' });
+    const headers = authHeaders();
+    const res = headers
+      ? await fetch('/api/v1/vulnerabilities/sync', { method: 'POST', headers })
+      : await fetch('/api/v1/vulnerabilities/sync', { method: 'POST' });
     if (!res.ok) {
       let msg = `Sync failed (${res.status})`;
       try {

@@ -190,6 +190,10 @@ func (s *Store) BuildOpenVEXDocument(ctx context.Context) (*OpenVEXDocument, err
 	if err != nil {
 		return nil, err
 	}
+	return buildOpenVEXFromItems(items), nil
+}
+
+func buildOpenVEXFromItems(items []VEXStatement) *OpenVEXDocument {
 	now := time.Now().UTC().Format(time.RFC3339)
 	doc := &OpenVEXDocument{
 		Context:    "https://openvex.dev/ns/v0.2.0",
@@ -225,7 +229,7 @@ func (s *Store) BuildOpenVEXDocument(ctx context.Context) (*OpenVEXDocument, err
 			Timestamp:       firstNonEmpty(st.UpdatedAt, now),
 		})
 	}
-	return doc, nil
+	return doc
 }
 
 func parseVEXExpiry(raw string) (time.Time, error) {

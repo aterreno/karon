@@ -16,7 +16,14 @@ import {
 import { api } from '../api';
 import type { AuditLogResponse, ServiceNowPreviewResponse, SlackDigestResponse } from '../types';
 
-export function IntegrationsPage() {
+export function IntegrationsPage({
+  canAdmin = true,
+  role = 'admin',
+}: {
+  canAdmin?: boolean;
+  role?: string;
+} = {}) {
+  const canReadAudit = role === 'admin' || role === 'security_auditor';
   const [slack, setSlack] = useState<SlackDigestResponse | null>(null);
   const [snow, setSnow] = useState<ServiceNowPreviewResponse | null>(null);
   const [orgPreset, setOrgPreset] = useState<Record<string, unknown> | null>(null);
@@ -38,7 +45,7 @@ export function IntegrationsPage() {
       api.getSlackDigest(),
       api.getServiceNowPreview(),
       api.getOrgRenovatePreset().catch(() => null),
-      api.getAuditLog(12).catch(() => null),
+      canReadAudit ? api.getAuditLog(12).catch(() => null) : Promise.resolve(null),
     ])
       .then(([sl, sn, pr, au]) => {
         setSlack(sl);
@@ -47,7 +54,7 @@ export function IntegrationsPage() {
         setAuditLog(au);
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [canReadAudit]);
 
   const copy = (key: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -359,9 +366,11 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
             </button>
             <button
               onClick={handleSendSlack}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              disabled={!canAdmin}
+              title={!canAdmin ? 'Admin RBAC role required to trigger Slack delivery' : undefined}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Send className="h-3.5 w-3.5" /> Test / Send Digest
+              <Send className="h-3.5 w-3.5" /> {canAdmin ? 'Test / Send Digest' : 'Admin Only'}
             </button>
           </div>
         </div>
@@ -417,9 +426,11 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
             </button>
             <button
               onClick={handleSyncServiceNow}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-600/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-600/30"
+              disabled={!canAdmin}
+              title={!canAdmin ? 'Admin RBAC role required to push ServiceNow sync' : undefined}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-600/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-600/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Send className="h-3.5 w-3.5" /> Test ServiceNow Sync
+              <Send className="h-3.5 w-3.5" /> {canAdmin ? 'Test ServiceNow Sync' : 'Admin Only'}
             </button>
           </div>
         </div>
@@ -462,9 +473,11 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
           </div>
           <button
             onClick={handleSyncDX}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-600/30"
+            disabled={!canAdmin}
+            title={!canAdmin ? 'Admin RBAC role required to push DX catalog sync' : undefined}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-600/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Send className="h-3.5 w-3.5" /> Sync Catalog to DX
+            <Send className="h-3.5 w-3.5" /> {canAdmin ? 'Sync Catalog to DX' : 'Admin Only'}
           </button>
         </div>
         {dxMsg && <div className="text-xs text-indigo-300">{dxMsg}</div>}
@@ -481,7 +494,11 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
                   Tamper-Evident SIEM Audit Stream (JSONL) &amp; mTLS Agent Auth
                 </h3>
                 <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
-                  {auditLog?.chain_verified !== false ? 'SHA-256 Chain Verified' : 'RBAC Restricted'}
+                  {!canReadAudit
+                    ? 'RBAC Restricted (Admin / Auditor Only)'
+                    : auditLog?.chain_verified !== false
+                      ? 'SHA-256 Chain Verified'
+                      : 'Audit Stream Ready'}
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-400">
@@ -494,30 +511,37 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() =>
-                copy(
-                  'siem-curl',
-                  `# Stream hash-chained JSONL audit events into Splunk / Datadog / Elastic:\ncurl -fsS -H "Authorization: Bearer $KARON_READ_API_KEY" \\\n  "$KARON_SERVER_URL/api/v1/audit?format=jsonl&limit=200"`
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-            >
-              {copiedKey === 'siem-curl' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedKey === 'siem-curl' ? 'Copied' : 'Copy SIEM Curl'}
-            </button>
-            <a
-              href={api.getAuditJsonlUrl(true)}
-              download="karon-audit.jsonl"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
-            >
-              <Download className="h-3.5 w-3.5" /> Download JSONL
-            </a>
-          </div>
+          {canReadAudit && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() =>
+                  copy(
+                    'siem-curl',
+                    `# Stream hash-chained JSONL audit events into Splunk / Datadog / Elastic:\ncurl -fsS -H "Authorization: Bearer $KARON_READ_API_KEY" \\\n  "$KARON_SERVER_URL/api/v1/audit?format=jsonl&limit=200"`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              >
+                {copiedKey === 'siem-curl' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey === 'siem-curl' ? 'Copied' : 'Copy SIEM Curl'}
+              </button>
+              <a
+                href={api.getAuditJsonlUrl(true)}
+                download="karon-audit.jsonl"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                <Download className="h-3.5 w-3.5" /> Download JSONL
+              </a>
+            </div>
+          )}
         </div>
 
-        {auditLog && auditLog.events.length > 0 ? (
+        {!canReadAudit ? (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-950/20 p-3.5 text-xs text-amber-200">
+            Access restricted: SIEM audit logs (<code className="text-amber-100">GET /api/v1/audit</code>) are only visible
+            to <strong>Admin</strong> and <strong>Security Auditor</strong> RBAC roles (enforced server-side with HTTP 403).
+          </div>
+        ) : auditLog && auditLog.events.length > 0 ? (
           <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/90">
             <table className="w-full text-left font-mono text-[11px]">
               <thead className="border-b border-slate-800 text-slate-400">

@@ -37,7 +37,19 @@ func (s *Store) BuildExecutiveBriefing(ctx context.Context, rules []PolicyRule, 
 	dora, _ := s.EvaluateCompliance(ctx, "dora")
 	pci, _ := s.EvaluateCompliance(ctx, "pci-dss")
 	pol, _ := s.EvaluatePolicies(ctx, rules, policySource, "", "high")
+	return buildExecutiveBriefingFromData(ov, sc, topo, posture, lic, dora, pci, pol), nil
+}
 
+func buildExecutiveBriefingFromData(
+	ov *OverviewResponse,
+	sc *ScorecardsResponse,
+	topo *ServiceTopologyResponse,
+	posture *PostureSummaryResponse,
+	lic *LicenseSummaryResponse,
+	dora *ComplianceReport,
+	pci *ComplianceReport,
+	pol *PolicyEvaluationReport,
+) *ExecutiveBriefing {
 	orgScore, orgGrade := 100, "A"
 	if sc != nil {
 		orgScore, orgGrade = sc.OrgScore, sc.OrgGrade
@@ -76,7 +88,7 @@ func (s *Store) BuildExecutiveBriefing(ctx context.Context, rules []PolicyRule, 
 		PCICompliance:  pci,
 		PolicySummary:  pol,
 		TopActions:     actions,
-	}, nil
+	}
 }
 
 // RenderExecutiveBriefingHTML generates a clean, self-contained print-to-PDF CTO/CISO executive briefing.
