@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aterreno/karon/internal/agent"
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/agent"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 func TestIngestAndLandscapeQueries(t *testing.T) {

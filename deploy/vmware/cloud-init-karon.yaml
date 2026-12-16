@@ -4,7 +4,7 @@
 
 runcmd:
   - |
-    curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \
+    curl -fsSL https://raw.githubusercontent.com/karon-sh/karon/main/scripts/install-agent.sh | \
       KARON_SERVER_URL="https://karon.internal:8080" \
       KARON_ENV="prod" \
       KARON_TEAM="infrastructure" \

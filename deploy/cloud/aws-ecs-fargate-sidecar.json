@@ -14,7 +14,7 @@
     },
     {
       "name": "karon-agent",
-      "image": "ghcr.io/aterreno/karon-agent:latest",
+      "image": "ghcr.io/karon-sh/karon-agent:latest",
       "essential": false,
       "cpu": 64,
       "memoryReservation": 64,

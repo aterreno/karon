@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 const maxSpoolFiles = 10

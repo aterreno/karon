@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 // DetectProcessProvenance passively extracts Git repository URL, commit SHA, and container image

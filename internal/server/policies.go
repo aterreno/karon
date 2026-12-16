@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 	"gopkg.in/yaml.v3"
 )
 

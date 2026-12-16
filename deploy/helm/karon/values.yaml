@@ -7,7 +7,7 @@ server:
   enabled: true
   replicas: 1
   image:
-    repository: ghcr.io/aterreno/karon-server
+    repository: ghcr.io/karon-sh/karon-server
     tag: "latest"
     pullPolicy: IfNotPresent
   service:
@@ -110,7 +110,7 @@ server:
 agent:
   enabled: true
   image:
-    repository: ghcr.io/aterreno/karon-agent
+    repository: ghcr.io/karon-sh/karon-agent
     tag: "latest"
     pullPolicy: IfNotPresent
   # Zero-config Kubernetes Pod/Namespace/Image auto-attribution via minimal read-only ClusterRole (pods: get, list)

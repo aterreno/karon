@@ -11,8 +11,8 @@ All collectors (host daemons, Kubernetes DaemonSets, sidecars, agentless cloud/h
 Multi-arch (`linux/amd64` + `linux/arm64`) images are published automatically on every release and `main` build:
 
 ```bash
-docker pull ghcr.io/aterreno/karon-server:latest
-docker pull ghcr.io/aterreno/karon-agent:latest
+docker pull ghcr.io/karon-sh/karon-server:latest
+docker pull ghcr.io/karon-sh/karon-agent:latest
 ```
 
 ---
@@ -22,7 +22,7 @@ docker pull ghcr.io/aterreno/karon-agent:latest
 | Compute Service | Recommended Karon Mode | How to Deploy |
 | :--- | :--- | :--- |
 | **Amazon EKS** | DaemonSet (`hostPID: true`) | `kubectl apply -f deploy/k8s/daemonset.yaml` ([Kubernetes Guide](./KUBERNETES.md)) |
-| **ECS on EC2** | ECS `DAEMON` Service | Run `ghcr.io/aterreno/karon-agent:latest` with `pidMode: host` across container instances. |
+| **ECS on EC2** | ECS `DAEMON` Service | Run `ghcr.io/karon-sh/karon-agent:latest` with `pidMode: host` across container instances. |
 | **ECS Fargate / EKS Fargate** | Sidecar container | Sample: [`deploy/cloud/aws-ecs-fargate-sidecar.json`](../deploy/cloud/aws-ecs-fargate-sidecar.json) (`pidMode: task`). |
 | **Amazon EC2** | Static Linux binary (`systemd` / `cron`) | Roll out via AWS Systems Manager (SSM Run Command), `scripts/install-agent.sh`, or `deploy/ansible/karon-agent.yml`. |
 | **AWS Lambda** *(Serverless)* | **Agentless API Collector** *(built-in)* | Sample: [`deploy/cloud/aws-lambda-cronjob.yaml`](../deploy/cloud/aws-lambda-cronjob.yaml) — polls `lambda:ListFunctions` read-only across regions, catching EOL runtimes (`nodejs18.x`, `python3.8`, `dotnet6`), Layers, and `LastModified` age. |
@@ -38,7 +38,7 @@ docker run --rm \
   -e KARON_SERVER_URL="https://karon.internal:8080" \
   -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \
   -e KARON_AWS_LAMBDA_ONLY="true" \
-  ghcr.io/aterreno/karon-agent:latest --once
+  ghcr.io/karon-sh/karon-agent:latest --once
 ```
 
 Or via CLI flags:
@@ -54,7 +54,7 @@ karon-agent --aws-lambda-only --aws-region=eu-west-2 \
 | Compute Service | Recommended Karon Mode | How to Deploy |
 | :--- | :--- | :--- |
 | **GKE Standard** | DaemonSet (`hostPID: true`) | `kubectl apply -f deploy/k8s/daemonset.yaml` ([Kubernetes Guide](./KUBERNETES.md)) |
-| **GKE Autopilot** | Sidecar (`shareProcessNamespace: true`) | Add `ghcr.io/aterreno/karon-agent:latest` sidecar to workload Pods. |
+| **GKE Autopilot** | Sidecar (`shareProcessNamespace: true`) | Add `ghcr.io/karon-sh/karon-agent:latest` sidecar to workload Pods. |
 | **Compute Engine (GCE)** | Static binary (`systemd` / `cron`) | Install via GCE startup-script, OS Config VM Manager, or `deploy/ansible/karon-agent.yml`. |
 | **Cloud Functions (v2) & Cloud Run** *(Serverless)* | **Agentless API Collector** *(built-in)* or sidecar | Sample: [`deploy/cloud/gcp-serverless-cronjob.yaml`](../deploy/cloud/gcp-serverless-cronjob.yaml) — automatically authenticates via GKE Workload Identity / GCE metadata server or `GCP_ACCESS_TOKEN`. |
 
@@ -74,7 +74,7 @@ docker run --rm \
   -e KARON_GCP_PROJECT="my-gcp-project-prod" \
   -e KARON_GCP_REGIONS="europe-west2,us-central1" \
   -e KARON_GCP_ONLY="true" \
-  ghcr.io/aterreno/karon-agent:latest --once
+  ghcr.io/karon-sh/karon-agent:latest --once
 ```
 
 ---
@@ -103,7 +103,7 @@ docker run --rm \
   -e KARON_SERVER_URL="https://karon.internal:8080" \
   -e KARON_AZURE_SUBSCRIPTION_ID="00001111-2222-3333-4444-555566667777" \
   -e KARON_AZURE_ONLY="true" \
-  ghcr.io/aterreno/karon-agent:latest --once
+  ghcr.io/karon-sh/karon-agent:latest --once
 ```
 
 ---
@@ -125,7 +125,7 @@ docker run --rm \
 
 ## 5. Central `karon-server` Hosting & Production Configuration
 
-- **Enterprise Production**: Run `ghcr.io/aterreno/karon-server:latest` on a single internal VM, Docker host, or Kubernetes Deployment with `1 GiB` RAM, a persistent volume (`/data`), `KARON_ENABLE_GRYPE=true`, `KARON_API_KEY=<secret>`, and HTTPS/OIDC reverse proxy.
+- **Enterprise Production**: Run `ghcr.io/karon-sh/karon-server:latest` on a single internal VM, Docker host, or Kubernetes Deployment with `1 GiB` RAM, a persistent volume (`/data`), `KARON_ENABLE_GRYPE=true`, `KARON_API_KEY=<secret>`, and HTTPS/OIDC reverse proxy.
 - **Public / Free Cloud Demo**: 1-click Docker deployment via [render.yaml](../render.yaml) (Render free tier, `KARON_ENABLE_GRYPE=false` to stay under 512 MiB RAM) or [fly.toml](../fly.toml).
 
 ### Production Environment Variables (`karon-server`)

@@ -29,9 +29,9 @@ $ConfigPath = Join-Path $ConfigDir  "agent.yaml"
 New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir | Out-Null
 
 $DownloadUrl = if ($ReleaseTag -eq "latest") {
-  "https://github.com/aterreno/karon/releases/latest/download/karon-agent-windows-amd64.exe"
+  "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-windows-amd64.exe"
 } else {
-  "https://github.com/aterreno/karon/releases/download/$ReleaseTag/karon-agent-windows-amd64.exe"
+  "https://github.com/karon-sh/karon/releases/download/$ReleaseTag/karon-agent-windows-amd64.exe"
 }
 
 Write-Host "[karon] Downloading $DownloadUrl ..."

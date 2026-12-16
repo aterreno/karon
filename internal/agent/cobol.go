@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 type cobolDetectResult struct {

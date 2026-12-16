@@ -255,7 +255,7 @@ export default function App() {
 
   const appVersion = (
     overview?.server_version ||
-    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '1.1.0')
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '1.2.0')
   ).replace(/^v/, '');
 
   const pageFallback = (

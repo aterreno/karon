@@ -79,7 +79,7 @@ echo "==> [Guide 1/7] Quick Start, Dry-Run & Docker Server"
 docker run --rm alpine:3.21 sh -c '
   apk add --no-cache curl >/dev/null 2>&1
   ARCH="$(uname -m | sed "s/x86_64/amd64/;s/aarch64/arm64/")"
-  curl -fsSL -o /tmp/karon-agent "https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-${ARCH}"
+  curl -fsSL -o /tmp/karon-agent "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-linux-${ARCH}"
   chmod +x /tmp/karon-agent
   /tmp/karon-agent --once --dry-run --app="sandbox-host" --env="dev" --team="platform-eng"
 ' > "$TMP_DIR/g1-alpine-dryrun.json" 2>"$TMP_DIR/g1-alpine.err"
@@ -95,7 +95,7 @@ pass "1A. Clean Alpine Linux container: curl release binary + --once --dry-run e
 
 # 1B. Clean isolated GOPATH go install test (works even when ~/go/bin is NOT in PATH!)
 GOPATH_ISOLATED="$TMP_DIR/clean-gopath"
-GOPATH="$GOPATH_ISOLATED" go install github.com/aterreno/karon/cmd/karon-agent@latest >/dev/null 2>&1
+GOPATH="$GOPATH_ISOLATED" go install github.com/karon-sh/karon/cmd/karon-agent@latest >/dev/null 2>&1
 GOPATH="$GOPATH_ISOLATED" bash -c '
   "$(go env GOPATH)/bin/karon-agent" --once --dry-run --app="my-workstation" --env="dev"
 ' > "$TMP_DIR/g1-goinstall-dryrun.json" 2>"$TMP_DIR/g1-goinstall.err"
@@ -114,7 +114,7 @@ CONTAINERS+=("$SRV_SQLITE")
 docker run -d --name "$SRV_SQLITE" --network "$NET_NAME" --network-alias karon-gv-server \
   -p 18091:8080 \
   -e KARON_SEED_DEMO=true -e KARON_ENABLE_GRYPE=false \
-  ghcr.io/aterreno/karon-server:latest >/dev/null
+  ghcr.io/karon-sh/karon-server:latest >/dev/null
 wait_http "http://127.0.0.1:18091/healthz" || fail "GHCR karon-server failed to become healthy"
 curl -fsS "http://127.0.0.1:18091/api/v1/overview" | grep -q '"total_apps"' || fail "overview JSON missing total_apps"
 curl -fsS -o /dev/null "http://127.0.0.1:18091/app" || fail "/app returned non-200"
@@ -145,20 +145,20 @@ grep -q "kind: DaemonSet" "$TMP_DIR/helm-ha.yaml" || fail "Helm template missing
 pass "2A. Clean alpine/helm container: helm lint & HA Postgres+SSO helm template succeeded"
 
 # 2B. Raw K8s manifest URLs on GitHub
-curl -fsSI "https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/server.yaml" >/dev/null
-curl -fsSI "https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml" >/dev/null
+curl -fsSI "https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/server.yaml" >/dev/null
+curl -fsSI "https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/daemonset.yaml" >/dev/null
 pass "2B. Raw Kubernetes manifests (server.yaml & daemonset.yaml) reachable on GitHub"
 
 # 2C. Clean Sigstore Cosign container verifying signed GHCR images
 if [ "${SKIP_COSIGN:-0}" != "1" ]; then
   docker run --rm ghcr.io/sigstore/cosign/cosign:v2.4.1 verify \
-    --certificate-identity-regexp='https://github\.com/aterreno/karon/.*' \
+    --certificate-identity-regexp='https://github\.com/karon-sh/karon/.*' \
     --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
-    ghcr.io/aterreno/karon-server:latest >/dev/null 2>&1 || fail "Cosign verify failed for karon-server:latest"
+    ghcr.io/karon-sh/karon-server:latest >/dev/null 2>&1 || fail "Cosign verify failed for karon-server:latest"
   docker run --rm ghcr.io/sigstore/cosign/cosign:v2.4.1 verify \
-    --certificate-identity-regexp='https://github\.com/aterreno/karon/.*' \
+    --certificate-identity-regexp='https://github\.com/karon-sh/karon/.*' \
     --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
-    ghcr.io/aterreno/karon-agent:latest >/dev/null 2>&1 || fail "Cosign verify failed for karon-agent:latest"
+    ghcr.io/karon-sh/karon-agent:latest >/dev/null 2>&1 || fail "Cosign verify failed for karon-agent:latest"
   pass "2C. Clean Cosign container verified keyless Sigstore signatures on both GHCR images"
 fi
 
@@ -206,10 +206,10 @@ echo ""
 echo "==> [Guide 4/7] Windows Server, IIS & .NET Release Artifacts"
 
 curl -fsSL -o "$TMP_DIR/karon-agent.exe" \
-  "https://github.com/aterreno/karon/releases/latest/download/karon-agent-windows-amd64.exe"
+  "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-windows-amd64.exe"
 MAGIC="$(head -c 2 "$TMP_DIR/karon-agent.exe")"
 [ "$MAGIC" = "MZ" ] || fail "Windows binary missing MZ PE header"
-curl -fsS "https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.ps1" \
+curl -fsS "https://raw.githubusercontent.com/karon-sh/karon/main/scripts/install-agent.ps1" \
   | grep -q "KaronDiscoveryAgent" || fail "install-agent.ps1 missing KaronDiscoveryAgent task"
 pass "4A. Windows static PE binary (MZ header) & install-agent.ps1 verified live from GitHub"
 
@@ -233,16 +233,16 @@ for asset in karon-agent-linux-amd64 karon-agent-linux-arm64 karon-agent-linux-s
              karon-agent-linux-ppc64le karon-agent-aix-ppc64 karon-agent-darwin-arm64 \
              karon-agent-windows-amd64.exe karon-server-linux-amd64 \
              checksums.txt checksums.txt.sigstore.json; do
-  curl -fsSIL "https://github.com/aterreno/karon/releases/latest/download/${asset}" >/dev/null \
+  curl -fsSIL "https://github.com/karon-sh/karon/releases/latest/download/${asset}" >/dev/null \
     || fail "Release asset missing: ${asset}"
 done
 
 if [ "${SKIP_COSIGN:-0}" != "1" ]; then
-  curl -fsSL -o "$TMP_DIR/checksums.txt" "https://github.com/aterreno/karon/releases/latest/download/checksums.txt"
-  curl -fsSL -o "$TMP_DIR/checksums.txt.sigstore.json" "https://github.com/aterreno/karon/releases/latest/download/checksums.txt.sigstore.json"
+  curl -fsSL -o "$TMP_DIR/checksums.txt" "https://github.com/karon-sh/karon/releases/latest/download/checksums.txt"
+  curl -fsSL -o "$TMP_DIR/checksums.txt.sigstore.json" "https://github.com/karon-sh/karon/releases/latest/download/checksums.txt.sigstore.json"
   docker run --rm -v "$TMP_DIR:/work:ro" ghcr.io/sigstore/cosign/cosign:v2.4.1 verify-blob \
     --bundle /work/checksums.txt.sigstore.json \
-    --certificate-identity-regexp='https://github\.com/aterreno/karon/.*' \
+    --certificate-identity-regexp='https://github\.com/karon-sh/karon/.*' \
     --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
     /work/checksums.txt >/dev/null 2>&1 || fail "Cosign verify-blob failed for release checksums.txt"
   pass "6B. All 10 GitHub Release assets reachable & checksums.txt Cosign bundle cryptographically verified"
@@ -294,7 +294,7 @@ docker run -d --name "$SRV_PG" --network "$NET_NAME" \
   -e KARON_SEED_DEMO=true \
   -e KARON_ENABLE_GRYPE=false \
   -e KARON_API_KEY="guide-secret-token" \
-  ghcr.io/aterreno/karon-server:latest >/dev/null
+  ghcr.io/karon-sh/karon-server:latest >/dev/null
 
 wait_http "http://127.0.0.1:18092/healthz" || fail "Postgres-backed karon-server failed to start"
 
@@ -332,7 +332,7 @@ docker run -d --name "$SRV_SSO" --network "$NET_NAME" \
   -e KARON_GOOGLE_CLIENT_SECRET="test-secret" \
   -e KARON_GOOGLE_ALLOWED_DOMAINS="example.org" \
   -e KARON_SESSION_SECRET="0123456789abcdef0123456789abcdef" \
-  ghcr.io/aterreno/karon-server:latest >/dev/null
+  ghcr.io/karon-sh/karon-server:latest >/dev/null
 
 wait_http "http://127.0.0.1:18093/healthz" || fail "Google SSO karon-server failed to start"
 curl -fsS "http://127.0.0.1:18093/api/v1/auth/me" | grep -q '"sso_enabled":true' || fail "SSO not active on /api/v1/auth/me"

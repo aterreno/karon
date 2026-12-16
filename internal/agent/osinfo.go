@@ -13,7 +13,7 @@ import (
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/mem"
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 // CollectHostInfo inspects the host OS, kernel, hardware, network, and hosting platform.

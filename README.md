@@ -31,16 +31,17 @@
      /         KARON — RUNTIME & CVE ATLAS            \
 ```
 
-[![CI](https://github.com/aterreno/karon/actions/workflows/ci.yml/badge.svg)](https://github.com/aterreno/karon/actions/workflows/ci.yml)
-[![Docs & Homepage](https://img.shields.io/badge/Docs_%26_Homepage-GitHub_Pages-06b6d4.svg)](https://aterreno.github.io/karon/)
-[![Live Demo](https://img.shields.io/badge/Live_Console-Render-6366f1.svg)](https://karon-demo.onrender.com/app)
+[![CI](https://github.com/karon-sh/karon/actions/workflows/ci.yml/badge.svg)](https://github.com/karon-sh/karon/actions/workflows/ci.yml)
+[![Docs & Homepage](https://img.shields.io/badge/Docs_%26_Homepage-GitHub_Pages-06b6d4.svg)](https://karon.sh/)
+[![Live Demo](https://img.shields.io/badge/Live_Console-Render-6366f1.svg)](https://demo.karon.sh/app)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-indigo.svg)](./LICENSE)
 
-- **Instant Homepage & Engineering How-To Docs (GitHub Pages — zero cold start)**: [https://aterreno.github.io/karon/](https://aterreno.github.io/karon/)
-- **Interactive Live Landscape Console (Render)**: [https://karon-demo.onrender.com/app](https://karon-demo.onrender.com/app)
-- **Executive & InfoSec Docs**: [Executive Brief (CISO/CIO/CTO)](./docs/EXECUTIVE_BRIEF.md) · [Security Policy & Threat Model](./SECURITY.md) · [3rd-Party Integrations](./docs/INTEGRATIONS.md) · [Changelog](./CHANGELOG.md)
+- **Homepage, Docs & Direct Installers (`karon.sh`)**: [https://karon.sh](https://karon.sh) · `curl -fsSL https://karon.sh/install.sh | sudo sh`
+- **Interactive Live Landscape Console**: [https://demo.karon.sh/app](https://demo.karon.sh/app)
+- **Zero-Clone OCI Helm Chart**: `helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon -n karon-system --create-namespace`
+- **Executive, InfoSec & Contributing Docs**: [Executive Brief (CISO/CIO/CTO)](./docs/EXECUTIVE_BRIEF.md) · [Security Policy & Threat Model](./SECURITY.md) · [3rd-Party Integrations](./docs/INTEGRATIONS.md) · [Contributing & DCO](./CONTRIBUTING.md) · [Changelog](./CHANGELOG.md)
 
-**Karon (`v1.1.0`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago — across **Kubernetes (zero-config pod attribution), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **End-of-Life (EOL)** intelligence.
+**Karon (`v1.2.0`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago — across **Kubernetes (zero-config pod attribution), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **End-of-Life (EOL)** intelligence.
 
 ---
 
@@ -67,7 +68,7 @@ flowchart LR
   API --> OUT
 ```
 
-### Verified Enterprise Scale Benchmarks (`v1.1.0`)
+### Verified Enterprise Scale Benchmarks (`v1.2.0`)
 
 Measured via `go test -bench=. ./internal/server/... ./internal/agent/...` ([scale_bench_test.go](./internal/server/scale_bench_test.go)):
 
@@ -139,7 +140,7 @@ Measured via `go test -bench=. ./internal/server/... ./internal/agent/...` ([sca
   - **Multi-Replica PostgreSQL HA, OpenTelemetry OTLP & Hot Backups**: PostgreSQL `pg_try_advisory_lock` coordination for singleton background jobs, tracked `schema_migrations`, SQLite hot backups (`--backup`), zero-dependency OTLP/HTTP JSON metrics export (`--otlp-endpoint`), jittered exponential retry + bounded local disk spool (`KARON_SPOOL_DIR`), non-root `alpine:3.22` + pinned Grype/Syft containers, native Windows Service SCM (`KaronAgent`), `.deb`/`.rpm` + Cosign-signed CycloneDX SBOM releases, Vite lazy code-splitting, and Playwright real-browser E2E in CI.
   - **Fuzz-Tested Parsers & Measured Fleet Capacity** (`make fuzz`, `make bench`): 5 native Go fuzz targets (package-lock, Maven POM, `go.mod`, secret redaction, ELF/COBOL scanner — 116k+ fuzzed execs, 0 panics) + verified throughput of **`~1,004 parallel snapshots/sec`** on a single zero-CGO SQLite node (**30,000+ hosts @ 5-min cadence**, `4.7 ms` 100-host overview latency).
 - **Documentation & Third-Party Guides**:
-  - [Interactive Engineering & Integration Docs (GitHub Pages — 10 Guides)](https://aterreno.github.io/karon/?docs=getting-started)
+  - [Interactive Engineering & Integration Docs (GitHub Pages — 10 Guides)](https://karon.sh/?docs=getting-started)
   - [Third-Party Integrations Cookbook (Renovate, Claude/Copilot MCP, Slack, ServiceNow, DX, Backstage, Prometheus, SIEM)](./docs/INTEGRATIONS.md)
   - [Kubernetes & Helm Guide](./docs/KUBERNETES.md) · [Multi-Cloud & Serverless Guide](./docs/CLOUD_DEPLOYMENT.md) · [Roadmap & Backlog](./docs/ROADMAP.md)
 
@@ -225,7 +226,7 @@ Karon includes unit tests, integration tests, frontend component tests, and a fu
 ### 1-Click Live Demo on Render (Free Docker Tier)
 Deploys the integrated Landing Page (`/`), Live Dashboard (`/app`), Go REST API, SQLite, and OSV.dev CVE enrichment with sample enterprise data (Kubernetes, VMware, Docker, bare metal, and IBM z/OS mainframe) pre-seeded (`render.yaml`):
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/aterreno/karon)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/karon-sh/karon)
 
 ### Deploy on Fly.io (`fly.toml`)
 ```bash
@@ -240,10 +241,10 @@ Pre-built public container images are published automatically to GitHub Containe
 ```bash
 # Run central karon-server (Web UI + SQLite + Anchore Grype) in 1 command:
 docker run -d --name karon-server -p 8080:8080 -e KARON_SEED_DEMO=true -e KARON_ENABLE_GRYPE=true \
-  ghcr.io/aterreno/karon-server:latest
+  ghcr.io/karon-sh/karon-server:latest
 
 # Run read-only karon-agent (with Anchore Syft) against a host or cloud control plane:
-docker pull ghcr.io/aterreno/karon-agent:latest
+docker pull ghcr.io/karon-sh/karon-agent:latest
 ```
 
 ### Deployment Guides (Kubernetes & All Major Clouds)
@@ -255,7 +256,7 @@ docker pull ghcr.io/aterreno/karon-agent:latest
 
 | Target OS / Platform | Deployment Mode | Command / Artifact |
 | :--- | :--- | :--- |
-| **Kubernetes (EKS · GKE · AKS · OpenShift)** | Read-only `hostPID` DaemonSet or Sidecar | `deploy/k8s/server.yaml` + `deploy/k8s/daemonset.yaml` (`ghcr.io/aterreno/karon-agent:latest`) |
+| **Kubernetes (EKS · GKE · AKS · OpenShift)** | Read-only `hostPID` DaemonSet or Sidecar | `deploy/k8s/server.yaml` + `deploy/k8s/daemonset.yaml` (`ghcr.io/karon-sh/karon-agent:latest`) |
 | **AWS Lambda** *(Serverless)* | **Agentless** SigV4 `ListFunctions` collector | `karon-agent --aws-lambda-only --aws-region=eu-west-2` (`deploy/cloud/aws-lambda-cronjob.yaml`) |
 | **GCP Cloud Functions & Cloud Run** *(Serverless)* | **Agentless** REST collector (Workload Identity) | `karon-agent --gcp-only --gcp-project=... --gcp-region=europe-west2` (`deploy/cloud/gcp-serverless-cronjob.yaml`) |
 | **Azure Functions & App Service** *(Serverless)* | **Agentless** ARM collector (Managed Identity) | `karon-agent --azure-only --azure-subscription=...` (`deploy/cloud/azure-functions-cronjob.yaml`) |
@@ -269,10 +270,10 @@ docker pull ghcr.io/aterreno/karon-agent:latest
 - **Legacy Bare Metal / VMware VMs (RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+, no git/Go/Docker/Syft required)**:
   - **One-line install** (auto-detects `amd64`/`arm64`/`s390x`/`ppc64le` and `systemd` vs zero-daemon `cron` mode):
     ```bash
-    curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \
+    curl -fsSL https://raw.githubusercontent.com/karon-sh/karon/main/scripts/install-agent.sh | \
       sudo KARON_SERVER_URL="https://karon.internal:8080" KARON_APP_NAME="warehouse-erp" KARON_ENV="prod" sh
     ```
-  - **Air-gapped / manual binary**: Download the pre-built static binary (`karon-agent-linux-{amd64,arm64,s390x,ppc64le}` or `karon-agent-aix-ppc64`) from [GitHub Releases](https://github.com/aterreno/karon/releases/latest) (or build from source with `make build-linux build-aix`).
+  - **Air-gapped / manual binary**: Download the pre-built static binary (`karon-agent-linux-{amd64,arm64,s390x,ppc64le}` or `karon-agent-aix-ppc64`) from [GitHub Releases](https://github.com/karon-sh/karon/releases/latest) (or build from source with `make build-linux build-aix`).
   - **Fleet rollout across 100s of VMs**: `ansible-playbook -i inventory.ini deploy/ansible/karon-agent.yml -e karon_server_url=https://karon.internal`.
   - **VMware golden images**: Cloud-init ([deploy/vmware/cloud-init-karon.yaml](./deploy/vmware/cloud-init-karon.yaml)) and Packer template ([deploy/vmware/karon-vmware.pkr.hcl](./deploy/vmware/karon-vmware.pkr.hcl)).
 - **VMware ESXi & vCenter Hypervisor Fleets (Agentless — zero software on ESXi)**:
@@ -297,7 +298,7 @@ docker pull ghcr.io/aterreno/karon-agent:latest
     karon-agent --zosmf-only --zosmf-url=https://zosmf.corp.internal:10443 \
       --server=https://karon.internal:8080 --app=core-ledger-cics --env=prod
     ```
-- **Kubernetes DaemonSet**: `kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml` (runs with `hostPID: true`, read-only root filesystem, and ConfigMap config).
+- **Kubernetes DaemonSet**: `kubectl apply -f https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/daemonset.yaml` (runs with `hostPID: true`, read-only root filesystem, and ConfigMap config).
 - **Docker Compose**: `docker compose -f deploy/docker-compose.yml up --build`.
 
 ---

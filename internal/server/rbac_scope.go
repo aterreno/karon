@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/version"
 )
 
 // ListDistinctTeams returns all non-empty team identifiers discovered across the inventory, sorted alphabetically.

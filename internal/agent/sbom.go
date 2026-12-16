@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/aterreno/karon/internal/model"
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/model"
+	"github.com/karon-sh/karon/internal/version"
 )
 
 const maxManifestReadBytes int64 = 16 << 20 // 16 MB safety cap per manifest/lockfile

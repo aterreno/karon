@@ -8,7 +8,7 @@ import (
 	"runtime/debug"
 	"testing"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 func TestProvenanceExtractionAndCredentialScrubbing(t *testing.T) {

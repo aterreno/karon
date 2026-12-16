@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 func TestV110Wave2AgentSecurityAndHardening(t *testing.T) {

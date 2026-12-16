@@ -76,7 +76,7 @@ spec:
         - operator: Exists
       containers:
         - name: karon-agent
-          image: ghcr.io/aterreno/karon-agent:latest
+          image: ghcr.io/karon-sh/karon-agent:latest
           imagePullPolicy: Always
           args:
             - "--config=/etc/karon/agent.yaml"

@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/version"
 )
 
 const mcpProtocolVersion = "2024-11-05"

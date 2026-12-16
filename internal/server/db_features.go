@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 // TLSCertView represents a discovered TLS/X.509 certificate linked to an application and host.

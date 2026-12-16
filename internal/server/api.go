@@ -20,8 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/model"
+	"github.com/karon-sh/karon/internal/version"
 )
 
 const (

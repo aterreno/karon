@@ -25,7 +25,7 @@ interface Props {
   onLaunchDemo: (tab?: string) => void;
 }
 
-const GITHUB_URL = 'https://github.com/aterreno/karon';
+const GITHUB_URL = 'https://github.com/karon-sh/karon';
 const CATEGORIES: DocGuide['category'][] = [
   'Start Here',
   'Deployment Playbooks',

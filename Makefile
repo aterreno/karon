@@ -1,5 +1,5 @@
 VERSION ?= $(shell (git describe --tags --exact-match 2>/dev/null || cat VERSION) | sed 's/^v//')
-LDFLAGS := -s -w -X github.com/aterreno/karon/internal/version.Version=$(VERSION)
+LDFLAGS := -s -w -X github.com/karon-sh/karon/internal/version.Version=$(VERSION)
 
 .PHONY: build build-go build-linux build-aix build-windows build-web test test-go test-web test-e2e test-guides fuzz bench dev-lab run-server run-agent-once docker-lab mock-prod mock-prod-verify mock-prod-drift mock-prod-down k8s-lab k8s-lab-down vm-lab vm-lab-down mainframe-lab mainframe-lab-down setup-brew clean
 

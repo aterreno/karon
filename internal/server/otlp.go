@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/version"
 )
 
 // OTLPExporter pushes Karon landscape & vulnerability telemetry as standard OpenTelemetry OTLP/HTTP JSON metrics
@@ -162,7 +162,7 @@ func BuildOTLPPayload(ctx context.Context, store *Store, now time.Time) ([]byte,
 				},
 			},
 			ScopeMetrics: []otlpScopeMetrics{{
-				Scope:   otlpScope{Name: "github.com/aterreno/karon", Version: version.Normalized()},
+				Scope:   otlpScope{Name: "github.com/karon-sh/karon", Version: version.Normalized()},
 				Metrics: metrics,
 			}},
 		}},

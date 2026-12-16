@@ -45,7 +45,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: karon-server
-          image: ghcr.io/aterreno/karon-server:latest
+          image: ghcr.io/karon-sh/karon-server:latest
           imagePullPolicy: Always
           ports:
             - name: http

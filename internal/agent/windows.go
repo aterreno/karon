@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 // IISSiteInfo maps an IIS Application Pool to its served physical directory, site name, ports, and CLR version.

@@ -79,7 +79,7 @@ export const DOC_GUIDES: DocGuide[] = [
             language: 'bash',
             code: `ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
 curl -fsSL -o /tmp/karon-agent \\
-  "https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-\${ARCH}"
+  "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-linux-\${ARCH}"
 chmod +x /tmp/karon-agent
 
 # Inspects live processes, served folders, TLS certs, & CycloneDX SBOM locally (sends NOTHING):
@@ -90,12 +90,12 @@ chmod +x /tmp/karon-agent
             language: 'bash',
             code: `# Option A — Direct macOS binary (no Go required):
 curl -fsSL -o /tmp/karon-agent \\
-  https://github.com/aterreno/karon/releases/latest/download/karon-agent-darwin-arm64
+  https://github.com/karon-sh/karon/releases/latest/download/karon-agent-darwin-arm64
 chmod +x /tmp/karon-agent
 /tmp/karon-agent --once --dry-run --app="my-workstation" --env="dev"
 
 # Option B — Via Go (uses full GOPATH/bin path so zsh/bash always finds it):
-go install github.com/aterreno/karon/cmd/karon-agent@latest
+go install github.com/karon-sh/karon/cmd/karon-agent@latest
 "$(go env GOPATH)/bin/karon-agent" --once --dry-run --app="my-workstation" --env="dev"`,
           },
         ],
@@ -112,7 +112,7 @@ go install github.com/aterreno/karon/cmd/karon-agent@latest
             code: `docker run -d --name karon-server -p 8080:8080 \\
   -e KARON_SEED_DEMO=true \\
   -e KARON_ENABLE_GRYPE=true \\
-  ghcr.io/aterreno/karon-server:latest
+  ghcr.io/karon-sh/karon-server:latest
 
 # Open http://localhost:8080/app`,
           },
@@ -127,7 +127,7 @@ go install github.com/aterreno/karon/cmd/karon-agent@latest
           {
             label: 'Interactive multi-runtime dev lab',
             language: 'bash',
-            code: `git clone https://github.com/aterreno/karon.git
+            code: `git clone https://github.com/karon-sh/karon.git
 cd karon
 brew bundle          # optional on macOS: installs Go, Node, Syft, Grype, kind, Lima
 make dev-lab         # karon-server + live Node, Python & Go workloads + karon-agent
@@ -220,11 +220,9 @@ scan:
           'The chart in deploy/helm/karon/ packages both karon-server and the karon-agent DaemonSet, supporting single-node SQLite or multi-replica PostgreSQL HA, Google Workspace OIDC SSO, Prometheus scrape annotations, and AI Modernization LLM secrets.',
         codeBlocks: [
           {
-            label: 'Single-node SQLite + Node DaemonSet',
+            label: 'Single-node SQLite + Node DaemonSet (Cosign-signed OCI Helm chart — zero git clone)',
             language: 'bash',
-            code: `git clone https://github.com/aterreno/karon.git && cd karon
-
-helm upgrade --install karon ./deploy/helm/karon \\
+            code: `helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon \\
   -n karon-system --create-namespace
 
 kubectl -n karon-system rollout status deploy/karon-server ds/karon-agent`,
@@ -242,7 +240,7 @@ kubectl -n karon-system create secret generic karon-oidc-sso \\
   --from-literal=session-secret="$(openssl rand -hex 32)"
 
 # 2. Install HA release (2 non-root replicas with Postgres advisory locks, zero-config K8s pod attribution & mTLS)
-helm upgrade --install karon ./deploy/helm/karon \\
+helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon \\
   -n karon-system \\
   --set server.replicas=2 \\
   --set server.storage.type=postgres \\
@@ -273,8 +271,8 @@ helm upgrade --install karon ./deploy/helm/karon \\
           {
             label: 'Plain kubectl deploy',
             language: 'bash',
-            code: `kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/server.yaml
-kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
+            code: `kubectl apply -f https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/server.yaml
+kubectl apply -f https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/daemonset.yaml
 
 # Open console locally via port-forward:
 kubectl -n karon-system port-forward svc/karon-server 8080:8080`,
@@ -296,7 +294,7 @@ kubectl -n karon-system port-forward svc/karon-server 8080:8080`,
     - name: payments-api
       image: my-registry/payments-api:2.4.1
     - name: karon-agent
-      image: ghcr.io/aterreno/karon-agent:latest
+      image: ghcr.io/karon-sh/karon-agent:latest
       env:
         - name: KARON_SERVER_URL
           value: "https://karon.internal:8080"
@@ -327,14 +325,14 @@ kubectl -n karon-system port-forward svc/karon-server 8080:8080`,
             label: 'Verify image signature before admission',
             language: 'bash',
             code: `cosign verify \\
-  --certificate-identity-regexp='https://github\\.com/aterreno/karon/.*' \\
+  --certificate-identity-regexp='https://github\\.com/karon-sh/karon/.*' \\
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \\
-  ghcr.io/aterreno/karon-server:latest
+  ghcr.io/karon-sh/karon-server:latest
 
 cosign verify \\
-  --certificate-identity-regexp='https://github\\.com/aterreno/karon/.*' \\
+  --certificate-identity-regexp='https://github\\.com/karon-sh/karon/.*' \\
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \\
-  ghcr.io/aterreno/karon-agent:latest`,
+  ghcr.io/karon-sh/karon-agent:latest`,
           },
         ],
       },
@@ -372,9 +370,9 @@ cosign verify \\
           'scripts/install-agent.sh detects CPU architecture (amd64, arm64, s390x, ppc64le), downloads the static binary, writes /etc/karon/agent.yaml (chmod 0640), creates an unprivileged karon user, and activates the hardened systemd unit (CPUQuota=10%, MemoryMax=128M, Nice=19, IOSchedulingClass=idle).',
         codeBlocks: [
           {
-            label: 'Standard Linux VM / Bare-Metal install',
+            label: 'Standard Linux VM / Bare-Metal install (https://karon.sh/install.sh)',
             language: 'bash',
-            code: `curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \\
+            code: `curl -fsSL https://karon.sh/install.sh | \\
   sudo KARON_SERVER_URL="https://karon.internal:8080" \\
        KARON_API_KEY="your-ingest-token" \\
        KARON_APP_NAME="warehouse-erp" \\
@@ -385,7 +383,7 @@ cosign verify \\
           {
             label: 'Zero-daemon cron mode (strictest legacy change boards)',
             language: 'bash',
-            code: `curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \\
+            code: `curl -fsSL https://karon.sh/install.sh | \\
   sudo KARON_MODE=cron \\
        KARON_SERVER_URL="https://karon.internal:8080" \\
        KARON_APP_NAME="warehouse-erp" \\
@@ -463,7 +461,7 @@ cosign verify \\
             label: 'PowerShell — Dry-run check',
             language: 'powershell',
             code: `Invoke-WebRequest \`
-  -Uri "https://github.com/aterreno/karon/releases/latest/download/karon-agent-windows-amd64.exe" \`
+  -Uri "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-windows-amd64.exe" \`
   -OutFile ".\\karon-agent.exe"
 
 # Read-only inspection printed to stdout (sends nothing):
@@ -494,7 +492,7 @@ $env:KARON_APP_NAME   = "store-pos-gateway-iis"
 $env:KARON_ENV        = "prod"
 $env:KARON_TEAM       = "store-systems"
 
-irm https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.ps1 | iex`,
+irm https://karon.sh/install.ps1 | iex`,
           },
         ],
       },
@@ -540,7 +538,7 @@ irm https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.
   -e KARON_API_KEY="your-ingest-token" \\
   -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\
   -e KARON_AWS_LAMBDA_ONLY="true" \\
-  ghcr.io/aterreno/karon-agent:latest --once`,
+  ghcr.io/karon-sh/karon-agent:latest --once`,
           },
         ],
       },
@@ -566,7 +564,7 @@ docker run --rm \\
   -e KARON_GCP_PROJECT="my-gcp-prod" \\
   -e KARON_GCP_REGIONS="europe-west2,us-central1" \\
   -e KARON_GCP_ONLY="true" \\
-  ghcr.io/aterreno/karon-agent:latest --once`,
+  ghcr.io/karon-sh/karon-agent:latest --once`,
           },
         ],
       },
@@ -584,7 +582,7 @@ docker run --rm \\
   -e KARON_SERVER_URL="https://karon.internal:8080" \\
   -e KARON_AZURE_SUBSCRIPTION_ID="00001111-2222-3333-4444-555566667777" \\
   -e KARON_AZURE_ONLY="true" \\
-  ghcr.io/aterreno/karon-agent:latest --once`,
+  ghcr.io/karon-sh/karon-agent:latest --once`,
           },
         ],
       },
@@ -633,7 +631,7 @@ docker run --rm \\
             label: 'Run static AIX ppc64 agent',
             language: 'bash',
             code: `curl -fsSL -o /usr/local/bin/karon-agent \\
-  https://github.com/aterreno/karon/releases/latest/download/karon-agent-aix-ppc64
+  https://github.com/karon-sh/karon/releases/latest/download/karon-agent-aix-ppc64
 chmod +x /usr/local/bin/karon-agent
 
 /usr/local/bin/karon-agent --once \\
@@ -652,7 +650,7 @@ chmod +x /usr/local/bin/karon-agent
             label: 'Linux on IBM Z (s390x) static binary',
             language: 'bash',
             code: `curl -fsSL -o /usr/local/bin/karon-agent \\
-  https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-s390x
+  https://github.com/karon-sh/karon/releases/latest/download/karon-agent-linux-s390x
 chmod +x /usr/local/bin/karon-agent
 
 /usr/local/bin/karon-agent --once \\
@@ -826,7 +824,7 @@ curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
           'Verify AI-assisted or Renovate PRs before they ever reach production. karon-agent --scan-image evaluates a container image or build folder against your central Karon Runtime Policies and exits code 2 if any HIGH/CRITICAL violation remains.',
         codeBlocks: [
           {
-            label: '.github/workflows/karon-policy-gate.yml',
+            label: '.github/workflows/karon-policy-gate.yml (Reusable Karon GitHub Action)',
             language: 'yaml',
             code: `name: Karon Pre-Deploy Policy Gate
 on: [pull_request]
@@ -835,20 +833,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install karon-agent
-        run: |
-          curl -fsSL -o /usr/local/bin/karon-agent \\
-            https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-amd64
-          chmod +x /usr/local/bin/karon-agent
-      - name: Evaluate candidate repo / image against Karon Policies
-        env:
-          KARON_API_KEY: \${{ secrets.KARON_API_KEY }}
-        run: |
-          karon-agent --scan-image="dir:." \\
-            --server="\${{ vars.KARON_SERVER_URL }}" \\
-            --app="\${{ github.event.repository.name }}" \\
-            --env="prod" \\
-            --policy-fail-on=high`,
+      - uses: karon-sh/karon/.github/actions/policy-gate@v1.2.0
+        with:
+          target: "dir:."
+          server-url: \${{ vars.KARON_SERVER_URL }}
+          api-key: \${{ secrets.KARON_API_KEY }}
+          app-name: \${{ github.event.repository.name }}
+          environment: prod
+          fail-on: high`,
           },
         ],
       },

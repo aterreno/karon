@@ -24,7 +24,7 @@ interface Props {
   onOpenDocs?: (slug?: string) => void;
 }
 
-const GITHUB_URL = 'https://github.com/aterreno/karon';
+const GITHUB_URL = 'https://github.com/karon-sh/karon';
 
 const BUDDHA_ASCII = `                      .
                     .:|:.
@@ -65,7 +65,7 @@ make dev-lab         # karon-server + live Node, Python & Go services + karon-ag
     cmd: `# Pull & run the public multi-arch karon-server image (Web UI + SQLite + Grype):
 docker run -d --name karon-server -p 8080:8080 \\
   -e KARON_SEED_DEMO=true -e KARON_ENABLE_GRYPE=true \\
-  ghcr.io/aterreno/karon-server:latest
+  ghcr.io/karon-sh/karon-server:latest
 
 # Or run the full local Syft + Grype lab from source:
 git clone ${GITHUB_URL}.git && cd karon
@@ -74,16 +74,16 @@ docker compose -f deploy/docker-compose.test.yml up --build`,
   {
     id: 'k8s',
     label: 'Kubernetes (EKS/GKE/AKS)',
-    cmd: `# Option 1 — Official Helm Chart (SQLite PVC or HA PostgreSQL + Google SSO + DaemonSet):
-helm upgrade --install karon ./deploy/helm/karon -n karon-system --create-namespace
+    cmd: `# Option 1 — Cosign-Signed OCI Helm Chart (zero git clone required):
+helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon \\
+  -n karon-system --create-namespace
 
 # Option 2 — Raw manifests (karon-server + read-only hostPID DaemonSet):
-kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/server.yaml
-kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
+kubectl apply -f https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/server.yaml
+kubectl apply -f https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/daemonset.yaml
 
 # Port-forward & open the console (works on EKS, GKE, AKS, OpenShift):
-kubectl -n karon-system port-forward svc/karon-server 8080:8080
-# Full guide (incl. GKE Autopilot / Fargate sidecar mode & Cosign verify): docs/KUBERNETES.md`,
+kubectl -n karon-system port-forward svc/karon-server 8080:8080`,
   },
   {
     id: 'cloud',
@@ -91,7 +91,7 @@ kubectl -n karon-system port-forward svc/karon-server 8080:8080
     cmd: `# 1. AWS Lambda (agentless SigV4 across regions — catches EOL Node 18 / Python 3.8 + LastModified):
 docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\
   -e KARON_SERVER_URL="https://karon.internal:8080" -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\
-  -e KARON_AWS_LAMBDA_ONLY="true" ghcr.io/aterreno/karon-agent:latest --once
+  -e KARON_AWS_LAMBDA_ONLY="true" ghcr.io/karon-sh/karon-agent:latest --once
 
 # 2. Google Cloud Functions & Cloud Run (Workload Identity or GCP_ACCESS_TOKEN):
 karon-agent --gcp-only --gcp-project=my-gcp-prod --gcp-region=europe-west2 \\
@@ -107,7 +107,7 @@ karon-agent --azure-only --azure-subscription=00001111-2222-3333-4444-5555666677
     id: 'legacy',
     label: 'Bare Metal / VMware (Legacy)',
     cmd: `# One-line install on RHEL 7/8/9, Oracle Linux 7/8/9, SLES 12/15, Ubuntu 18.04+ (amd64/arm64/s390x/ppc64le):
-curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \\
+curl -fsSL https://karon.sh/install.sh | \\
   sudo KARON_SERVER_URL="https://karon.internal:8080" \\
        KARON_APP_NAME="warehouse-erp" \\
        KARON_ENV="prod" \\
@@ -167,7 +167,9 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
 #      "extends": ["https://karon.internal:8080/api/v1/renovate-preset.json"] }
 curl -fsS https://karon.internal:8080/api/v1/renovate-preset.json | jq '.packageRules | length'
 
-# 3. Block vulnerable / AGPL / EOL builds in CI before deploy (exits code 2 on violation):
+# 3. Block vulnerable / AGPL / EOL builds in GitHub Actions before deploy (5 lines):
+#    - uses: karon-sh/karon/.github/actions/policy-gate@v1.2.0
+#      with: { target: "dir:.", server-url: "https://karon.internal:8080", app-name: "order-api", fail-on: "high" }
 karon-agent --scan-image="dir:." --server=https://karon.internal:8080 --app=order-api --policy-fail-on=high`,
   },
 ];
@@ -192,7 +194,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '1.1.0'
+    '1.2.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -725,6 +727,120 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
           </div>
         </section>
 
+        {/* Open Source vs. Cloud & Enterprise Editions */}
+        <section id="editions" className="border-t border-slate-800/70 bg-slate-950/90 py-20">
+          <div className="mx-auto max-w-6xl px-6">
+            <div className="mx-auto max-w-2xl text-center">
+              <span className="font-mono text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                Apache-2.0 Open Core · Zero Vendor Lock-In
+              </span>
+              <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
+                Open Source Forever. Ready for Enterprise Scale.
+              </h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Start self-hosting in 60 seconds with the full Apache-2.0 platform — or register for managed Karon Cloud
+                and self-hosted Enterprise federation when rolling out across regulated fleets.
+              </p>
+            </div>
+
+            <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-3">
+              {[
+                {
+                  badge: 'OPEN SOURCE · FREE FOREVER',
+                  badgeCls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+                  borderCls: 'border-slate-800 bg-slate-900/60',
+                  title: 'Karon Community (Apache-2.0)',
+                  subtitle: 'Full self-hosted runtime discovery, SBOM, CVE/KEV/EPSS, Renovate & MCP stack.',
+                  features: [
+                    'Unlimited hosts, K8s clusters, VMs, IIS, AIX, IBM Z & cloud serverless',
+                    'SQLite or multi-replica PostgreSQL HA + strict agent mTLS',
+                    'OSV.dev + Anchore Grype + CISA KEV + EPSS + OpenVEX',
+                    'Org-wide Mend Renovate preset + Read-Only MCP Server (HTTP & stdio)',
+                    'EU DORA, PCI-DSS 4.0, ISO 27001, NIS2 & Boardroom Briefings',
+                  ],
+                  cta: 'Self-Host in 60 Seconds',
+                  onClick: () => openDocs('getting-started'),
+                  btnCls: 'border border-emerald-500/45 bg-emerald-600/20 text-emerald-200 hover:bg-emerald-600/30',
+                },
+                {
+                  badge: 'MANAGED SAAS · EARLY ACCESS',
+                  badgeCls: 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200',
+                  borderCls: 'border-indigo-500/45 bg-gradient-to-b from-indigo-950/35 to-slate-900/75',
+                  title: 'Karon Cloud',
+                  subtitle: 'Zero-ops multi-tenant control plane for fast-moving platform & AppSec teams.',
+                  features: [
+                    'One-click agent enrollment tokens & automated mTLS PKI rotation',
+                    'Managed multi-tenant PostgreSQL + continuous Grype/KEV enrichment',
+                    '365-day historical drift timeline & CVE burn-down archive',
+                    'One-click Slack, ServiceNow, DX & GitHub App OAuth integrations',
+                    'Zero server infrastructure to patch or maintain',
+                  ],
+                  cta: 'Join Karon Cloud Early Access',
+                  href: 'https://github.com/karon-sh/karon/discussions',
+                  btnCls: 'bg-indigo-600 text-white hover:bg-indigo-500 shadow-lg shadow-indigo-600/25',
+                },
+                {
+                  badge: 'REGULATED & AIR-GAPPED',
+                  badgeCls: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200',
+                  borderCls: 'border-slate-800 bg-slate-900/60',
+                  title: 'Karon Enterprise (Self-Hosted)',
+                  subtitle: 'Designed for banks, retail enterprises, and strict PCI / DORA enclaves.',
+                  features: [
+                    'Hub-and-spoke multi-enclave federation (PCI CDE, mainframe DMZ, cloud)',
+                    'Automated Entra ID / Okta SCIM group-to-RBAC team synchronization',
+                    'Bidirectional ServiceNow CMDB ownership pull & auto-closing incidents',
+                    'Multi-year immutable auditor evidence vaults & custom compliance packs',
+                    'Signed FIPS builds, dedicated onboarding & enterprise SLA support',
+                  ],
+                  cta: 'Request Enterprise Pilot',
+                  href: 'https://github.com/karon-sh/karon/blob/main/docs/EXECUTIVE_BRIEF.md',
+                  btnCls: 'border border-cyan-500/40 bg-cyan-950/35 text-cyan-200 hover:bg-cyan-950/60',
+                },
+              ].map((tier) => (
+                <div
+                  key={tier.title}
+                  className={`flex flex-col justify-between rounded-2xl border p-6 ${tier.borderCls}`}
+                >
+                  <div>
+                    <span
+                      className={`inline-block rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider ${tier.badgeCls}`}
+                    >
+                      {tier.badge}
+                    </span>
+                    <h3 className="mt-3 text-lg font-bold text-white">{tier.title}</h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{tier.subtitle}</p>
+                    <ul className="mt-5 space-y-2 text-xs text-slate-300">
+                      {tier.features.map((f) => (
+                        <li key={f} className="flex items-start gap-2">
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <span>{f}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  {'onClick' in tier && tier.onClick ? (
+                    <button
+                      onClick={tier.onClick}
+                      className={`mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${tier.btnCls}`}
+                    >
+                      {tier.cta} <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <a
+                      href={tier.href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition ${tier.btnCls}`}
+                    >
+                      {tier.cta} <ArrowRight className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* Quick Start */}
         <section id="quickstart" className="border-t border-slate-800/70 bg-slate-900/30 py-20">
           <div className="mx-auto max-w-4xl px-6">
@@ -807,7 +923,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6">
           <div className="flex items-center gap-2">
             <Radar className="h-4 w-4 text-indigo-400" />
-            <span className="font-semibold text-slate-300">Karon</span>
+            <span className="font-semibold text-slate-300">karon.sh</span>
             <span>· Apache-2.0 · © 2026 Antonio Terreno</span>
           </div>
           <div className="flex items-center gap-5">

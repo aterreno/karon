@@ -1,0 +1,82 @@
+name: "Karon Pre-Deploy Policy Gate"
+description: "Scan a candidate container image or local repository with karon-agent and enforce central Karon Runtime Policies (KEV, EOL, AGPL/BSL licenses, hardening) before production deploy."
+author: "Karon (https://karon.sh)"
+branding:
+  icon: "shield"
+  color: "indigo"
+
+inputs:
+  target:
+    description: "Target to scan: Docker/OCI image ref (e.g. ghcr.io/org/app:sha) or local directory (e.g. dir:.)"
+    required: true
+    default: "dir:."
+  server-url:
+    description: "Central karon-server URL (e.g. https://karon.internal:8080)"
+    required: true
+  api-key:
+    description: "Karon ingest/CI API Bearer token (KARON_API_KEY)"
+    required: false
+    default: ""
+  app-name:
+    description: "Application name used for policy evaluation"
+    required: true
+  environment:
+    description: "Target deployment environment (e.g. prod, staging)"
+    required: false
+    default: "prod"
+  team:
+    description: "Owning engineering team"
+    required: false
+    default: "platform-eng"
+  fail-on:
+    description: "Minimum policy violation severity that fails the build (critical, high, medium, low)"
+    required: false
+    default: "high"
+  version:
+    description: "Karon release tag to download (e.g. latest or v1.2.0)"
+    required: false
+    default: "latest"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download & verify karon-agent binary
+      shell: bash
+      env:
+        KARON_VER: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+        BIN="karon-agent-linux-${ARCH}"
+        if [ "${KARON_VER}" = "latest" ]; then
+          BASE="https://github.com/karon-sh/karon/releases/latest/download"
+        else
+          BASE="https://github.com/karon-sh/karon/releases/download/${KARON_VER}"
+        fi
+        TMP="$(mktemp -d)"
+        curl -fsSL -o "${TMP}/${BIN}" "${BASE}/${BIN}"
+        curl -fsSL -o "${TMP}/checksums.txt" "${BASE}/checksums.txt"
+        (cd "${TMP}" && grep "  ${BIN}\$" checksums.txt | sha256sum -c -)
+        chmod +x "${TMP}/${BIN}"
+        sudo install -m 0755 "${TMP}/${BIN}" /usr/local/bin/karon-agent
+        rm -rf "${TMP}"
+
+    - name: Evaluate candidate target against Karon Runtime Policies
+      shell: bash
+      env:
+        KARON_API_KEY: ${{ inputs.api-key }}
+        KARON_TARGET: ${{ inputs.target }}
+        KARON_SERVER: ${{ inputs.server-url }}
+        KARON_APP: ${{ inputs.app-name }}
+        KARON_ENV: ${{ inputs.environment }}
+        KARON_TEAM: ${{ inputs.team }}
+        KARON_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        karon-agent \
+          --scan-image="${KARON_TARGET}" \
+          --server="${KARON_SERVER}" \
+          --app="${KARON_APP}" \
+          --env="${KARON_ENV}" \
+          --team="${KARON_TEAM}" \
+          --policy-fail-on="${KARON_FAIL_ON}"

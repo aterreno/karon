@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/model"
+	"github.com/karon-sh/karon/internal/version"
 )
 
 // CurrentSchemaVersion tracks the audited database schema revision for safe zero-downtime upgrades.

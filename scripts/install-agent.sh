@@ -3,7 +3,7 @@
 # Zero dependencies: downloads a single static CGO_ENABLED=0 binary from GitHub Releases.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \
+#   curl -fsSL https://raw.githubusercontent.com/karon-sh/karon/main/scripts/install-agent.sh | \
 #     sudo KARON_SERVER_URL="https://karon.internal:8080" KARON_APP_NAME="warehouse-erp" KARON_ENV="prod" sh
 #
 # Optional env vars:
@@ -18,7 +18,7 @@
 
 set -eu
 
-REPO="aterreno/karon"
+REPO="karon-sh/karon"
 VERSION="${KARON_VERSION:-latest}"
 SERVER_URL="${KARON_SERVER_URL:-http://localhost:8080}"
 API_KEY="${KARON_API_KEY:-}"

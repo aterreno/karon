@@ -2,6 +2,14 @@
 
 All notable changes to Karon are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] — 2026-12-16
+### Brand, Organization & Zero-Friction Distribution (`karon.sh`)
+- Migrated repository, Go module (`github.com/karon-sh/karon`), GHCR container registry (`ghcr.io/karon-sh/*`), and Sigstore Cosign identities to the dedicated **`karon-sh`** GitHub organization.
+- Configured custom apex domain **`https://karon.sh`** (`CNAME` + GitHub Pages root `/` + direct CDN hosting of `https://karon.sh/install.sh`, `https://karon.sh/install.ps1`, and `https://karon.sh/legacy-probe.sh`) and live console **`https://demo.karon.sh`**.
+- Added automated **Cosign-signed OCI Helm Chart** publishing to `oci://ghcr.io/karon-sh/charts/karon` in `.github/workflows/docker.yml` (zero `git clone` Helm installs).
+- Added reusable **Karon Pre-Deploy Policy Gate GitHub Action** (`.github/actions/policy-gate/action.yml`) with SHA-256 release binary verification.
+- Added ready-to-mirror Homebrew tap formula (`deploy/homebrew/karon-agent.rb`), Apache-2.0 + DCO `CONTRIBUTING.md`, and Open Source (Apache-2.0) vs. Karon Cloud / Enterprise Self-Hosted edition positioning on the landing page.
+
 ## [1.1.0] — 2026-12-15
 ### Security Hardening (Red-Team Audit)
 - **Eliminated Agent Local Privilege Escalation / Container Escape**: `execVersion` now enforces strict executable trust verification (`exec_trust_unix.go` / `exec_trust_windows.go`) — rejecting `/proc/<pid>/exe`, world/group-writable, setuid, and untrusted-path binaries, and preferring passive read-only binary inspection in `inspectSimpleService`.

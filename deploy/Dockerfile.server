@@ -22,7 +22,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN VER="${KARON_VERSION:-$(cat /tmp/VERSION | tr -d '[:space:]')}" && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
-      -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
+      -ldflags="-s -w -X github.com/karon-sh/karon/internal/version.Version=${VER}" \
       -o /out/karon-server ./cmd/karon-server
 
 FROM anchore/grype:v0.122.1 AS grype
@@ -30,7 +30,7 @@ FROM anchore/grype:v0.122.1 AS grype
 FROM alpine:3.22
 LABEL org.opencontainers.image.title="karon-server" \
       org.opencontainers.image.description="Central runtime landscape inventory, EOL radar, and OSV.dev + Grype CVE server" \
-      org.opencontainers.image.source="https://github.com/aterreno/karon" \
+      org.opencontainers.image.source="https://github.com/karon-sh/karon" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apk add --no-cache ca-certificates tzdata && \

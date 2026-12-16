@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 // ScanContainerImage scans a container image reference (e.g. "ghcr.io/org/app:v1.2" or local "dir:./app")

@@ -2,7 +2,7 @@
 
 Karon is designed to sit cleanly inside your existing engineering, security, ITSM, and observability stack with **zero vendor lock-in** and **standard open formats** (CycloneDX 1.5, OpenVEX v0.2.0, Prometheus/OpenMetrics, MCP JSON-RPC 2.0, JSONL SIEM, and Backstage YAML).
 
-> Prefer an interactive searchable version? Open the live [Engineering Docs & Integration Guides](https://aterreno.github.io/karon/?docs=integrations-renovate-ai-mcp) on GitHub Pages.
+> Prefer an interactive searchable version? Open the live [Engineering Docs & Integration Guides](https://karon.sh/?docs=integrations-renovate-ai-mcp) on GitHub Pages.
 
 ---
 

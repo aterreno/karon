@@ -5,6 +5,9 @@ on:
     branches: ["main"]
     paths:
       - "web/**"
+      - "scripts/install-agent.sh"
+      - "scripts/install-agent.ps1"
+      - "scripts/karon-legacy-probe.sh"
       - "VERSION"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -35,15 +38,19 @@ jobs:
         id: pages
         uses: actions/configure-pages@v5
 
-      - name: Build static Homepage & Engineering Docs
+      - name: Build static Homepage, Engineering Docs & Direct Installers (karon.sh)
         env:
-          VITE_BASE_PATH: /karon/
-          VITE_DEMO_URL: https://karon-demo.onrender.com
+          VITE_BASE_PATH: /
+          VITE_DEMO_URL: https://demo.karon.sh
         run: |
           npm --prefix web ci
           npm --prefix web test
           npm --prefix web run build
           cp web/dist/index.html web/dist/404.html
+          cp scripts/install-agent.sh web/dist/install.sh
+          cp scripts/install-agent.ps1 web/dist/install.ps1
+          cp scripts/karon-legacy-probe.sh web/dist/legacy-probe.sh
+          printf 'karon.sh\n' > web/dist/CNAME
           touch web/dist/.nojekyll
 
       - name: Upload GitHub Pages artifact

@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 func TestOrgRenovatePresetEndpointAndRBAC(t *testing.T) {

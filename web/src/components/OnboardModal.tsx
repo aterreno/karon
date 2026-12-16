@@ -51,18 +51,18 @@ export function OnboardModal({ open, onClose }: Props) {
     switch (target) {
       case 'linux':
         return dryRun
-          ? `# Safe zero-send dry-run on Linux (amd64 / arm64 — RHEL / Ubuntu / SLES / Oracle Linux):\nARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"\ncurl -fsSL -o /tmp/karon-agent "https://github.com/aterreno/karon/releases/latest/download/karon-agent-linux-\${ARCH}"\nchmod +x /tmp/karon-agent\n/tmp/karon-agent --once --dry-run --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`
-          : `# 1-line hardened systemd/cron installer on Linux (amd64/arm64/s390x/ppc64le):\ncurl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | \\\n  sudo KARON_SERVER_URL="${cleanServer}" KARON_APP_NAME="${cleanApp}" KARON_ENV="${cleanEnv}" KARON_TEAM="${cleanTeam}" sh`;
+          ? `# Safe zero-send dry-run on Linux (amd64 / arm64 — RHEL / Ubuntu / SLES / Oracle Linux):\nARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"\ncurl -fsSL -o /tmp/karon-agent "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-linux-\${ARCH}"\nchmod +x /tmp/karon-agent\n/tmp/karon-agent --once --dry-run --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`
+          : `# 1-line hardened systemd/cron installer on Linux (amd64/arm64/s390x/ppc64le):\ncurl -fsSL https://karon.sh/install.sh | \\\n  sudo KARON_SERVER_URL="${cleanServer}" KARON_APP_NAME="${cleanApp}" KARON_ENV="${cleanEnv}" KARON_TEAM="${cleanTeam}" sh`;
       case 'windows':
         return dryRun
-          ? `# PowerShell dry-run (inspects IIS applicationHost.config, .NET Framework & NuGet locally):\nInvoke-WebRequest -Uri "https://github.com/aterreno/karon/releases/latest/download/karon-agent-windows-amd64.exe" -OutFile ".\\karon-agent.exe"\n.\\karon-agent.exe --once --dry-run --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`
-          : `# PowerShell Administrator installer (registers 15m read-only Scheduled Task):\n$env:KARON_SERVER_URL="${cleanServer}"\n$env:KARON_APP_NAME="${cleanApp}"\n$env:KARON_ENV="${cleanEnv}"\n$env:KARON_TEAM="${cleanTeam}"\nirm https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.ps1 | iex`;
+          ? `# PowerShell dry-run (inspects IIS applicationHost.config, .NET Framework & NuGet locally):\nInvoke-WebRequest -Uri "https://github.com/karon-sh/karon/releases/latest/download/karon-agent-windows-amd64.exe" -OutFile ".\\karon-agent.exe"\n.\\karon-agent.exe --once --dry-run --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`
+          : `# PowerShell Administrator installer (registers 15m read-only Scheduled Task):\n$env:KARON_SERVER_URL="${cleanServer}"\n$env:KARON_APP_NAME="${cleanApp}"\n$env:KARON_ENV="${cleanEnv}"\n$env:KARON_TEAM="${cleanTeam}"\nirm https://karon.sh/install.ps1 | iex`;
       case 'k8s':
-        return `# Deploy via Helm (supports SQLite or external PostgreSQL + hostPID DaemonSet):\nhelm upgrade --install karon ./deploy/helm/karon -n karon-system --create-namespace \\\n  --set agent.serverUrl="${cleanServer}" \\\n  --set agent.appName="${cleanApp}" \\\n  --set agent.env="${cleanEnv}" \\\n  --set agent.team="${cleanTeam}"`;
+        return `# Deploy via Cosign-signed OCI Helm chart (zero git clone required):\nhelm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon -n karon-system --create-namespace \\\n  --set agent.serverUrl="${cleanServer}" \\\n  --set agent.appName="${cleanApp}" \\\n  --set agent.env="${cleanEnv}" \\\n  --set agent.team="${cleanTeam}"`;
       case 'docker':
-        return `docker run --rm --pid=host \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_APP_NAME="${cleanApp}" \\\n  -e KARON_ENV="${cleanEnv}" \\\n  -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/aterreno/karon-agent:latest --once${dryFlag}`;
+        return `docker run --rm --pid=host \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_APP_NAME="${cleanApp}" \\\n  -e KARON_ENV="${cleanEnv}" \\\n  -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/karon-sh/karon-agent:latest --once${dryFlag}`;
       case 'aws':
-        return `docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\\n  -e KARON_AWS_LAMBDA_ONLY="true" \\\n  -e KARON_APP_NAME="${cleanApp}" -e KARON_ENV="${cleanEnv}" -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/aterreno/karon-agent:latest --once${dryFlag}`;
+        return `docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\\n  -e KARON_AWS_LAMBDA_ONLY="true" \\\n  -e KARON_APP_NAME="${cleanApp}" -e KARON_ENV="${cleanEnv}" -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/karon-sh/karon-agent:latest --once${dryFlag}`;
       case 'gcp':
         return `karon-agent --gcp-only --gcp-project="my-gcp-project" --gcp-region="europe-west2" \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
       case 'azure':
@@ -70,7 +70,7 @@ export function OnboardModal({ open, onClose }: Props) {
       case 'vcenter':
         return `karon-agent --vcenter-only --vcenter-url="https://vcenter.corp.internal" \\\n  --vcenter-user="karon-ro@vsphere.local" --vcenter-password="..." --vcenter-insecure \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
       case 'aix':
-        return `curl -fsSL -o /usr/local/bin/karon-agent https://github.com/aterreno/karon/releases/latest/download/karon-agent-aix-ppc64\nchmod +x /usr/local/bin/karon-agent\n/usr/local/bin/karon-agent --once${dryFlag} --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`;
+        return `curl -fsSL -o /usr/local/bin/karon-agent https://github.com/karon-sh/karon/releases/latest/download/karon-agent-aix-ppc64\nchmod +x /usr/local/bin/karon-agent\n/usr/local/bin/karon-agent --once${dryFlag} --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`;
       default:
         return `# Agentless IBM z/OS (CICS, COBOL, Db2, MQ) via z/OSMF / Zowe:\nkaron-agent --zosmf-only --zosmf-url="https://zosmf.corp.internal:10443" \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
     }

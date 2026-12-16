@@ -6,12 +6,12 @@ platform: "linux"
 version: "${KARON_VERSION}"
 section: "admin"
 priority: "optional"
-maintainer: "Antonio Terreno <https://github.com/aterreno/karon>"
+maintainer: "Antonio Terreno <https://github.com/karon-sh/karon>"
 description: |
   Karon lightweight read-only runtime, served-folder, TLS certificate, and CycloneDX 1.5 SBOM discovery daemon.
   Maps live running production workloads across bare metal, VMs, containers, and mainframes.
 vendor: "Karon Project"
-homepage: "https://github.com/aterreno/karon"
+homepage: "https://github.com/karon-sh/karon"
 license: "Apache-2.0"
 
 contents:

@@ -2,8 +2,8 @@
 
 Karon publishes multi-arch (`linux/amd64`, `linux/arm64`) public Docker images to GitHub Container Registry:
 
-- **Central Server + Web UI + Grype**: `ghcr.io/aterreno/karon-server:latest`
-- **Discovery Agent + Syft**: `ghcr.io/aterreno/karon-agent:latest`
+- **Central Server + Web UI + Grype**: `ghcr.io/karon-sh/karon-server:latest`
+- **Discovery Agent + Syft**: `ghcr.io/karon-sh/karon-agent:latest`
 
 ---
 
@@ -14,7 +14,7 @@ Karon supports **two deployment patterns** depending on your cluster security po
 | Mode | Best For | How It Works | Trade-offs |
 | :--- | :--- | :--- | :--- |
 | **1. Node DaemonSet (`hostPID: true`)** *(Recommended)* | **EKS, GKE Standard, AKS, OpenShift, bare-metal K8s** | 1 read-only pod per node inspects all container processes via `/proc/<pid>/root` + Anchore Syft. Zero changes to application deployments. | Requires `privileged` Pod Security label on `karon-system` namespace (or OpenShift `privileged` SCC). |
-| **2. Pod Sidecar (`shareProcessNamespace: true`)** | **GKE Autopilot, AWS Fargate, restricted clusters** | Add `ghcr.io/aterreno/karon-agent:latest` as a tiny sidecar (`~8 MiB` RAM) sharing the pod PID namespace. | Requires no node-level privileges, but added per Deployment spec. |
+| **2. Pod Sidecar (`shareProcessNamespace: true`)** | **GKE Autopilot, AWS Fargate, restricted clusters** | Add `ghcr.io/karon-sh/karon-agent:latest` as a tiny sidecar (`~8 MiB` RAM) sharing the pod PID namespace. | Requires no node-level privileges, but added per Deployment spec. |
 
 ---
 
@@ -44,13 +44,13 @@ helm upgrade --install karon ./deploy/helm/karon \
   --set server.serviceMonitor.enabled=true
 ```
 
-All container images (`ghcr.io/aterreno/karon-server` & `ghcr.io/aterreno/karon-agent`) are signed with keyless **Sigstore Cosign** in GitHub Actions:
+All container images (`ghcr.io/karon-sh/karon-server` & `ghcr.io/karon-sh/karon-agent`) are signed with keyless **Sigstore Cosign** in GitHub Actions:
 
 ```bash
 cosign verify \
-  --certificate-identity-regexp='https://github\.com/aterreno/karon/.*' \
+  --certificate-identity-regexp='https://github\.com/karon-sh/karon/.*' \
   --certificate-oidc-issuer=https://token.actions.githubusercontent.com \
-  ghcr.io/aterreno/karon-server:latest
+  ghcr.io/karon-sh/karon-server:latest
 ```
 
 ---
@@ -60,14 +60,14 @@ cosign verify \
 ### 1. Deploy `karon-server` (with 5 GiB PVC + Grype enabled)
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/server.yaml
+kubectl apply -f https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/server.yaml
 kubectl -n karon-system rollout status deploy/karon-server
 ```
 
 ### 2. Deploy `karon-agent` DaemonSet across every node
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/aterreno/karon/main/deploy/k8s/daemonset.yaml
+kubectl apply -f https://raw.githubusercontent.com/karon-sh/karon/main/deploy/k8s/daemonset.yaml
 kubectl -n karon-system rollout status ds/karon-agent
 ```
 
@@ -118,7 +118,7 @@ spec:
     - name: my-service
       image: my-org/payments-api:1.4.2
     - name: karon-agent
-      image: ghcr.io/aterreno/karon-agent:latest
+      image: ghcr.io/karon-sh/karon-agent:latest
       env:
         - name: KARON_SERVER_URL
           value: "https://karon.internal:8080"

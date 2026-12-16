@@ -16,7 +16,7 @@ Karon is built to be deployed safely across regulated enterprise production esta
 3. **Zero-PII Architecture**:
    - Karon collects only infrastructure metadata (OS, kernel, runtime version, served path, CycloneDX 1.5 dependency PURLs, TLS certificate metadata, listening/outbound TCP ports). It never reads application databases, HTTP request payloads, or customer data.
 4. **Hardened Server Surface**:
-   - **Non-root container**: `ghcr.io/aterreno/karon-server` runs as `UID 10001` (`karon`) on `alpine:3.22` with pinned Anchore Grype (`v0.122.1`) and Syft (`v1.18.1`).
+   - **Non-root container**: `ghcr.io/karon-sh/karon-server` runs as `UID 10001` (`karon`) on `alpine:3.22` with pinned Anchore Grype (`v0.122.1`) and Syft (`v1.18.1`).
    - **Transport & Agent Auth**: Native TLS 1.2+/1.3 with strict X.509 **mutual TLS (`--mtls-require-agent`)** plus constant-time Bearer token verification (`crypto/subtle.ConstantTimeCompare`).
    - **Human SSO & RBAC**: Provider-agnostic OIDC Discovery (`Google Workspace`, `Microsoft Entra ID`, `Okta`, `Keycloak`, `Auth0`) with HMAC-SHA256 `HttpOnly` `SameSite=Lax` cookies, defense-in-depth `Origin`/`Sec-Fetch-Site` CSRF verification on mutations, and YAML per-team RBAC (`admin`, `security_auditor`, `team_member`).
    - **Anti-DoS Controls**: Bounded compressed (32 MB) / decompressed (64 MB) snapshot limits, bounded concurrent ingest semaphore (HTTP `429`), per-IP token-bucket rate limiting on search/MCP/auth endpoints, and strict HTTP security headers (`CSP`, `HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Permissions-Policy`).
@@ -44,14 +44,14 @@ Every GitHub Release and GHCR container image is cryptographically signed using 
 ```bash
 # Verify container image signature
 cosign verify \
-  --certificate-identity-regexp="https://github.com/aterreno/karon/" \
+  --certificate-identity-regexp="https://github.com/karon-sh/karon/" \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-  ghcr.io/aterreno/karon-server:1.1.0
+  ghcr.io/karon-sh/karon-server:1.2.0
 
 # Verify release binary checksums & release SBOM
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity-regexp="https://github.com/aterreno/karon/" \
+  --certificate-identity-regexp="https://github.com/karon-sh/karon/" \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
   checksums.txt
 sha256sum -c checksums.txt --ignore-missing
@@ -65,6 +65,6 @@ Continuous self-scanning runs on every commit in GitHub Actions CI: `govulncheck
 
 Please **do not** open public GitHub issues for suspected security vulnerabilities.
 
-1. Use GitHub **Private Vulnerability Reporting** under the repository's **Security → Advisories → Report a vulnerability** tab: https://github.com/aterreno/karon/security/advisories/new
+1. Use GitHub **Private Vulnerability Reporting** under the repository's **Security → Advisories → Report a vulnerability** tab: https://github.com/karon-sh/karon/security/advisories/new
 2. Include reproduction steps, affected component (`karon-agent`, `karon-server`, `web/`, or Helm chart), and impact assessment.
 3. We aim to acknowledge reports within **48 hours** and issue patched releases with updated Cosign signatures and SBOMs as rapidly as possible.

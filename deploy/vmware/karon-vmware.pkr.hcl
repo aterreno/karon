@@ -76,7 +76,7 @@ build {
 
   provisioner "shell" {
     inline = [
-      "curl -fsSL https://raw.githubusercontent.com/aterreno/karon/main/scripts/install-agent.sh | sudo KARON_VERSION='${var.karon_version}' KARON_SERVER_URL='${var.karon_server_url}' KARON_MODE='systemd' sh",
+      "curl -fsSL https://raw.githubusercontent.com/karon-sh/karon/main/scripts/install-agent.sh | sudo KARON_VERSION='${var.karon_version}' KARON_SERVER_URL='${var.karon_server_url}' KARON_MODE='systemd' sh",
       "sudo systemctl is-enabled karon-agent",
       "/usr/local/bin/karon-agent --dry-run >/dev/null"
     ]

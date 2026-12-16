@@ -12,7 +12,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN VER="${KARON_VERSION:-$(cat /tmp/VERSION | tr -d '[:space:]')}" && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
-      -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
+      -ldflags="-s -w -X github.com/karon-sh/karon/internal/version.Version=${VER}" \
       -o /out/karon-agent ./cmd/karon-agent
 
 FROM anchore/syft:v1.18.1 AS syft
@@ -20,7 +20,7 @@ FROM anchore/syft:v1.18.1 AS syft
 FROM alpine:3.22
 LABEL org.opencontainers.image.title="karon-agent" \
       org.opencontainers.image.description="Lightweight read-only runtime, served-folder, and CycloneDX 1.5 SBOM discovery daemon" \
-      org.opencontainers.image.source="https://github.com/aterreno/karon" \
+      org.opencontainers.image.source="https://github.com/karon-sh/karon" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apk add --no-cache ca-certificates tzdata

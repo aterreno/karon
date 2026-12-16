@@ -16,8 +16,8 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/aterreno/karon/internal/model"
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/model"
+	"github.com/karon-sh/karon/internal/version"
 	_ "modernc.org/sqlite"
 )
 

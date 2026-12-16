@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aterreno/karon/internal/model"
+	"github.com/karon-sh/karon/internal/model"
 )
 
 // VCenterTarget configures agentless read-only discovery of a VMware vCenter Server and all its ESXi hypervisors.

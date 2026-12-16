@@ -11,7 +11,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN VER="$(cat /tmp/VERSION | tr -d '[:space:]')" && \
     CGO_ENABLED=0 GOOS=linux GOARCH=s390x go build \
-      -ldflags="-s -w -X github.com/aterreno/karon/internal/version.Version=${VER}" \
+      -ldflags="-s -w -X github.com/karon-sh/karon/internal/version.Version=${VER}" \
       -o /out/karon-agent ./cmd/karon-agent
 
 FROM --platform=linux/s390x ubuntu:24.04

@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aterreno/karon/internal/server"
-	"github.com/aterreno/karon/internal/version"
+	"github.com/karon-sh/karon/internal/server"
+	"github.com/karon-sh/karon/internal/version"
 )
 
 func envDuration(key string, fallback time.Duration) time.Duration {

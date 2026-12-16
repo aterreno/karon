@@ -15,7 +15,7 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: karon-agent
-              image: ghcr.io/aterreno/karon-agent:latest
+              image: ghcr.io/karon-sh/karon-agent:latest
               args: ["--once"]
               env:
                 - name: KARON_SERVER_URL
