@@ -5,6 +5,7 @@ type: application
 version: 1.2.0
 appVersion: "1.2.0"
 home: https://karon.sh
+icon: https://karon.sh/karon-icon-512.png
 sources:
   - https://github.com/karon-sh/karon
 keywords:

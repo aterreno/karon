@@ -1,0 +1,108 @@
+---
+title: Karon — Founder & Engineering Backlog
+tags:
+  - karon
+  - backlog
+  - roadmap
+  - gtm
+status: active
+release: v1.2.0
+updated: 2026-12-16
+---
+
+# Karon — Dual Backlog (Obsidian Edition)
+
+> [!info] Live Production & Launch Surface
+> - **Homepage, Docs & Installers**: <https://karon.sh> (`install.sh`, `install.ps1`, `legacy-probe.sh`)
+> - **Live Interactive Console**: <https://demo.karon.sh/>
+> - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v1.2.0`, 17 Cosign-signed assets + CycloneDX 1.5 SBOM)
+> - **Public GHCR Packages**: `ghcr.io/karon-sh/karon-server`, `ghcr.io/karon-sh/karon-agent`, `oci://ghcr.io/karon-sh/charts/karon`
+
+> [!tip] How to Use This File in Obsidian
+> - Works out of the box with **Obsidian Checkboxes**, **Obsidian Tasks** (`⏫` High, `🔼` Medium, `🔽` Low), and **Dataview** tag queries (`#founder` vs `#agent`).
+> - **Part 1** is everything requiring your human click, brand decision, or stakeholder outreach.
+> - **Part 2** is the queued engineering backlog you can hand back to your coding agent anytime (e.g., *"pick up the top 3 `#v1-3` items from `docs/BACKLOG.md`"*).
+
+---
+
+## Part 1 — Founder Checklist (Your Queue) `#founder`
+
+### 1. Quick 2-Minute GitHub Org & Repo Polish `#github` `#founder`
+
+- [ ] **Enable GitHub Discussions** on `karon-sh/karon` → *Settings → General → Features → Discussions* (the **"Join Karon Cloud Early Access"** button on <https://karon.sh> links directly to `/discussions`) ⏫ #founder #github
+- [ ] **Update Repo "About" URL** on `karon-sh/karon` → click the gear icon next to *About* and change Website from `https://karon-sh.github.io/karon/` to `https://karon.sh` (and add topics: `sbom`, `cyclonedx`, `cve`, `ebpf`, `kubernetes`, `security`, `mainframe`, `devsecops`, `dora`) ⏫ #founder #github
+- [ ] **Upload GitHub Org Avatar** → `karon-sh` Organization *Settings → Profile* → upload `karon-avatar-1024x1024.png` from your local brand kit ⏫ #founder #github #brand
+- [ ] **Upload GitHub Social Preview** → `karon-sh/karon` *Settings → General → Social preview* → upload `karon-github-social-preview-1280x640.png` (so links shared in Slack, LinkedIn, X, and Teams render the crisp 1280×640 brand card) ⏫ #founder #github #brand
+- [ ] **Create `karon-sh/homebrew-tap` repo** and copy [`deploy/homebrew/karon-agent.rb`](../deploy/homebrew/karon-agent.rb) into `Formula/karon-agent.rb` so macOS & Linux users can run `brew install karon-sh/tap/karon-agent` 🔼 #founder #github #distribution
+
+### 2. Brand, YouTube & Social Launch `#youtube` `#brand` `#gtm` `#founder`
+
+- [ ] **Create YouTube Channel** (`@karon-sh` / `karon.sh`) and upload channel avatar (`karon-avatar-1024x1024.png`) + TV/desktop/mobile safe-zone banner (`karon-youtube-banner-2560x1440.png`) ⏫ #founder #youtube #brand
+- [ ] **Review & Upload 1080p Demo Video** (`karon-demo-1080p.mp4`), custom thumbnail (`karon-youtube-thumbnail.jpg`), closed captions (`karon-demo.srt`), and description/chapters from `YOUTUBE_UPLOAD_KIT.md` ⏫ #founder #youtube #gtm
+- [ ] *(Optional — Personal Voice Upgrade)* **Clone your own voice in ElevenLabs** (*Voices → Add a new voice → Instant Voice Clone* using 1–3 mins of clean speech), paste the Voice ID into `ELEVENLABS_VOICE_ID`, and re-render `karon-demo-1080p.mp4` in your own authentic voice 🔼 #founder #youtube #brand
+- [ ] *(Optional — Talking-Head Intro/Outro)* Test **HeyGen** (using your ElevenLabs voice + 2-minute webcam clip) for a 15-second founder intro/outro on future release videos 🔽 #founder #youtube
+- [ ] **Claim Social Handles & Upload Brand Banners** (`karon-linkedin-banner-1128x191.png` for LinkedIn company page, `karon-x-header-1500x500.png` for X/Twitter) 🔼 #founder #brand #gtm
+- [ ] **Draft & Publish Launch Posts**:
+  - [ ] LinkedIn founder post (embed YouTube demo + link to <https://karon.sh> & <https://demo.karon.sh>) 🔼 #founder #gtm
+  - [ ] *Show HN* post (`Show HN: Karon – Open-source runtime, SBOM & CVE atlas from K8s to IBM Z`) 🔼 #founder #gtm
+  - [ ] Reddit `r/devops`, `r/kubernetes`, `r/netsec` walkthrough post 🔽 #founder #gtm
+
+### 3. Internal CISO / CIO / CTO Pilot Prep `#pilot` `#founder`
+
+- [ ] **Review Executive & Security Pack** before sharing internally:
+  - [`docs/EXECUTIVE_BRIEF.md`](./EXECUTIVE_BRIEF.md) (1-page CISO/CTO overview)
+  - [`SECURITY.md`](../SECURITY.md) (read-only guarantee, mTLS, RBAC, Cosign supply-chain verification)
+  - Live Console <https://demo.karon.sh/> (try **RBAC Role Preview** dropdown + **Boardroom Brief** PDF/HTML export) ⏫ #founder #pilot
+- [ ] **Select 2 Low-Friction Pilot Targets** for a 10-minute read-only proof:
+  - 1 non-prod Linux/VMware host (`karon-agent --once --dry-run` — zero writes, zero network egress)
+  - 1 staging Kubernetes cluster (`helm install karon oci://ghcr.io/karon-sh/charts/karon`) ⏫ #founder #pilot
+- [ ] **Validate Internal 3rd-Party Integration Priorities** with platform/security leads (confirm which of Slack, ServiceNow CMDB, GetDX, Google Workspace / Entra ID SSO to connect first in pilot) 🔼 #founder #pilot
+
+### 4. Commercial / Karon Cloud & Legal Foundations `#cloud` `#gtm` `#founder`
+
+- [ ] **Set up `hello@karon.sh` & `security@karon.sh` email forwarding** in Namecheap (or Cloudflare Email Routing) pointing to your personal/founder inbox ⏫ #founder #cloud
+- [ ] **Create a "Karon Cloud Early Access" pinned post** in GitHub Discussions to capture design partners & enterprise feature requests before writing multi-tenant billing code 🔼 #founder #cloud #gtm
+- [ ] **Decide Commercial Licensing & Entity Structure** once 3–5 external teams express Cloud/Enterprise interest (keep `karon-sh/karon` Apache-2.0 Open Core; keep private `karon-sh/karon-cloud` repo for multi-tenant SaaS control plane, Stripe billing, & enterprise SSO/SCIM; check UK trademark / Ltd registration) 🔽 #founder #cloud
+
+---
+
+## Part 2 — Agent / Engineering Backlog (AI Queue) `#agent`
+
+> [!todo] Ready to Hand Off
+> Any item below can be executed end-to-end (design → Go/React code → unit/race/Vitest/E2E tests → docs → CI) on demand.
+
+### Milestone `v1.3.0` — Autonomous Ops & Runtime Supply Chain `#v1-3` `#agent`
+
+- [ ] **Container Image Signature & Mutable Tag Detection** — flag Kubernetes pods and Docker containers running `:latest` / mutable tags, missing `sha256@digest` pins, or failing optional Cosign/SLSA attestation verification in **Runtime Hardening** & **Policy Engine** ⏫ #agent #v1-3 #security
+- [ ] **Scheduled Background Syncs with Postgres HA Advisory Locks** — add `--dx-sync-interval` and `--servicenow-sync-interval` server flags using `pg_try_advisory_lock` so multi-replica HA deployments never double-push catalog updates or duplicate ServiceNow incidents ⏫ #agent #v1-3 #backend
+- [ ] **Real-Time Drift & Expiry Alerting (Slack + Generic Webhook)** — push immediate alerts on newly discovered Shadow/Unmapped workloads, expiring TLS certificates (`≤ 14 days`), expiring agent mTLS client certs (`≤ 30 days`), and newly-introduced CISA KEV vulnerabilities with deduplication cooldowns ⏫ #agent #v1-3 #integrations
+- [ ] **Bidirectional ServiceNow CMDB Sync** — pull authoritative `team`, `owner`, `business_unit`, and `criticality` metadata back from ServiceNow CMDB into Karon apps, and auto-close Karon-opened ServiceNow incidents when a CVE disappears from the latest live runtime snapshot 🔼 #agent #v1-3 #integrations
+- [ ] **Automated Homebrew Tap Publisher** — add a release workflow step that computes SHA-256 checksums for macOS/Linux binaries on `v*` tag pushes and opens an automated PR/commit to `karon-sh/homebrew-tap` 🔼 #agent #v1-3 #release
+
+### Milestone `v1.4.0` — Deep Network Topology & Ecosystem Scale `#v1-4` `#agent`
+
+- [ ] **Kubernetes `Service` / `Ingress` → Backing Pod Topology Resolution** — enrich `downstream_targets` in **Org Topology Map** by resolving K8s ClusterIPs and internal DNS names to target workload Services/Apps (currently direct host/IP + protocol classification via `/proc/net/tcp*`) ⏫ #agent #v1-4 #topology
+- [ ] **Optional Short-Lived Connection Capture (eBPF / `conntrack` Read-Only Mode)** — add an opt-in Linux collector flag (`--net-conntrack` / eBPF `tcp_connect` tracepoint) to catch bursty HTTP/gRPC/DB calls that open and close between polling intervals while preserving zero-impact CPU/RAM caps 🔼 #agent #v1-4 #agent-core
+- [ ] **Additional Enterprise Connectors (PagerDuty, Jira, Microsoft Teams)** — reuse Karon's SSRF-protected outbound client and per-team routing to support Teams Adaptive Cards, Jira remediation epics with embedded Renovate/Copilot/Claude fix prompts, and PagerDuty KEV escalation 🔼 #agent #v1-4 #integrations
+- [ ] **Interactive Topology Graph Enhancements** — add edge filtering by protocol (`postgres`, `redis`, `kafka`, `https`), blast-radius highlight mode (click a DB/queue node to highlight every upstream app depending on it), and SVG/PNG architecture diagram export 🔼 #agent #v1-4 #ui
+- [ ] **Live Demo Video Auto-Refresh Script** — commit a parameterized Playwright demo recorder under `scripts/` (without secrets) so future `v1.3+` releases can re-shoot screenshots/video clips reproducibly against `mock-prod` 🔽 #agent #v1-4 #docs
+
+### Milestone `v2.0` — Commercial Open-Core & Karon Cloud Foundations `#v2-0` `#cloud` `#agent`
+
+- [ ] **Multi-Tenant `tenant_id` Scoping & Postgres Row-Level Security (RLS) Interfaces** — introduce clean tenant context plumbing in `internal/server` store interfaces (defaulting to single-tenant `default` in OSS) so a private `karon-sh/karon-cloud` control plane can import the OSS core as a Go module with zero forks ⏫ #agent #v2-0 #cloud
+- [ ] **1-Click Agent Enrollment Tokens & Automated mTLS Certificate Rotation** — short-lived bootstrap join tokens (`karon-agent --enroll-token ...`) that mint host-scoped client certs from an internal CA and auto-rotate them before expiry without restarts ⏫ #agent #v2-0 #security #cloud
+- [ ] **Multi-Enclave Hub-and-Spoke Federation** — allow air-gapped or segmented enclaves (PCI CDE, mainframe DMZ, regional clouds) to run a local Karon relay and ship compressed, signed delta rollups to a central corporate Karon hub 🔼 #agent #v2-0 #architecture
+- [ ] **Enterprise SCIM & Dynamic Group-to-RBAC Sync** — map Microsoft Entra ID / Okta / Google Workspace group memberships automatically to Karon `admin`, `security_auditor`, and `team:<slug>` roles with instant deprovisioning 🔼 #agent #v2-0 #security
+- [ ] **Agent Telemetry Overhead Benchmarks in CI** — automated nightly benchmark asserting `karon-agent` stays `< 25 MB RSS` and `< 1% CPU` on 500-process hosts and `karon-server` handles 10,000+ simulated hosts on Postgres 16 🔽 #agent #v2-0 #perf
+
+---
+
+## Part 3 — Recently Completed (`v1.0` – `v1.2.x`) `#done`
+
+- [x] **Core Cross-Platform Discovery Engine** — Linux (`amd64`/`arm64`/`s390x`/`ppc64le`), macOS, Windows, IBM AIX (`oslevel`/`lslpp`), VMware vCenter/ESXi agentless collector, IBM z/OS z/OSMF + compiled COBOL ELF/maps detector, and AWS/GCP/Azure serverless collectors ✅
+- [x] **SBOM, CVE, KEV, EPSS, Reachability & VEX** — CycloneDX 1.5 PURL extraction across top 10+ languages + frontend JS bundles, Anchore Grype + OSV.dev + CISA KEV + FIRST EPSS enrichment, reachability analysis, VEX triage & revoke audit log ✅
+- [x] **Hardening, Licensing, Compliance & AI Auto-Fix** — 10-check Runtime Hardening, SPDX/copyleft License Risk, Policy-as-Code CI/CD gate (`.github/actions/policy-gate`), DORA / PCI-DSS / NIST / Executive Brief packs, Renovate + Claude/Copilot Fix Kit ✅
+- [x] **Integrations & Production Storage** — Slack, ServiceNow CMDB/Incidents, GetDX catalog export, Google/Entra/Okta/Keycloak/Auth0 OIDC SSO + 3-tier RBAC, PostgreSQL 16 + SQLite parity, strict mTLS, Prometheus metrics, and 18-container `mock-prod` estate ✅
+- [x] **`v1.1.0` 3-Wave Red-Team Security Hardening** — Agent LPE elimination, CSRF/SSRF/RBAC/Postgres 16 parity fixes, zero Go/npm CVEs, 14/14 clean-box guide verifications ✅
+- [x] **`v1.2.0` `karon.sh` Launch & `karon-sh` GitHub Org Migration** — Custom domain `https://karon.sh` (GitHub Pages HTTPS + direct `install.sh`/`install.ps1`/`legacy-probe.sh`), `https://demo.karon.sh/` direct console root, Cosign-signed OCI Helm chart (`oci://ghcr.io/karon-sh/charts/karon`), public GHCR images, studio 1080p demo video, and Banana brand kit ✅
+- [x] **UX & Brand Polish (`v1.2.x`)** — Browser Back/Forward URL history (`?tab=...&app=...` shareable deep links), `← karon.sh` header button on `demo.karon.sh`, favicon + `og:image` social metadata, Helm `Chart.yaml` icon, and this Obsidian Dual Backlog ✅

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   Award,
   BookOpen,
   Boxes,
@@ -68,6 +69,7 @@ import {
   IS_STATIC_SITE,
   isDemoHost,
   parseRoute,
+  stripBase,
   withBase,
   type AppView,
 } from './routes';
@@ -107,10 +109,21 @@ const VALID_TABS = new Set<string>([
   'hosts',
 ]);
 
+function readInitialAppId(): string | null {
+  try {
+    const a = new URLSearchParams(window.location.search).get('app');
+    return a && a.trim() ? a.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 function readInitialTab(): Tab {
   try {
-    const t = new URLSearchParams(window.location.search).get('tab');
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get('tab');
     if (t && VALID_TABS.has(t)) return t as Tab;
+    if (params.get('app')?.trim()) return 'apps';
   } catch {
     // ignore
   }
@@ -120,7 +133,7 @@ function readInitialTab(): Tab {
 export default function App() {
   const [view, setView] = useState<AppView>(() => parseRoute(window.location.pathname));
   const [tab, setTab] = useState<Tab>(() => readInitialTab());
-  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(() => readInitialAppId());
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [demoRole, setDemoRole] = useState<string>(() => getDemoRoleHeader());
@@ -192,10 +205,43 @@ export default function App() {
     loadAll();
   }, [loadAll]);
 
+  const pushConsoleUrl = useCallback((nextTab: Tab, nextAppId: string | null) => {
+    const currentRel = stripBase(window.location.pathname);
+    const basePath =
+      isDemoHost() && (currentRel === '/' || currentRel === '')
+        ? withBase('/')
+        : currentRel === '/app' || currentRel.startsWith('/app/')
+          ? window.location.pathname
+          : withBase('/app');
+    const params = new URLSearchParams();
+    if (nextTab !== 'overview' || nextAppId) {
+      params.set('tab', nextTab);
+    }
+    if (nextAppId) {
+      params.set('app', nextAppId);
+    }
+    const qs = params.toString();
+    const targetUrl = qs ? `${basePath}?${qs}` : basePath;
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== targetUrl) {
+      window.history.pushState({}, '', targetUrl);
+    }
+  }, []);
+
+  const navigateTab = useCallback(
+    (nextTab: Tab) => {
+      setTab(nextTab);
+      setSelectedAppId(null);
+      pushConsoleUrl(nextTab, null);
+    },
+    [pushConsoleUrl]
+  );
+
   useEffect(() => {
     const onPopState = () => {
       setView(parseRoute(window.location.pathname));
       setTab(readInitialTab());
+      setSelectedAppId(readInitialAppId());
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -224,14 +270,17 @@ export default function App() {
       window.location.assign(buildExternalDemoUrl(initialTab));
       return;
     }
+    const nextTab: Tab = initialTab && VALID_TABS.has(initialTab) ? (initialTab as Tab) : tab;
     if (initialTab && VALID_TABS.has(initialTab)) {
-      setTab(initialTab as Tab);
+      setTab(nextTab);
       setSelectedAppId(null);
     }
     setView({ kind: 'app' });
     const appPath = withBase('/app');
-    if (window.location.pathname !== appPath) {
-      window.history.pushState({}, '', appPath);
+    const qs = nextTab !== 'overview' ? `?tab=${encodeURIComponent(nextTab)}` : '';
+    const targetUrl = `${appPath}${qs}`;
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState({}, '', targetUrl);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
@@ -240,7 +289,7 @@ export default function App() {
     const cleanSlug = slug.trim() || 'getting-started';
     setView({ kind: 'docs', slug: cleanSlug });
     const docsPath = withBase(`/docs/${cleanSlug}`);
-    if (window.location.pathname !== docsPath) {
+    if (`${window.location.pathname}${window.location.search}` !== docsPath) {
       window.history.pushState({}, '', docsPath);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -253,7 +302,7 @@ export default function App() {
     }
     setView({ kind: 'home' });
     const homePath = withBase('/');
-    if (window.location.pathname !== homePath) {
+    if (`${window.location.pathname}${window.location.search}` !== homePath) {
       window.history.pushState({}, '', homePath);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -387,12 +436,21 @@ export default function App() {
   const openApp = (id: string) => {
     setSelectedAppId(id);
     setTab('apps');
+    pushConsoleUrl('apps', id);
+  };
+
+  const closeApp = () => {
+    setSelectedAppId(null);
+    pushConsoleUrl('apps', null);
   };
 
   const handleRoleChange = (nextRole: string) => {
     setDemoRole(nextRole);
     setDemoRoleHeader(nextRole);
-    setSelectedAppId(null);
+    if (selectedAppId) {
+      setSelectedAppId(null);
+      pushConsoleUrl(tab, null);
+    }
     setSyncMsg('');
     loadAll();
   };
@@ -474,10 +532,7 @@ export default function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => {
-                  setTab(item.id);
-                  setSelectedAppId(null);
-                }}
+                onClick={() => navigateTab(item.id)}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium transition ${
                   active
                     ? 'bg-indigo-600/20 text-indigo-200 ring-1 ring-inset ring-indigo-500/40'
@@ -568,13 +623,25 @@ export default function App() {
       {/* Main Content */}
       <div className="flex flex-1 flex-col min-w-0">
         <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/90 px-6 py-3.5 backdrop-blur">
-          <div>
-            <h1 className="text-base font-semibold text-white">
-              {selectedAppId
-                ? 'Application Deep Dive'
-                : navItems.find((n) => n.id === tab)?.label}
-            </h1>
-            {syncMsg && <p className="mt-0.5 text-xs text-indigo-300">{syncMsg}</p>}
+          <div className="flex items-center gap-3">
+            {isDemoHost() && (
+              <a
+                href={`${HOME_URL}/`}
+                title="Back to karon.sh"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:bg-slate-800 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-indigo-400" />
+                <span>karon.sh</span>
+              </a>
+            )}
+            <div>
+              <h1 className="text-base font-semibold text-white">
+                {selectedAppId
+                  ? 'Application Deep Dive'
+                  : navItems.find((n) => n.id === tab)?.label}
+              </h1>
+              {syncMsg && <p className="mt-0.5 text-xs text-indigo-300">{syncMsg}</p>}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -699,10 +766,7 @@ export default function App() {
             {navItems.map((item) => (
               <button
                 key={item.id}
-                onClick={() => {
-                  setTab(item.id);
-                  setSelectedAppId(null);
-                }}
+                onClick={() => navigateTab(item.id)}
                 className={`shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium ${
                   tab === item.id ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400'
                 }`}
@@ -714,12 +778,7 @@ export default function App() {
         </div>
 
         <main className="flex-1 p-6">
-          <ErrorBoundary
-            onReset={() => {
-              setSelectedAppId(null);
-              setTab('overview');
-            }}
-          >
+          <ErrorBoundary onReset={() => navigateTab('overview')}>
             {error && (
               <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200">
                 Could not reach karon-server API: {error}
@@ -738,8 +797,7 @@ export default function App() {
                 data={overview}
                 onSelectApp={openApp}
                 onNavigate={(t) => {
-                  setTab(t as Tab);
-                  setSelectedAppId(null);
+                  if (VALID_TABS.has(t)) navigateTab(t as Tab);
                 }}
               />
             )}
@@ -776,7 +834,7 @@ export default function App() {
                   <AppDetailPage
                     key={`appdetail-${selectedAppId}-${contentKey}`}
                     appId={selectedAppId}
-                    onBack={() => setSelectedAppId(null)}
+                    onBack={closeApp}
                   />
                 ) : (
                   <AppsPage key={`apps-${roleRenderKey}`} apps={apps} onSelectApp={openApp} />
@@ -812,8 +870,7 @@ export default function App() {
         onSelectApp={openApp}
         onNavigate={(t) => {
           if (VALID_TABS.has(t)) {
-            setTab(t as Tab);
-            setSelectedAppId(null);
+            navigateTab(t as Tab);
           }
         }}
       />

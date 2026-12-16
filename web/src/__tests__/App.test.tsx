@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
 import { parseRoute } from '../routes';
 
@@ -281,5 +281,50 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     expect(parseRoute('/app', 'demo.karon.sh')).toEqual({ kind: 'app' });
     expect(parseRoute('/', 'karon.sh')).toEqual({ kind: 'home' });
     expect(parseRoute('/', 'localhost')).toEqual({ kind: 'home' });
+  });
+
+  it('pushes shareable URL history for tabs and apps and restores state on browser popstate', async () => {
+    window.history.replaceState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('payments-api'));
+
+    // Switching tabs pushes ?tab=legacy
+    fireEvent.click(screen.getAllByText('Legacy & EOL Radar')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('warehouse-erp-legacy')).toBeInTheDocument();
+      expect(window.location.search).toBe('?tab=legacy');
+    });
+
+    // Opening an app pushes ?tab=apps&app=...
+    fireEvent.click(screen.getAllByText('Landscape Overview')[0]);
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+      expect(screen.getByText('payments-api')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('payments-api'));
+    await waitFor(() => {
+      expect(screen.getByText('Application Deep Dive')).toBeInTheDocument();
+      expect(window.location.search).toBe('?tab=apps&app=payments-api%3A%3Aprod');
+    });
+
+    // Simulating browser Back to ?tab=legacy restores Legacy & EOL Radar and clears app detail
+    act(() => {
+      window.history.replaceState({}, '', '/app?tab=legacy');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('warehouse-erp-legacy')).toBeInTheDocument();
+      expect(screen.queryByText('Application Deep Dive')).not.toBeInTheDocument();
+    });
+  });
+
+  it('opens an Application Deep Dive directly from a shared ?tab=apps&app=... deep link', async () => {
+    window.history.replaceState({}, '', '/app?tab=apps&app=payments-api%3A%3Aprod');
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Application Deep Dive')).toBeInTheDocument();
+      expect(screen.getByText('Vulnerabilities (0)')).toBeInTheDocument();
+    });
   });
 });
