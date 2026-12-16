@@ -17,7 +17,7 @@ updated: 2026-12-16
 > - **Live Interactive Console**: <https://demo.karon.sh/>
 > - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v1.2.0`, 17 Cosign-signed assets + CycloneDX 1.5 SBOM) · Homebrew Tap: <https://github.com/karon-sh/homebrew-tap>
 > - **Public GHCR Packages**: `ghcr.io/karon-sh/karon-server`, `ghcr.io/karon-sh/karon-agent`, `oci://ghcr.io/karon-sh/charts/karon`
-> - **Social & Brand Channels**: YouTube <https://www.youtube.com/@karon-sh> (Unlisted demo: <https://youtu.be/n-Yz0zpFmKU>) · LinkedIn <https://www.linkedin.com/company/karon-sh/> · X <https://x.com/get_karon_sh> · Email: `hello@karon.sh` / `security@karon.sh`
+> - **Social & Brand Channels**: YouTube <https://www.youtube.com/@karon-sh> (Public demo: <https://youtu.be/n-Yz0zpFmKU>) · LinkedIn <https://www.linkedin.com/company/karon-sh/> · X <https://x.com/get_karon_sh> · Email: `hello@karon.sh` / `security@karon.sh`
 
 > [!tip] How to Use This File in Obsidian
 > - Works out of the box with **Obsidian Checkboxes**, **Obsidian Tasks** (`⏫` High, `🔼` Medium, `🔽` Low), and **Dataview** tag queries (`#founder` vs `#agent`).
@@ -39,7 +39,7 @@ updated: 2026-12-16
 ### 2. Brand, YouTube & Social Launch `#youtube` `#brand` `#gtm` `#founder`
 
 - [x] **Create YouTube Channel** (`@karon-sh` / `karon.sh`) and upload channel avatar (`karon-avatar-1024x1024.png`) + TV/desktop/mobile safe-zone banner (`karon-youtube-banner-2560x1440.png`) ⏫ #founder #youtube #brand
-- [x] **Review & Upload 1080p Demo Video** (`karon-demo-1080p.mp4`), custom thumbnail (`karon-youtube-thumbnail.jpg`), closed captions (`karon-demo.srt`), and description/chapters from `YOUTUBE_UPLOAD_KIT.md` *(uploaded & saved as **Unlisted** at <https://youtu.be/n-Yz0zpFmKU> — flip to Public when ready)* ⏫ #founder #youtube #gtm
+- [x] **Review & Upload 1080p Demo Video** (`karon-demo-1080p.mp4`), custom thumbnail (`karon-youtube-thumbnail.jpg`), closed captions (`karon-demo.srt`), and description/chapters from `YOUTUBE_UPLOAD_KIT.md` *(published **Public** at <https://youtu.be/n-Yz0zpFmKU>)* ⏫ #founder #youtube #gtm
 - [x] *(Optional — Personal Voice Upgrade)* **Clone your own voice in ElevenLabs** (*Voices → Add a new voice → Instant Voice Clone* using 1–3 mins of clean speech), paste the Voice ID into `ELEVENLABS_VOICE_ID`, and re-render `karon-demo-1080p.mp4` in your own authentic voice #founder #youtube #brand 🔼 ✅ 2026-12-16
 - [ ] *(Optional — Talking-Head Intro/Outro)* Test **HeyGen** (using your ElevenLabs voice + 2-minute webcam clip) for a 15-second founder intro/outro on future release videos 🔽 #founder #youtube
 - [x] **Claim Social Handles & Upload Brand Banners** *(cross-linked across GitHub, YouTube, LinkedIn & X)*:
