@@ -9,13 +9,12 @@ import {
   Copy,
   Github,
   Info,
-  Radar,
   Search,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
 import { DOC_GUIDES, findDocGuide, type DocGuide } from '../data/docsGuides';
-import { IS_STATIC_SITE } from '../routes';
+import { IS_STATIC_SITE, withBase } from '../routes';
 
 interface Props {
   slug: string;
@@ -97,10 +96,12 @@ export function DocsPage({ slug, version, onSelectGuide, onGoHome, onLaunchDemo 
               onClick={onGoHome}
               className="flex items-center gap-2 rounded-lg text-left transition hover:opacity-90"
             >
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-lg shadow-indigo-600/25">
-                <Radar className="h-4.5 w-4.5" />
-              </div>
-              <span className="text-sm font-bold tracking-tight text-white">KARON</span>
+              <img
+                src={withBase('/karon-icon-512.png')}
+                alt="karon.sh logo"
+                className="h-8 w-8 rounded-lg shadow-lg shadow-sky-500/15 ring-1 ring-indigo-400/35"
+              />
+              <span className="text-sm font-bold tracking-tight text-white">karon.sh</span>
             </button>
             <span className="text-slate-600">/</span>
             <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-cyan-300">

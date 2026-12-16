@@ -1033,7 +1033,8 @@ describe('End-to-End Karon UI Flows', () => {
     fireEvent.click(screen.getByText('Home'));
     await waitFor(() => {
       expect(window.location.pathname).toBe('/');
-      expect(screen.getByText(/Built for real engineers/i)).toBeInTheDocument();
+      expect(screen.getByText(/Copy-paste playbooks for every environment/i)).toBeInTheDocument();
+      expect(screen.getByAltText('karon.sh emblem')).toBeInTheDocument();
     });
   });
 

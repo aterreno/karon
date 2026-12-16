@@ -2,21 +2,15 @@ import { useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
-  Boxes,
   Check,
   Copy,
   Cpu,
-  FolderOpen,
   Github,
-  Layers,
-  Radar,
   Server,
-  ShieldAlert,
-  Terminal,
 } from 'lucide-react';
 import type { OverviewResponse } from '../types';
 import { DOC_GUIDES } from '../data/docsGuides';
-import { IS_STATIC_SITE } from '../routes';
+import { IS_STATIC_SITE, withBase } from '../routes';
 
 interface Props {
   overview: OverviewResponse | null;
@@ -26,28 +20,11 @@ interface Props {
 
 const GITHUB_URL = 'https://github.com/karon-sh/karon';
 
-const BUDDHA_ASCII = `                      .
-                    .:|:.
-                   .'ooo'.
-                 .:ooooooo:.
-                .ooooooooooo.
-               .o''       ''o.
-               |   .-   -.   |
-              (|     ._.     |)
-               |    \\___/    |
-                \\           /
-              ___'-._____.-'___
-           .-'    /  ///  \\    '-.
-          /      /  ////   \\      \\
-         |   .  /  ////   @ |  .   |
-         |   | |  ////      |  |   |
-         |   | \\////________/  |   |
-         |   /  \\_____________/ \\  |
-        /   /   /             \\  \\  \\
-       |   |___/_______________\\__|  |
-    .__|_____________________________|__.
-  ./  \\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/  \\.
- /==========================================\\`;
+const HERO_INSTALL_CMD = `# 1. Zero-risk Linux/macOS install or dry-run
+curl -fsSL https://karon.sh/install.sh | sudo sh
+
+# 2. Zero-clone Kubernetes OCI Helm chart
+helm install karon oci://ghcr.io/karon-sh/charts/karon`;
 
 const QUICKSTART_TABS = [
   {
@@ -177,8 +154,11 @@ karon-agent --scan-image="dir:." --server=https://karon.internal:8080 --app=orde
 export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const [qsTab, setQsTab] = useState('local');
   const [copied, setCopied] = useState(false);
+  const [heroCopied, setHeroCopied] = useState(false);
 
   const openDocs = (slug?: string) => onOpenDocs?.(slug || 'getting-started');
+  const logoSrc = withBase('/karon-icon-512.png');
+
   const qsGuideMap: Record<string, string> = {
     local: 'getting-started',
     docker: 'getting-started',
@@ -204,20 +184,29 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
     });
   };
 
+  const handleHeroCopy = () => {
+    navigator.clipboard?.writeText(HERO_INSTALL_CMD).then(() => {
+      setHeroCopied(true);
+      setTimeout(() => setHeroCopied(false), 1800);
+    });
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Subtle hero glow */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 -z-0 h-[520px] bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.18),_rgba(15,23,42,0)_70%)]" />
+      {/* Subtle hero radial glow matching the brand palette */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 -z-0 h-[560px] bg-[radial-gradient(ellipse_at_top_right,_rgba(99,102,241,0.22),_rgba(14,165,233,0.06)_40%,_rgba(2,6,23,0)_72%)]" />
 
       {/* Navbar */}
       <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-lg shadow-indigo-600/25">
-              <Radar className="h-4.5 w-4.5" />
-            </div>
+            <img
+              src={logoSrc}
+              alt="karon.sh logo"
+              className="h-8 w-8 rounded-lg shadow-lg shadow-sky-500/15 ring-1 ring-indigo-400/35"
+            />
             <div className="flex items-center gap-2">
-              <span className="text-sm font-bold tracking-tight text-white">KARON</span>
+              <span className="text-sm font-bold tracking-tight text-white">karon.sh</span>
               <span className="hidden rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">
                 v{appVersion} · Apache-2.0
               </span>
@@ -225,11 +214,11 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
           </div>
 
           <nav className="hidden items-center gap-6 text-xs font-medium text-slate-400 md:flex">
-            <a href="#why" className="transition hover:text-white">
-              Why Karon
+            <a href="#capabilities" className="transition hover:text-white">
+              Capabilities
             </a>
-            <a href="#how-it-works" className="transition hover:text-white">
-              How It Works
+            <a href="#quickstart" className="transition hover:text-white">
+              Quick Start
             </a>
             <button
               onClick={() => openDocs('getting-started')}
@@ -237,14 +226,8 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
             >
               <BookOpen className="h-3.5 w-3.5" /> Engineering Docs
             </button>
-            <button
-              onClick={() => openDocs('integrations-renovate-ai-mcp')}
-              className="transition hover:text-white"
-            >
-              Integrations &amp; MCP
-            </button>
-            <a href="#quickstart" className="transition hover:text-white">
-              Quick Start
+            <a href="#editions" className="transition hover:text-white">
+              Editions
             </a>
             <a
               href={GITHUB_URL}
@@ -266,63 +249,79 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
       </header>
 
       <main className="relative z-10">
-        {/* Hero */}
-        <section className="mx-auto max-w-6xl px-6 pb-20 pt-16 lg:pt-20">
+        {/* Clean Split Hero — modeled on the brand showcase frame */}
+        <section className="mx-auto max-w-6xl px-6 pb-20 pt-14 lg:pt-20">
           <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
+            {/* Left Column */}
             <div className="lg:col-span-7">
-              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-1 font-mono text-[11px] font-semibold tracking-wide text-emerald-300">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
                 {overview ? (
                   <span>
                     Live Demo Active · {overview.total_apps} Apps · {overview.total_processes} Live Runtimes ·{' '}
                     {overview.unique_cves} CVEs
                   </span>
-                ) : IS_STATIC_SITE ? (
-                  <span>Instant Global Docs · Interactive Live Sandbox on Render</span>
                 ) : (
-                  <span>Open-Source Runtime Landscape &amp; CVE Intelligence</span>
+                  <span>OPEN SOURCE · APACHE 2.0 · ZERO TELEMETRY</span>
                 )}
               </div>
 
-              <h1 className="mt-6 text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:leading-[1.12]">
-                Uncover what is{' '}
-                <span className="bg-gradient-to-r from-indigo-400 via-cyan-300 to-emerald-300 bg-clip-text text-transparent">
+              <h1 className="mt-6 text-4xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-[2.95rem] lg:leading-[1.1]">
+                See what&apos;s{' '}
+                <span className="bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-400 bg-clip-text text-transparent">
                   actually running
-                </span>{' '}
-                — even software deployed years ago.
+                </span>
+                <br />
+                in production.
               </h1>
 
-              <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-400">
-                Every growing organization has forgotten VMs, legacy monoliths, mainframes, end-of-life runtimes, and
-                unowned services that static repo scanners never see. <strong className="text-slate-200">Karon</strong>{' '}
-                runs as a lightweight read-only daemon across Kubernetes, Docker, VMware, bare metal, and{' '}
-                <strong className="text-indigo-300">IBM Z (s390x &amp; z/OSMF)</strong> — mapping live processes, exact
-                runtime versions, <strong className="text-amber-300">served folders</strong>, deployment age, EOL
-                status, and CycloneDX 1.5 SBOMs, joined automatically with{' '}
-                <strong className="text-slate-200">OSV.dev</strong> &amp;{' '}
-                <strong className="text-slate-200">Anchore Grype</strong>.
+              <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-400">
+                Strictly read-only runtime discovery, CycloneDX 1.5 SBOMs, CISA KEV attack paths, and EOL radar — from
+                Kubernetes and cloud serverless down to forgotten VMs, Windows IIS, IBM AIX, and IBM Z COBOL.
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3">
+              {/* Direct 2-Command Quick Install Card */}
+              <div className="mt-7 overflow-hidden rounded-2xl border border-indigo-500/35 bg-slate-900/90 shadow-xl shadow-black/40">
+                <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-950/70 px-4 py-2">
+                  <span className="font-mono text-[11px] text-slate-400">Try in 60 seconds</span>
+                  <button
+                    onClick={handleHeroCopy}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                  >
+                    {heroCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    {heroCopied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <div className="overflow-x-auto px-4 py-3.5 font-mono text-xs leading-relaxed">
+                  <div className="text-slate-500"># 1. Zero-risk Linux/macOS install or dry-run</div>
+                  <div className="text-emerald-300">curl -fsSL https://karon.sh/install.sh | sudo sh</div>
+                  <div className="mt-2.5 text-slate-500"># 2. Zero-clone Kubernetes OCI Helm chart</div>
+                  <div className="text-emerald-300">helm install karon oci://ghcr.io/karon-sh/charts/karon</div>
+                </div>
+              </div>
+
+              {/* Primary CTAs */}
+              <div className="mt-7 flex flex-wrap items-center gap-2.5">
                 <button
                   onClick={() => onLaunchDemo('overview')}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500"
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500"
                 >
                   Launch Interactive Demo <ArrowRight className="h-4 w-4" />
                 </button>
                 <button
                   onClick={() => openDocs('getting-started')}
-                  className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-3 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-950/55"
+                  className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-2.5 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-950/55"
                 >
                   <BookOpen className="h-4 w-4 text-cyan-400" /> Engineering How-Tos
                 </button>
                 <button
                   onClick={() => onLaunchDemo('legacy')}
-                  className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-sm font-semibold text-amber-200 transition hover:bg-amber-950/50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 text-sm font-medium text-slate-300 transition hover:border-amber-500/40 hover:text-amber-200"
                 >
                   Legacy &amp; EOL Radar
                 </button>
               </div>
+
               {IS_STATIC_SITE && (
                 <p className="mt-3 text-xs text-slate-500">
                   Docs &amp; homepage load instantaneously from GitHub Pages. Interactive live console runs on Render
@@ -330,59 +329,46 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                 </p>
               )}
 
-              <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-500">
+              <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-500">
                 <span className="inline-flex items-center gap-1.5">
                   <Check className="h-3.5 w-3.5 text-emerald-400" /> Single static zero-CGO binary
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" /> CycloneDX 1.5 · OpenVEX · MCP Server
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Secret-redacted on-host
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Renovate · Claude · Copilot · Slack · ServiceNow · DX
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Renovate · MCP Server · Slack · ServiceNow · DX
                 </span>
               </div>
             </div>
 
-            {/* Right Hero Terminal Card with Karon Buddha ASCII */}
+            {/* Right Column — Clean Neon Brand Emblem Card */}
             <div className="lg:col-span-5">
-              <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow-2xl shadow-indigo-950/40">
-                <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/90 px-4 py-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-rose-500/70" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-amber-500/70" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/70" />
+              <div className="relative overflow-hidden rounded-3xl border border-slate-800/90 bg-slate-900/75 p-8 text-center shadow-2xl shadow-black/50 backdrop-blur">
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_38%,_rgba(56,189,248,0.14),_rgba(99,102,241,0.08)_42%,_transparent_72%)]" />
+                <div className="relative z-10">
+                  <img
+                    src={logoSrc}
+                    alt="karon.sh emblem"
+                    className="mx-auto h-56 w-56 rounded-[40px] shadow-[0_24px_60px_rgba(56,189,248,0.22)] ring-1 ring-indigo-400/35 sm:h-60 sm:w-60"
+                  />
+                  <div className="mt-6 text-3xl font-extrabold tracking-tight text-white">karon.sh</div>
+                  <div className="mt-1.5 font-mono text-xs text-sky-400">
+                    v{appVersion} · Runtime Landscape &amp; CVE Atlas
                   </div>
-                  <span className="font-mono text-[11px] text-slate-400">karon-agent --once</span>
-                </div>
-                <div className="p-4">
-                  <pre className="overflow-x-auto text-center font-mono text-[9.5px] leading-[1.15] text-indigo-300/90 select-none">
-                    {BUDDHA_ASCII}
-                  </pre>
-                  <div className="mt-4 space-y-1.5 rounded-lg border border-slate-800/80 bg-slate-950/90 p-3 font-mono text-[11px]">
-                    <div className="text-slate-400">
-                      <span className="text-emerald-400">✔</span> host=<span className="text-slate-200">dc2-vmw-erp01</span>{' '}
-                      os=<span className="text-rose-300">RHEL 7.9 [EOL]</span> platform=<span className="text-amber-300">vmware</span>
+
+                  <div className="mt-7 grid grid-cols-3 gap-2.5 border-t border-slate-800/80 pt-5 text-center">
+                    <div className="rounded-xl border border-slate-800/80 bg-slate-950/70 px-2 py-2.5">
+                      <div className="font-mono text-xs font-bold text-emerald-300">&lt;10 MiB</div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">Agent RAM</div>
                     </div>
-                    <div className="text-slate-400">
-                      <span className="text-emerald-400">✔</span> pid=4122{' '}
-                      <span className="text-red-300">java 1.8.0 [EOL]</span> dir=
-                      <span className="text-amber-300">/opt/tomcat-erp/webapps</span>{' '}
-                      <span className="text-slate-500">(4.3 yrs old)</span>
+                    <div className="rounded-xl border border-slate-800/80 bg-slate-950/70 px-2 py-2.5">
+                      <div className="font-mono text-xs font-bold text-sky-300">Read-Only</div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">Zero Writes</div>
                     </div>
-                    <div className="text-slate-400">
-                      <span className="text-fuchsia-400">⚑</span> shadow pid=1904{' '}
-                      <span className="text-fuchsia-300">php 7.4 [EOL]</span> dir=
-                      <span className="text-amber-300">/var/www/promo-2020</span>
-                    </div>
-                    <div className="text-slate-400">
-                      <span className="text-indigo-400">✔</span> arch=<span className="text-indigo-300">s390x</span>{' '}
-                      <span className="text-indigo-200">cobol 3.1.2 (GnuCOBOL)</span> +{' '}
-                      <span className="text-indigo-300">z/OS 2.4 CICS 5.5 [EOL]</span>
-                    </div>
-                    <div className="text-slate-400">
-                      <span className="text-rose-400">⚠</span> matched{' '}
-                      <span className="font-semibold text-rose-300">CVE-2021-44228 (10.0 CRITICAL · CISA KEV)</span> →{' '}
-                      <span className="text-slate-200">warehouse-erp-legacy</span>
+                    <div className="rounded-xl border border-slate-800/80 bg-slate-950/70 px-2 py-2.5">
+                      <div className="font-mono text-xs font-bold text-indigo-300">K8s → z/OS</div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">Full Estate</div>
                     </div>
                   </div>
                 </div>
@@ -391,63 +377,20 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
           </div>
         </section>
 
-        {/* Why Karon */}
-        <section id="why" className="border-t border-slate-800/70 bg-slate-900/30 py-20">
+        {/* Band 1 — 4-Pillar Platform Capabilities & Production Guarantees */}
+        <section id="capabilities" className="border-t border-slate-800/70 bg-slate-900/30 py-18">
           <div className="mx-auto max-w-6xl px-6">
             <div className="max-w-2xl">
               <h2 className="text-2xl font-bold text-white sm:text-3xl">
-                Software archaeology meets live cyber visibility
+                From live processes to automated remediation
               </h2>
               <p className="mt-2 text-sm text-slate-400">
-                Built for any organization with years of accumulated infrastructure — from cloud-native Kubernetes
-                microservices down to the VMware boxes, compiled COBOL services, and IBM Z mainframes nobody has
-                touched since 2019.
+                Inspects what is actually executing on disk and in memory — replacing stale CMDB spreadsheets with
+                verifiable SBOMs, attack paths, and one-click fixes.
               </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-3">
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
-                  <FolderOpen className="h-5 w-5" />
-                </div>
-                <h3 className="mt-4 text-base font-semibold text-white">Find Forgotten &amp; EOL Workloads</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Goes beyond <code className="text-slate-300">ps aux</code>. Resolves exact served folders, JARs, and
-                  artifact deployment age, flags <strong className="text-slate-200">End-of-Life</strong> runtimes &amp;
-                  OSes, and exposes <strong className="text-fuchsia-300">shadow / unmapped</strong> processes.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300">
-                  <Layers className="h-5 w-5" />
-                </div>
-                <h3 className="mt-4 text-base font-semibold text-white">Standard CycloneDX 1.5 SBOMs</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Automatically leverages <strong className="text-slate-200">Anchore Syft</strong> on every served folder
-                  and falls back seamlessly to native Go parsers for npm, Yarn, pnpm, static frontend bundles, Maven/JAR,
-                  PyPI, Go, dpkg, apk, rpm, and AIX <code className="text-slate-300">lslpp</code>.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 text-rose-300">
-                  <ShieldAlert className="h-5 w-5" />
-                </div>
-                <h3 className="mt-4 text-base font-semibold text-white">CISA KEV, Attack Paths &amp; Automated AI Fixes</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Joins live PURLs with <strong className="text-slate-200">OSV.dev</strong>,{' '}
-                  <strong className="text-slate-200">Grype</strong>, <strong className="text-rose-300">CISA KEV</strong>,{' '}
-                  <strong className="text-slate-200">OpenVEX</strong> &amp; <strong className="text-emerald-300">SPDX License Risk</strong>{' '}
-                  — then closes the loop via <strong className="text-fuchsia-300">Org-Wide Mend Renovate Presets</strong>,{' '}
-                  <strong className="text-cyan-300">Built-In MCP Server (Claude Code &amp; Copilot)</strong>, Slack, ServiceNow, DX, and{' '}
-                  <strong className="text-slate-200">DORA / PCI-DSS 4.0</strong> boardroom packs.
-                </p>
-              </div>
-            </div>
-
-            {/* 4-Pillar End-to-End Platform Capabilities */}
-            <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {[
                 {
                   badge: '01 · DISCOVER',
@@ -493,14 +436,14 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                     'Slack real-time KEV alerts & weekly digests',
                     'ServiceNow CMDB (cmdb_ci_appl) & P0 incidents',
                     'DX (getdx.com) scorecards & Backstage YAML',
-                    'Google SSO + RBAC, mTLS & SHA-256 SIEM audit',
+                    'OIDC SSO + RBAC, mTLS & SHA-256 SIEM audit',
                   ],
                   tab: 'scorecards',
                 },
               ].map((pillar) => (
                 <div
                   key={pillar.badge}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-800/90 bg-slate-950/70 p-5"
+                  className="flex flex-col justify-between rounded-2xl border border-slate-800/90 bg-slate-950/75 p-5"
                 >
                   <div>
                     <div className={`font-mono text-[11px] font-bold tracking-wider ${pillar.color}`}>{pillar.badge}</div>
@@ -523,164 +466,149 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                 </div>
               ))}
             </div>
+
+            {/* Compact Safety & Scale Guarantees */}
+            <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                {
+                  metric: '<10 MiB RAM',
+                  label: 'Bounded Agent Footprint',
+                  detail: 'GOMAXPROCS(1), nice 19, CPUQuota=10% & MemoryMax=128M.',
+                },
+                {
+                  metric: '1,000+ snaps/sec',
+                  label: 'Verified Fleet Capacity',
+                  detail: 'Benchmarked for 30k+ hosts with PostgreSQL 16 HA.',
+                },
+                {
+                  metric: 'mTLS + SIEM Audit',
+                  label: 'Zero-Trust & Tamper-Evident',
+                  detail: 'X.509 agent auth, OIDC RBAC & SHA-256 hash-chained audit log.',
+                },
+                {
+                  metric: '100% Read-Only',
+                  label: 'Secret-Redacted & MCP-Safe',
+                  detail: 'Never mutates workloads; scrubs secrets on-host before export.',
+                },
+              ].map((g) => (
+                <div key={g.label} className="rounded-xl border border-slate-800/80 bg-slate-950/50 px-4 py-3.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-mono text-xs font-bold text-emerald-300">{g.metric}</span>
+                    <span className="text-[11px] font-semibold text-slate-200">{g.label}</span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{g.detail}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
 
-        {/* How It Works */}
-        <section id="how-it-works" className="mx-auto max-w-6xl px-6 py-20">
-          <div className="text-center">
-            <h2 className="text-2xl font-bold text-white sm:text-3xl">How Karon Works</h2>
-            <p className="mt-2 text-sm text-slate-400">
-              Three lightweight stages from host discovery to organization-wide visibility.
-            </p>
-          </div>
+        {/* Band 2 — Multi-Platform Quick Start + Supported Stack */}
+        <section id="quickstart" className="mx-auto max-w-6xl px-6 py-18">
+          <div className="mx-auto max-w-4xl">
+            <div className="text-center">
+              <h2 className="text-2xl font-bold text-white sm:text-3xl">Deploy Anywhere in 60 Seconds</h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Copy-paste rollouts for local labs, Kubernetes, cloud serverless, legacy VMs, IBM AIX, IBM Z COBOL, and
+                IDE MCP servers.
+              </p>
+            </div>
 
-          <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-3">
-            {[
-              {
-                step: '01',
-                icon: Terminal,
-                title: 'Run karon-agent Anywhere',
-                desc: 'Deploy as a Kubernetes DaemonSet (hostPID), Docker sidecar, hardened <10 MiB systemd/cron binary on VMware, bare metal & IBM Z (s390x), or agentless against IBM z/OS via z/OSMF & Zowe.',
-                action: 'View Hosts & OS',
-                tab: 'hosts',
-              },
-              {
-                step: '02',
-                icon: Cpu,
-                title: 'Crawl Processes & Build SBOMs',
-                desc: 'Inspects running PIDs, listening ports, OS distro/kernel, runtime versions, and served directories — generating a gzipped CycloneDX 1.5 snapshot.',
-                action: 'View Runtimes Matrix',
-                tab: 'runtimes',
-              },
-              {
-                step: '03',
-                icon: Boxes,
-                title: 'Join CVEs & AI Remediation',
-                desc: 'karon-server persists snapshots in SQLite or PostgreSQL, joins PURLs with OSV.dev, Grype & CISA KEV, and synthesizes P0/P1/P2 modernization & upgrade briefs.',
-                action: 'Browse Applications',
-                tab: 'apps',
-              },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.step}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/50 p-6"
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-bold text-indigo-400">STEP {item.step}</span>
-                      <Icon className="h-4.5 w-4.5 text-slate-400" />
-                    </div>
-                    <h3 className="mt-3 text-base font-semibold text-white">{item.title}</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-400">{item.desc}</p>
-                  </div>
-                  <button
-                    onClick={() => onLaunchDemo(item.tab)}
-                    className="mt-5 inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-400 transition hover:text-indigo-300"
-                  >
-                    {item.action} <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+            <div className="mt-8 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/80 px-4 py-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICKSTART_TABS.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => setQsTab(t.id)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                        qsTab === t.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
+                <button
+                  onClick={handleCopy}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-slate-800"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-emerald-300">
+                {activeSnippet.cmd}
+              </pre>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 bg-slate-900/50 px-4 py-2.5 text-xs">
+                <span className="text-slate-400">
+                  Need IAM policies, Helm values, Ansible inventory, or troubleshooting steps?
+                </span>
+                <button
+                  onClick={() => openDocs(qsGuideMap[qsTab] || 'getting-started')}
+                  className="inline-flex items-center gap-1 font-semibold text-cyan-300 hover:text-cyan-200"
+                >
+                  Open full {activeSnippet.label} guide <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Supported Runtimes & Platforms */}
-          <div className="mt-12 grid grid-cols-1 gap-4 rounded-2xl border border-slate-800 bg-slate-900/40 p-6 md:grid-cols-2">
+          {/* Compact Supported Stack Strip */}
+          <div className="mt-10 grid grid-cols-1 gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/40 p-5 md:grid-cols-2">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Cpu className="h-3.5 w-3.5 text-indigo-400" /> Detected Runtimes &amp; Frameworks
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <Cpu className="h-3.5 w-3.5 text-indigo-400" /> Detected Runtimes &amp; SBOMs
               </div>
-              <div className="mt-3 flex flex-wrap gap-2 font-mono text-xs">
+              <div className="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
                 {[
-                  'Python (Poetry / uv / Pipfile / pip)',
-                  'JavaScript & TypeScript (Node / Bun / Deno / tsx)',
-                  'Java / Kotlin / Scala (JVM, Maven & Gradle)',
-                  'C# / .NET & .NET Framework (IIS w3wp + NuGet)',
-                  'C / C++ (GCC / Clang ELF, Conan & vcpkg)',
-                  'Go (debug/buildinfo & go.mod)',
-                  'Rust (rustc, cargo-auditable & Cargo.lock)',
-                  'PHP (Laravel / Symfony / WordPress & Composer)',
-                  'Ruby (Rails / Sidekiq / Puma & Bundler)',
-                  'Swift (Vapor & Package.resolved)',
-                  'Elixir / Erlang BEAM (Phoenix & Hex)',
-                  'React / Angular / Vue / jQuery (SPA & CDN)',
-                  'Nginx / Apache / Envoy / HAProxy',
-                  'Oracle / MSSQL / Postgres / Redis',
-                  'RabbitMQ / Kafka / ActiveMQ',
-                  'COBOL (GnuCOBOL / Micro Focus / IBM)',
-                  'CICS / Db2 / IBM MQ / WebSphere Liberty',
+                  'Java / Kotlin / Scala',
+                  'Node / Bun / Deno / TS',
+                  'Python (uv/Poetry/pip)',
+                  '.NET / IIS w3wp',
+                  'Go & Rust',
+                  'C / C++ ELF',
+                  'PHP & Ruby',
+                  'Swift & Elixir',
+                  'React / Angular / Vue SPA',
+                  'COBOL / CICS / Db2 / MQ',
+                  'Nginx / Envoy / Postgres / Redis',
                 ].map((tag) => (
-                  <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
+                  <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 text-slate-300">
                     {tag}
                   </span>
                 ))}
               </div>
             </div>
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <Server className="h-3.5 w-3.5 text-emerald-400" /> Target Environments &amp; OS
               </div>
-              <div className="mt-3 flex flex-wrap gap-2 font-mono text-xs">
+              <div className="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
                 {[
-                  'Kubernetes (EKS / GKE / AKS / OpenShift)',
-                  'Docker (Public GHCR Images)',
-                  'AWS Lambda · GCP Functions/Run · Azure Functions',
-                  'AWS / GCP / Azure VMs & Sidecars',
-                  'VMware ESXi / vCenter (agentless)',
-                  'RHEL / Oracle Linux / SLES (rpm)',
-                  'Debian / Ubuntu (dpkg) · Alpine (apk)',
-                  'IBM AIX 7.1 / 7.2 / 7.3 (ppc64)',
-                  'IBM Z / LinuxONE (s390x)',
-                  'IBM z/OS (z/OSMF / Zowe)',
-                  'Windows Server 2012–2025 & IIS (amd64)',
+                  'Kubernetes (EKS / GKE / AKS)',
+                  'Docker (GHCR)',
+                  'AWS Lambda · GCP Run · Azure Functions',
+                  'VMware ESXi / vCenter',
+                  'RHEL / OL / SLES / Ubuntu / Alpine',
+                  'Windows Server & IIS',
+                  'IBM AIX 7.1–7.3 (ppc64)',
+                  'IBM Z (s390x) & z/OSMF',
                   'Kernel 2.6 Legacy SSH Probe',
-                  'macOS (local dev)',
                 ].map((tag) => (
-                  <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
+                  <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 text-slate-300">
                     {tag}
                   </span>
                 ))}
               </div>
             </div>
           </div>
-          {/* Production Architecture & Safety Guarantees */}
-          <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              {
-                metric: '<10 MiB RAM',
-                label: 'Bounded Agent Footprint',
-                detail: '0.00% idle CPU, GOMAXPROCS(1), nice 19, bounded caches, and hardened systemd CPUQuota=10% / MemoryMax=128M.',
-              },
-              {
-                metric: '1,000+ snaps/sec',
-                label: 'Verified Fleet Capacity',
-                detail: 'Benchmarked at ~1,004 parallel snaps/sec on single SQLite node (30k+ hosts @ 5m cadence), PostgreSQL HA & 5 Go fuzz targets.',
-              },
-              {
-                metric: 'mTLS + SIEM Audit',
-                label: 'Zero-Trust & Tamper-Evident',
-                detail: 'X.509 client-cert agent auth, Google SSO + YAML RBAC, CSP/HSTS headers, and SHA-256 hash-chained JSONL SIEM audit stream.',
-              },
-              {
-                metric: '100% Read-Only',
-                label: 'Secret-Redacted & MCP-Safe',
-                detail: 'Never mutates files or signals workloads. Scrubs passwords/tokens on-host and strips IPs/cmdlines before MCP or AI prompts.',
-              },
-            ].map((g) => (
-              <div key={g.label} className="rounded-xl border border-slate-800/90 bg-slate-900/50 p-4">
-                <div className="font-mono text-sm font-bold text-emerald-300">{g.metric}</div>
-                <div className="mt-1 text-xs font-semibold text-white">{g.label}</div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{g.detail}</p>
-              </div>
-            ))}
-          </div>
         </section>
 
-        {/* Engineering How-To Guides Hub Preview */}
-        <section id="guides" className="border-t border-slate-800/70 bg-slate-950 py-20">
+        {/* Band 3 — Engineering How-To Guides Hub */}
+        <section id="guides" className="border-t border-slate-800/70 bg-slate-900/25 py-18">
           <div className="mx-auto max-w-6xl px-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="max-w-2xl">
@@ -688,38 +616,34 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                   <BookOpen className="h-3.5 w-3.5" /> Engineering How-Tos &amp; Runbooks
                 </div>
                 <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
-                  Built for real engineers — copy-paste guides for every platform
+                  Copy-paste playbooks for every environment
                 </h2>
-                <p className="mt-2 text-sm text-slate-400">
-                  Keep the executive summary on the home page and dive into deep, step-by-step rollouts with exact
-                  YAML, Helm, PowerShell, Ansible, Cosign verification, and compliance curl recipes.
-                </p>
               </div>
               <button
                 onClick={() => openDocs('getting-started')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-2.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-950/55"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-950/30 px-4 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-950/55"
               >
                 Browse All {DOC_GUIDES.length} Guides <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {DOC_GUIDES.map((g) => (
                 <button
                   key={g.slug}
                   onClick={() => openDocs(g.slug)}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/50 p-5 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/90"
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-950/75 p-5 text-left transition hover:border-cyan-500/45 hover:bg-slate-900/90"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="rounded bg-slate-950 px-2 py-0.5 font-mono text-indigo-300">{g.category}</span>
+                      <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-indigo-300">{g.category}</span>
                       <span className="font-mono text-slate-500">{g.readTime}</span>
                     </div>
                     <h3 className="mt-3 text-sm font-bold text-white group-hover:text-cyan-200">{g.shortTitle}</h3>
-                    <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-400">{g.subtitle}</p>
+                    <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-400">{g.subtitle}</p>
                   </div>
                   <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-cyan-400 group-hover:text-cyan-300">
-                    Read Engineering Guide <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                    Read Guide <ArrowRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
                   </span>
                 </button>
               ))}
@@ -727,8 +651,8 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
           </div>
         </section>
 
-        {/* Open Source vs. Cloud & Enterprise Editions */}
-        <section id="editions" className="border-t border-slate-800/70 bg-slate-950/90 py-20">
+        {/* Band 4 — Open Source vs. Cloud & Enterprise Editions */}
+        <section id="editions" className="border-t border-slate-800/70 bg-slate-950 py-18">
           <div className="mx-auto max-w-6xl px-6">
             <div className="mx-auto max-w-2xl text-center">
               <span className="font-mono text-xs font-semibold uppercase tracking-wider text-emerald-400">
@@ -737,13 +661,9 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
               <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">
                 Open Source Forever. Ready for Enterprise Scale.
               </h2>
-              <p className="mt-2 text-sm text-slate-400">
-                Start self-hosting in 60 seconds with the full Apache-2.0 platform — or register for managed Karon Cloud
-                and self-hosted Enterprise federation when rolling out across regulated fleets.
-              </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <div className="mt-9 grid grid-cols-1 gap-5 lg:grid-cols-3">
               {[
                 {
                   badge: 'OPEN SOURCE · FREE FOREVER',
@@ -784,7 +704,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                   badgeCls: 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200',
                   borderCls: 'border-slate-800 bg-slate-900/60',
                   title: 'Karon Enterprise (Self-Hosted)',
-                  subtitle: 'Designed for banks, retail enterprises, and strict PCI / DORA enclaves.',
+                  subtitle: 'Designed for regulated enterprises and strict PCI / DORA enclaves.',
                   features: [
                     'Hub-and-spoke multi-enclave federation (PCI CDE, mainframe DMZ, cloud)',
                     'Automated Entra ID / Okta SCIM group-to-RBAC team synchronization',
@@ -840,89 +760,12 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
             </div>
           </div>
         </section>
-
-        {/* Quick Start */}
-        <section id="quickstart" className="border-t border-slate-800/70 bg-slate-900/30 py-20">
-          <div className="mx-auto max-w-4xl px-6">
-            <div className="text-center">
-              <h2 className="text-2xl font-bold text-white sm:text-3xl">Run It Locally in 30 Seconds</h2>
-              <p className="mt-2 text-sm text-slate-400">
-                Includes reproducible local labs for multi-runtime apps (Node, Python, Go), Docker Compose (Syft +
-                Grype), Kubernetes (kind), Ubuntu VM (Lima), and IBM Z s390x COBOL + z/OSMF emulation.
-              </p>
-            </div>
-
-            <div className="mt-8 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/80 px-4 py-2.5">
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICKSTART_TABS.map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => setQsTab(t.id)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                        qsTab === t.id
-                          ? 'bg-indigo-600 text-white'
-                          : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  onClick={handleCopy}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-slate-800"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-emerald-300">
-                {activeSnippet.cmd}
-              </pre>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 bg-slate-900/50 px-4 py-2.5 text-xs">
-                <span className="text-slate-400">
-                  Need IAM policies, Helm values, Ansible inventory, or troubleshooting steps?
-                </span>
-                <button
-                  onClick={() => openDocs(qsGuideMap[qsTab] || 'getting-started')}
-                  className="inline-flex items-center gap-1 font-semibold text-cyan-300 hover:text-cyan-200"
-                >
-                  Open full {activeSnippet.label} guide <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Final CTA */}
-            <div className="mt-14 rounded-2xl border border-indigo-500/30 bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/40 p-8 text-center">
-              <h3 className="text-xl font-bold text-white">Explore the Live Karon Console</h3>
-              <p className="mt-2 text-sm text-slate-300">
-                Inspect sample Kubernetes, VMware, Docker, bare-metal, Windows IIS, and IBM Z mainframe workloads,
-                search libraries across the org, export CycloneDX SBOMs, and generate DORA / PCI-DSS audit packs.
-              </p>
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  onClick={() => onLaunchDemo('overview')}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition hover:bg-indigo-500"
-                >
-                  Open Live Landscape Dashboard <ArrowRight className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={() => openDocs('production-ops')}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:bg-slate-800"
-                >
-                  <BookOpen className="h-4 w-4 text-cyan-400" /> Production Hardening Guide
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
       </main>
 
       <footer className="border-t border-slate-800/80 py-8 text-center text-xs text-slate-500">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6">
           <div className="flex items-center gap-2">
-            <Radar className="h-4 w-4 text-indigo-400" />
+            <img src={logoSrc} alt="karon.sh logo" className="h-5 w-5 rounded ring-1 ring-indigo-400/30" />
             <span className="font-semibold text-slate-300">karon.sh</span>
             <span>· Apache-2.0 · © 2026 Antonio Terreno</span>
           </div>

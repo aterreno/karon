@@ -18,7 +18,6 @@ import {
   Network,
   Plug,
   PlusCircle,
-  Radar,
   RefreshCw,
   Scale,
   Search,
@@ -364,9 +363,11 @@ export default function App() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 px-6 text-slate-100">
         <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-8 shadow-2xl">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-lg shadow-indigo-600/25">
-              <Radar className="h-5 w-5" />
-            </div>
+            <img
+              src={withBase('/karon-icon-512.png')}
+              alt="karon.sh logo"
+              className="h-10 w-10 rounded-xl shadow-lg shadow-sky-500/20 ring-1 ring-indigo-400/35"
+            />
             <div>
               <h1 className="text-lg font-bold tracking-tight text-white">Karon Console</h1>
               <p className="text-xs text-slate-400">Enterprise Runtime &amp; CVE Landscape</p>
@@ -513,13 +514,15 @@ export default function App() {
           title="Back to Karon Landing Page"
           className="flex items-center gap-2.5 border-b border-slate-800/80 px-5 py-4 text-left transition hover:bg-slate-900/60"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-lg shadow-indigo-600/20">
-            <Radar className="h-4.5 w-4.5" />
-          </div>
+          <img
+            src={withBase('/karon-icon-512.png')}
+            alt="karon.sh logo"
+            className="h-8 w-8 rounded-lg shadow-lg shadow-sky-500/15 ring-1 ring-indigo-400/35"
+          />
           <div className="flex-1">
-            <div className="text-sm font-bold tracking-tight text-white">KARON</div>
+            <div className="text-sm font-bold tracking-tight text-white">karon.sh</div>
             <div className="text-[10px] font-medium uppercase tracking-widest text-slate-400">
-              Runtime & CVE Atlas
+              Runtime &amp; CVE Atlas
             </div>
           </div>
           <Home className="h-3.5 w-3.5 text-slate-500" />

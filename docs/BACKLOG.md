@@ -29,11 +29,11 @@ updated: 2026-12-16
 
 ### 1. Quick 2-Minute GitHub Org & Repo Polish `#github` `#founder`
 
-- [ ] **Enable GitHub Discussions** on `karon-sh/karon` → *Settings → General → Features → Discussions* (the **"Join Karon Cloud Early Access"** button on <https://karon.sh> links directly to `/discussions`) ⏫ #founder #github
-- [ ] **Update Repo "About" URL** on `karon-sh/karon` → click the gear icon next to *About* and change Website from `https://karon-sh.github.io/karon/` to `https://karon.sh` (and add topics: `sbom`, `cyclonedx`, `cve`, `ebpf`, `kubernetes`, `security`, `mainframe`, `devsecops`, `dora`) ⏫ #founder #github
+- [x] **Enable GitHub Discussions** on `karon-sh/karon` → *Settings → General → Features → Discussions* (the **"Join Karon Cloud Early Access"** button on <https://karon.sh> links directly to `/discussions`) ⏫ #founder #github
+- [x] **Update Repo "About" URL** on `karon-sh/karon` → click the gear icon next to *About* and change Website from `https://karon-sh.github.io/karon/` to `https://karon.sh` (and add topics: `sbom`, `cyclonedx`, `cve`, `ebpf`, `kubernetes`, `security`, `mainframe`, `devsecops`, `dora`) ⏫ #founder #github
 - [ ] **Upload GitHub Org Avatar** → `karon-sh` Organization *Settings → Profile* → upload `karon-avatar-1024x1024.png` from your local brand kit ⏫ #founder #github #brand
 - [ ] **Upload GitHub Social Preview** → `karon-sh/karon` *Settings → General → Social preview* → upload `karon-github-social-preview-1280x640.png` (so links shared in Slack, LinkedIn, X, and Teams render the crisp 1280×640 brand card) ⏫ #founder #github #brand
-- [ ] **Create `karon-sh/homebrew-tap` repo** and copy [`deploy/homebrew/karon-agent.rb`](../deploy/homebrew/karon-agent.rb) into `Formula/karon-agent.rb` so macOS & Linux users can run `brew install karon-sh/tap/karon-agent` 🔼 #founder #github #distribution
+- [x] **Create `karon-sh/homebrew-tap` repo** and copy [`deploy/homebrew/karon-agent.rb`](../deploy/homebrew/karon-agent.rb) into `Formula/karon-agent.rb` so macOS & Linux users can run `brew install karon-sh/tap/karon-agent` 🔼 #founder #github #distribution
 
 ### 2. Brand, YouTube & Social Launch `#youtube` `#brand` `#gtm` `#founder`
 
