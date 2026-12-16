@@ -31,15 +31,15 @@ updated: 2026-12-16
 
 - [x] **Enable GitHub Discussions** on `karon-sh/karon` → *Settings → General → Features → Discussions* (the **"Join Karon Cloud Early Access"** button on <https://karon.sh> links directly to `/discussions`) ⏫ #founder #github
 - [x] **Update Repo "About" URL** on `karon-sh/karon` → click the gear icon next to *About* and change Website from `https://karon-sh.github.io/karon/` to `https://karon.sh` (and add topics: `sbom`, `cyclonedx`, `cve`, `ebpf`, `kubernetes`, `security`, `mainframe`, `devsecops`, `dora`) ⏫ #founder #github
-- [ ] **Upload GitHub Org Avatar** → `karon-sh` Organization *Settings → Profile* → upload `karon-avatar-1024x1024.png` from your local brand kit ⏫ #founder #github #brand
-- [ ] **Upload GitHub Social Preview** → `karon-sh/karon` *Settings → General → Social preview* → upload `karon-github-social-preview-1280x640.png` (so links shared in Slack, LinkedIn, X, and Teams render the crisp 1280×640 brand card) ⏫ #founder #github #brand
+- [x] **Upload GitHub Org Avatar** → `karon-sh` Organization *Settings → Profile* → upload `karon-avatar-1024x1024.png` from your local brand kit ⏫ #founder #github #brand
+- [x] **Upload GitHub Social Preview** → `karon-sh/karon` *Settings → General → Social preview* → upload `karon-github-social-preview-1280x640.png` (so links shared in Slack, LinkedIn, X, and Teams render the crisp 1280×640 brand card) ⏫ #founder #github #brand
 - [x] **Create `karon-sh/homebrew-tap` repo** and copy [`deploy/homebrew/karon-agent.rb`](../deploy/homebrew/karon-agent.rb) into `Formula/karon-agent.rb` so macOS & Linux users can run `brew install karon-sh/tap/karon-agent` 🔼 #founder #github #distribution
 
 ### 2. Brand, YouTube & Social Launch `#youtube` `#brand` `#gtm` `#founder`
 
-- [ ] **Create YouTube Channel** (`@karon-sh` / `karon.sh`) and upload channel avatar (`karon-avatar-1024x1024.png`) + TV/desktop/mobile safe-zone banner (`karon-youtube-banner-2560x1440.png`) ⏫ #founder #youtube #brand
+- [x] **Create YouTube Channel** (`@karon-sh` / `karon.sh`) and upload channel avatar (`karon-avatar-1024x1024.png`) + TV/desktop/mobile safe-zone banner (`karon-youtube-banner-2560x1440.png`) ⏫ #founder #youtube #brand
 - [ ] **Review & Upload 1080p Demo Video** (`karon-demo-1080p.mp4`), custom thumbnail (`karon-youtube-thumbnail.jpg`), closed captions (`karon-demo.srt`), and description/chapters from `YOUTUBE_UPLOAD_KIT.md` ⏫ #founder #youtube #gtm
-- [ ] *(Optional — Personal Voice Upgrade)* **Clone your own voice in ElevenLabs** (*Voices → Add a new voice → Instant Voice Clone* using 1–3 mins of clean speech), paste the Voice ID into `ELEVENLABS_VOICE_ID`, and re-render `karon-demo-1080p.mp4` in your own authentic voice 🔼 #founder #youtube #brand
+- [x] *(Optional — Personal Voice Upgrade)* **Clone your own voice in ElevenLabs** (*Voices → Add a new voice → Instant Voice Clone* using 1–3 mins of clean speech), paste the Voice ID into `ELEVENLABS_VOICE_ID`, and re-render `karon-demo-1080p.mp4` in your own authentic voice #founder #youtube #brand 🔼 ✅ 2026-12-16
 - [ ] *(Optional — Talking-Head Intro/Outro)* Test **HeyGen** (using your ElevenLabs voice + 2-minute webcam clip) for a 15-second founder intro/outro on future release videos 🔽 #founder #youtube
 - [ ] **Claim Social Handles & Upload Brand Banners** (`karon-linkedin-banner-1128x191.png` for LinkedIn company page, `karon-x-header-1500x500.png` for X/Twitter) 🔼 #founder #brand #gtm
 - [ ] **Draft & Publish Launch Posts**:
@@ -61,7 +61,7 @@ updated: 2026-12-16
 ### 4. Commercial / Karon Cloud & Legal Foundations `#cloud` `#gtm` `#founder`
 
 - [ ] **Set up `hello@karon.sh` & `security@karon.sh` email forwarding** in Namecheap (or Cloudflare Email Routing) pointing to your personal/founder inbox ⏫ #founder #cloud
-- [ ] **Create a "Karon Cloud Early Access" pinned post** in GitHub Discussions to capture design partners & enterprise feature requests before writing multi-tenant billing code 🔼 #founder #cloud #gtm
+- [x] **Create a "Karon Cloud Early Access" pinned post** in GitHub Discussions to capture design partners & enterprise feature requests before writing multi-tenant billing code 🔼 #founder #cloud #gtm
 - [ ] **Decide Commercial Licensing & Entity Structure** once 3–5 external teams express Cloud/Enterprise interest (keep `karon-sh/karon` Apache-2.0 Open Core; keep private `karon-sh/karon-cloud` repo for multi-tenant SaaS control plane, Stripe billing, & enterprise SSO/SCIM; check UK trademark / Ltd registration) 🔽 #founder #cloud
 
 ---
