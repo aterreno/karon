@@ -37,7 +37,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-indigo.svg)](./LICENSE)
 
 - **Homepage, Docs & Direct Installers (`karon.sh`)**: [https://karon.sh](https://karon.sh) · `curl -fsSL https://karon.sh/install.sh | sudo sh`
-- **Interactive Live Landscape Console**: [https://demo.karon.sh/app](https://demo.karon.sh/app)
+- **Interactive Live Landscape Console**: [https://demo.karon.sh](https://demo.karon.sh)
 - **Zero-Clone OCI Helm Chart**: `helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon -n karon-system --create-namespace`
 - **Executive, InfoSec & Contributing Docs**: [Executive Brief (CISO/CIO/CTO)](./docs/EXECUTIVE_BRIEF.md) · [Security Policy & Threat Model](./SECURITY.md) · [3rd-Party Integrations](./docs/INTEGRATIONS.md) · [Contributing & DCO](./CONTRIBUTING.md) · [Changelog](./CHANGELOG.md)
 

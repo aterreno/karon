@@ -32,7 +32,20 @@ export function withBase(relPath: string): string {
   return clean ? `${BASE_PATH}${clean}` : BASE_PATH;
 }
 
-export function parseRoute(pathname: string): AppView {
+export const HOME_URL = 'https://karon.sh';
+
+export function isDemoHost(hostname?: string): boolean {
+  const h = (
+    hostname !== undefined
+      ? hostname
+      : typeof window !== 'undefined'
+        ? window.location.hostname || ''
+        : ''
+  ).toLowerCase();
+  return h === 'demo.karon.sh' || h === 'karon-demo.onrender.com';
+}
+
+export function parseRoute(pathname: string, hostname?: string): AppView {
   const rel = stripBase(pathname);
   if (rel === '/app' || rel.startsWith('/app/')) {
     return { kind: 'app' };
@@ -44,13 +57,16 @@ export function parseRoute(pathname: string): AppView {
     const slug = rel.slice('/docs/'.length).replace(/\/+$/, '') || 'getting-started';
     return { kind: 'docs', slug };
   }
+  if (isDemoHost(hostname)) {
+    return { kind: 'app' };
+  }
   return { kind: 'home' };
 }
 
 export function buildExternalDemoUrl(tab?: string): string {
   if (!DEMO_URL) return withBase('/app');
   if (tab && tab !== 'overview') {
-    return `${DEMO_URL}/app?tab=${encodeURIComponent(tab)}`;
+    return `${DEMO_URL}/?tab=${encodeURIComponent(tab)}`;
   }
-  return `${DEMO_URL}/app`;
+  return `${DEMO_URL}/`;
 }

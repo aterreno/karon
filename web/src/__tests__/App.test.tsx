@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
+import { parseRoute } from '../routes';
 
 const mockOverview = {
   total_apps: 2,
@@ -272,5 +273,13 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
       expect(screen.getByText('Vulnerabilities (0)')).toBeInTheDocument();
       expect(screen.getByText('Hosts & OS (0)')).toBeInTheDocument();
     });
+  });
+
+  it('defaults root / directly to the Live Console on demo.karon.sh while keeping home page on karon.sh / localhost', () => {
+    expect(parseRoute('/', 'demo.karon.sh')).toEqual({ kind: 'app' });
+    expect(parseRoute('/', 'karon-demo.onrender.com')).toEqual({ kind: 'app' });
+    expect(parseRoute('/app', 'demo.karon.sh')).toEqual({ kind: 'app' });
+    expect(parseRoute('/', 'karon.sh')).toEqual({ kind: 'home' });
+    expect(parseRoute('/', 'localhost')).toEqual({ kind: 'home' });
   });
 });

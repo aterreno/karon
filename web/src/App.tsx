@@ -64,7 +64,9 @@ const PosturePage = lazy(() => import('./components/PosturePage').then((m) => ({
 const IntegrationsPage = lazy(() => import('./components/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })));
 import {
   buildExternalDemoUrl,
+  HOME_URL,
   IS_STATIC_SITE,
+  isDemoHost,
   parseRoute,
   withBase,
   type AppView,
@@ -245,6 +247,10 @@ export default function App() {
   };
 
   const goHome = () => {
+    if (isDemoHost()) {
+      window.location.assign(`${HOME_URL}/`);
+      return;
+    }
     setView({ kind: 'home' });
     const homePath = withBase('/');
     if (window.location.pathname !== homePath) {
