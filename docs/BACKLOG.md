@@ -46,9 +46,9 @@ updated: 2026-12-16
   - [x] LinkedIn company page (<https://www.linkedin.com/company/karon-sh/>) + `karon-linkedin-banner-1128x191.png` & avatar 🔼 #founder #brand #gtm
   - [x] X/Twitter (<https://x.com/get_karon_sh>) + `karon-x-header-1500x500.png` & avatar 🔼 #founder #brand #gtm
 - [ ] **Draft & Publish Launch Posts**:
-  - [ ] LinkedIn founder post (embed YouTube demo + link to <https://karon.sh> & <https://demo.karon.sh>) 🔼 #founder #gtm
-  - [ ] *Show HN* post (`Show HN: Karon – Open-source runtime, SBOM & CVE atlas from K8s to IBM Z`) 🔼 #founder #gtm
-  - [ ] Reddit `r/devops`, `r/kubernetes`, `r/netsec` walkthrough post 🔽 #founder #gtm
+  - [x] LinkedIn post published on **Karon** Company Page (<https://www.linkedin.com/feed/update/urn:li:share:7539021155924348928>) with YouTube demo + <https://karon.sh> & <https://demo.karon.sh> 🔼 #founder #gtm
+  - [ ] *Show HN* post (`Show HN: Karon – Open-source runtime, SBOM & CVE atlas from K8s to IBM Z`) 📅 2026-12-17 🔼 #founder #gtm
+  - [ ] Reddit `r/devops`, `r/kubernetes`, `r/netsec` walkthrough post 📅 2026-12-17 🔽 #founder #gtm
 
 ### 3. Internal CISO / CIO / CTO Pilot Prep `#pilot` `#founder`
 
