@@ -106,7 +106,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		if c.Name == "" {
 			return
 		}
-		key := c.PURL + "|" + c.Name + "|" + c.Version + "|" + c.GetProperty("karon:source_dir")
+		key := c.PURL + "|" + c.Name + "|" + c.Version + "|" + c.GetProperty("karon:source_dir") + "|" + c.GetProperty("karon:app")
 		if seen[key] {
 			return
 		}
@@ -119,6 +119,12 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 			}
 		}
 		bom.Components = append(bom.Components, c)
+	}
+	tagApp := func(c model.CycloneDXComponent, appName string) model.CycloneDXComponent {
+		if appName != "" && c.GetProperty("karon:app") == "" {
+			c.Properties = append(c.Properties, model.CycloneDXProperty{Name: "karon:app", Value: appName})
+		}
+		return c
 	}
 
 	// 1. Add host OS as a component
@@ -141,7 +147,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		if p.Runtime == "" || p.RuntimeVersion == "" {
 			continue
 		}
-		addComp(model.CycloneDXComponent{
+		addComp(tagApp(model.CycloneDXComponent{
 			Type:    "platform",
 			Name:    p.Runtime,
 			Version: p.RuntimeVersion,
@@ -151,7 +157,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 				{Name: "karon:source_dir", Value: p.ServedDir},
 				{Name: "karon:scanner", Value: "native"},
 			},
-		})
+		}, p.AppName))
 	}
 
 	var scannedPaths []string
@@ -162,35 +168,37 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		scannedBins := make(map[string]bool)
 
 		for _, p := range procs {
+			binKey := p.Exe + "|" + p.AppName
 			// Always extract compiled Go module dependencies directly from running Go binaries
-			if p.Runtime == "go" && p.Exe != "" && !scannedBins[p.Exe] {
-				scannedBins[p.Exe] = true
+			if p.Runtime == "go" && p.Exe != "" && !scannedBins[binKey] {
+				scannedBins[binKey] = true
 				for _, c := range extractGoBinaryDeps(p.Exe, p.ServedDir) {
-					addComp(c)
+					addComp(tagApp(c, p.AppName))
 				}
 			}
 
 			// Extract embedded crates.io dependencies from Rust cargo-auditable binaries (.dep-v0)
-			if p.Runtime == "rust" && p.Exe != "" && !scannedBins[p.Exe] {
-				scannedBins[p.Exe] = true
+			if p.Runtime == "rust" && p.Exe != "" && !scannedBins[binKey] {
+				scannedBins[binKey] = true
 				for _, c := range extractCargoAuditableDeps(p.Exe, p.ServedDir) {
-					addComp(c)
+					addComp(tagApp(c, p.AppName))
 				}
 			}
 
 			// If JVM process runs a specific JAR, inspect it
 			if (p.Runtime == "java" || p.Runtime == "kotlin" || p.Runtime == "scala") && strings.HasSuffix(p.Entrypoint, ".jar") {
 				jarPath := filepath.Join(p.ServedDir, p.Entrypoint)
-				if fileExists(jarPath) && !scannedBins[jarPath] {
-					scannedBins[jarPath] = true
+				jarKey := jarPath + "|" + p.AppName
+				if fileExists(jarPath) && !scannedBins[jarKey] {
+					scannedBins[jarKey] = true
 					scannedPaths = append(scannedPaths, jarPath)
 					if s.syftAvailable {
 						for _, c := range s.runSyft("file:"+jarPath, p.ServedDir) {
-							addComp(c)
+							addComp(tagApp(c, p.AppName))
 						}
 					} else {
 						for _, c := range extractJarDeps(jarPath, p.ServedDir) {
-							addComp(c)
+							addComp(tagApp(c, p.AppName))
 						}
 					}
 				}
@@ -200,14 +208,20 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 			if dir == "" || dir == "/" || dir == "/tmp" || dir == "/usr" || dir == "/bin" || dir == "/var" {
 				continue
 			}
-			if scannedDirs[dir] || len(scannedDirs) >= s.cfg.Scan.MaxSBOMDirs {
+			// Scope directory deduplication by app name so multiple Kubernetes pods on the same
+			// host using identical WORKDIR paths (e.g. /app) are each scanned in their own mount namespace.
+			scanKey := dir
+			if p.AppName != "" {
+				scanKey = p.AppName + "|" + dir
+			}
+			if scannedDirs[scanKey] || len(scannedDirs) >= s.cfg.Scan.MaxSBOMDirs {
 				continue
 			}
 			accessDir := resolveAccessibleDir(p.PID, dir)
 			if accessDir == "" {
 				continue
 			}
-			scannedDirs[dir] = true
+			scannedDirs[scanKey] = true
 			scannedPaths = append(scannedPaths, dir)
 
 			var dirComps []model.CycloneDXComponent
@@ -218,7 +232,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 				dirComps = extractNativeDirDeps(accessDir, dir)
 			}
 			for _, c := range dirComps {
-				addComp(c)
+				addComp(tagApp(c, p.AppName))
 			}
 			// Always inspect static frontend bundles, JS/CSS version banners, and HTML CDN <script> tags
 			for _, c := range extractFrontendBundleDeps(accessDir) {
@@ -227,7 +241,7 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 						c.Properties[i].Value = dir
 					}
 				}
-				addComp(c)
+				addComp(tagApp(c, p.AppName))
 			}
 		}
 	}
@@ -254,17 +268,18 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 	return bom, info
 }
 
-// resolveAccessibleDir returns dir if readable directly, or falls back to /proc/<pid>/root<dir>
-// on Linux when running as a hostPID Kubernetes DaemonSet or Docker sidecar.
+// resolveAccessibleDir returns the process's own mount-namespace path (/proc/<pid>/root<dir>)
+// on Linux when inspecting another process (e.g., containers from a hostPID DaemonSet),
+// falling back to dir directly when readable locally.
 func resolveAccessibleDir(pid int32, dir string) string {
-	if dirExists(dir) {
-		return dir
-	}
-	if runtime.GOOS == "linux" && pid > 0 && filepath.IsAbs(dir) {
+	if runtime.GOOS == "linux" && pid > 0 && int(pid) != os.Getpid() && filepath.IsAbs(dir) {
 		procDir := filepath.Join(fmt.Sprintf("/proc/%d/root", pid), dir)
 		if dirExists(procDir) {
 			return procDir
 		}
+	}
+	if dirExists(dir) {
+		return dir
 	}
 	return ""
 }

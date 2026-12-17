@@ -45,8 +45,50 @@ func TestOSInfoParsingAndPlatformDetection(t *testing.T) {
 	}
 
 	live := CollectHostInfo()
-	if live.Hostname == "" || live.OS == "" || live.Arch == "" {
-		t.Fatalf("CollectHostInfo returned incomplete host info: %+v", live)
+	if live.Hostname != "eks-node-01" || live.MachineID != "k8s-node/eks-node-01" || live.OS == "" || live.Arch == "" {
+		t.Fatalf("CollectHostInfo returned unexpected k8s host info: %+v", live)
+	}
+}
+
+func TestSBOMMultiPodSameServedDirAttribution(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte(`{
+		"name": "checkout-svc",
+		"lockfileVersion": 3,
+		"packages": {
+			"": {"name": "checkout-svc", "version": "1.0.0"},
+			"node_modules/lodash": {"version": "4.17.15"}
+		}
+	}`), 0o600)
+
+	cfg := DefaultConfig()
+	cfg.Scan.UseSyft = false
+	cfg.Scan.ScanOSPackages = false
+	cfg.Scan.ScanServedDirs = true
+	sc := NewSBOMCollector(cfg)
+
+	procs := []model.ProcessInfo{
+		{PID: 1001, AppName: "gke-pricing-py", Runtime: "python", RuntimeVersion: "3.11.18", ServedDir: dir},
+		{PID: 1002, AppName: "gke-checkout-node", Runtime: "nodejs", RuntimeVersion: "20.20.2", ServedDir: dir},
+	}
+	bom, _ := sc.Collect(model.HostInfo{Hostname: "gke-node-1"}, procs)
+
+	var gotPricingLodash, gotCheckoutLodash, gotCheckoutNode bool
+	for _, c := range bom.Components {
+		appProp := c.GetProperty("karon:app")
+		if c.Name == "lodash" && appProp == "gke-pricing-py" {
+			gotPricingLodash = true
+		}
+		if c.Name == "lodash" && appProp == "gke-checkout-node" {
+			gotCheckoutLodash = true
+		}
+		if c.Name == "nodejs" && appProp == "gke-checkout-node" {
+			gotCheckoutNode = true
+		}
+	}
+	if !gotPricingLodash || !gotCheckoutLodash || !gotCheckoutNode {
+		t.Fatalf("expected both pods sharing ServedDir=%s to receive app-tagged components, got pricingLodash=%v checkoutLodash=%v checkoutNode=%v comps=%+v",
+			dir, gotPricingLodash, gotCheckoutLodash, gotCheckoutNode, bom.Components)
 	}
 }
 

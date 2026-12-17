@@ -1,4 +1,5 @@
 Karon has been installed into namespace {{ .Release.Namespace }}.
+{{- if .Values.server.enabled }}
 
 1. Port-forward the Karon Landscape Console:
    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "karon.fullname" . }}-server 8080:{{ .Values.server.service.port }}
@@ -6,6 +7,11 @@ Karon has been installed into namespace {{ .Release.Namespace }}.
 
 2. Prometheus metrics endpoint:
    http://{{ include "karon.fullname" . }}-server.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port }}/metrics
+{{- else }}
 
-3. Check live read-only agent sweeps across cluster nodes:
+1. Agent-only mode enabled — DaemonSet nodes are reporting snapshots to:
+   {{ .Values.agent.serverUrl }}
+{{- end }}
+
+Check live read-only agent sweeps across cluster nodes:
    kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/component=agent --tail=30

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -86,5 +88,54 @@ func TestCollectAWSLambdaAndSigV4(t *testing.T) {
 	}
 	if len(snap.SBOM.Components) < 3 {
 		t.Errorf("expected runtime + layer components in SBOM, got %d", len(snap.SBOM.Components))
+	}
+}
+
+func TestAWSAmbientCredentialsIMDSv2AndIRSA(t *testing.T) {
+	// 1. Verify EC2 IMDSv2 token + role + temporary credentials exchange
+	imdsClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			switch {
+			case req.Method == http.MethodPut && req.URL.Path == "/latest/api/token":
+				_, _ = rec.WriteString("imds-tok-123")
+			case req.URL.Path == "/latest/meta-data/iam/security-credentials/":
+				if req.Header.Get("X-aws-ec2-metadata-token") != "imds-tok-123" {
+					rec.WriteHeader(http.StatusUnauthorized)
+					return rec.Result(), nil
+				}
+				_, _ = rec.WriteString("karon-ro-role\n")
+			case req.URL.Path == "/latest/meta-data/iam/security-credentials/karon-ro-role":
+				_ = json.NewEncoder(rec).Encode(map[string]string{
+					"AccessKeyId":     "ASIAIMDS123",
+					"SecretAccessKey": "secret-imds",
+					"Token":           "sess-imds",
+				})
+			default:
+				rec.WriteHeader(http.StatusNotFound)
+			}
+			return rec.Result(), nil
+		}),
+	}
+	ak, sk, st, err := fetchAWSIMDSv2Creds(context.Background(), imdsClient, "http://169.254.169.254")
+	if err != nil || ak != "ASIAIMDS123" || sk != "secret-imds" || st != "sess-imds" {
+		t.Fatalf("unexpected IMDSv2 creds: ak=%q sk=%q st=%q err=%v", ak, sk, st, err)
+	}
+
+	// 2. Verify EKS IRSA AssumeRoleWithWebIdentity XML exchange
+	tokPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokPath, []byte("eyJhbGciOiJSUzI1NiJ9.mock.jwt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stsClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			_, _ = rec.WriteString(`<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>ASIAIRSA999</AccessKeyId><SecretAccessKey>secret-irsa</SecretAccessKey><SessionToken>sess-irsa</SessionToken></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`)
+			return rec.Result(), nil
+		}),
+	}
+	ak, sk, st, err = fetchAWSWebIdentityCreds(context.Background(), stsClient, "https://sts.eu-west-2.amazonaws.com", "arn:aws:iam::111610332431:role/karon-ro", tokPath)
+	if err != nil || ak != "ASIAIRSA999" || sk != "secret-irsa" || st != "sess-irsa" {
+		t.Fatalf("unexpected IRSA creds: ak=%q sk=%q st=%q err=%v", ak, sk, st, err)
 	}
 }

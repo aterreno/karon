@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -83,6 +84,11 @@ func collectAWSLambdaWithClient(ctx context.Context, target AWSLambdaTarget, age
 	accessKey := firstNonEmpty(target.AccessKeyID, os.Getenv("AWS_ACCESS_KEY_ID"))
 	secretKey := firstNonEmpty(target.SecretAccessKey, os.Getenv("AWS_SECRET_ACCESS_KEY"))
 	sessionToken := firstNonEmpty(target.SessionToken, os.Getenv("AWS_SESSION_TOKEN"))
+	if (accessKey == "" || secretKey == "") && strings.TrimSpace(target.EndpointURL) == "" {
+		if ak, sk, st, ok := resolveAWSAmbientCredentials(ctx, region, httpClient); ok {
+			accessKey, secretKey, sessionToken = ak, sk, st
+		}
+	}
 
 	baseURL := strings.TrimRight(strings.TrimSpace(target.EndpointURL), "/")
 	if baseURL == "" {
@@ -380,4 +386,172 @@ func hmacSHA256(key []byte, data string) []byte {
 	h := hmac.New(sha256.New, key)
 	h.Write([]byte(data))
 	return h.Sum(nil)
+}
+
+// resolveAWSAmbientCredentials resolves temporary IAM credentials without static keys,
+// supporting EKS IRSA (WebIdentity), ECS Task Roles, and EC2 IMDSv2 in standard AWS SDK order.
+func resolveAWSAmbientCredentials(ctx context.Context, region string, httpClient *http.Client) (accessKey, secretKey, sessionToken string, ok bool) {
+	// 1. EKS IRSA (AWS_WEB_IDENTITY_TOKEN_FILE + AWS_ROLE_ARN)
+	tokenFile := strings.TrimSpace(os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"))
+	roleARN := strings.TrimSpace(os.Getenv("AWS_ROLE_ARN"))
+	if tokenFile != "" && roleARN != "" {
+		stsEndpoint := firstNonEmpty(os.Getenv("KARON_AWS_STS_ENDPOINT"), fmt.Sprintf("https://sts.%s.amazonaws.com", region))
+		if ak, sk, st, err := fetchAWSWebIdentityCreds(ctx, httpClient, stsEndpoint, roleARN, tokenFile); err == nil && ak != "" && sk != "" {
+			return ak, sk, st, true
+		}
+	}
+
+	// 2. ECS Task Role (AWS_CONTAINER_CREDENTIALS_RELATIVE_URI or FULL_URI)
+	if relURI := strings.TrimSpace(os.Getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")); relURI != "" {
+		ecsURL := "http://169.254.170.2" + relURI
+		if ak, sk, st, err := fetchAWSECSCreds(ctx, httpClient, ecsURL, ""); err == nil && ak != "" && sk != "" {
+			return ak, sk, st, true
+		}
+	} else if fullURI := strings.TrimSpace(os.Getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI")); fullURI != "" {
+		if ak, sk, st, err := fetchAWSECSCreds(ctx, httpClient, fullURI, os.Getenv("AWS_CONTAINER_AUTHORIZATION_TOKEN")); err == nil && ak != "" && sk != "" {
+			return ak, sk, st, true
+		}
+	}
+
+	// 3. EC2 IMDSv2 Instance Profile (short 3s timeout so non-EC2 hosts never stall)
+	imdsBase := firstNonEmpty(os.Getenv("KARON_AWS_IMDS_ENDPOINT"), "http://169.254.169.254")
+	imdsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if ak, sk, st, err := fetchAWSIMDSv2Creds(imdsCtx, httpClient, imdsBase); err == nil && ak != "" && sk != "" {
+		return ak, sk, st, true
+	}
+	return "", "", "", false
+}
+
+func fetchAWSWebIdentityCreds(ctx context.Context, httpClient *http.Client, stsBaseURL, roleARN, tokenFile string) (string, string, string, error) {
+	rawToken, err := readFileCapped(tokenFile, 256*1024)
+	if err != nil {
+		return "", "", "", err
+	}
+	jwt := strings.TrimSpace(string(rawToken))
+	if jwt == "" {
+		return "", "", "", fmt.Errorf("empty web identity token file")
+	}
+	form := url.Values{
+		"Action":           {"AssumeRoleWithWebIdentity"},
+		"Version":          {"2011-06-15"},
+		"RoleArn":          {roleARN},
+		"RoleSessionName":  {"karon-agent-readonly"},
+		"WebIdentityToken": {jwt},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(stsBaseURL, "/")+"/", strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", "", "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil || resp.StatusCode >= 400 {
+		return "", "", "", fmt.Errorf("sts AssumeRoleWithWebIdentity status %d", resp.StatusCode)
+	}
+	var out struct {
+		Result struct {
+			Creds struct {
+				AccessKeyID     string `xml:"AccessKeyId"`
+				SecretAccessKey string `xml:"SecretAccessKey"`
+				SessionToken    string `xml:"SessionToken"`
+			} `xml:"Credentials"`
+		} `xml:"AssumeRoleWithWebIdentityResult"`
+	}
+	if err := xml.Unmarshal(body, &out); err != nil {
+		return "", "", "", err
+	}
+	return out.Result.Creds.AccessKeyID, out.Result.Creds.SecretAccessKey, out.Result.Creds.SessionToken, nil
+}
+
+func fetchAWSECSCreds(ctx context.Context, httpClient *http.Client, credURL, authHeader string) (string, string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, credURL, nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	if authHeader != "" {
+		req.Header.Set("Authorization", authHeader)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return "", "", "", fmt.Errorf("ecs creds status %d", resp.StatusCode)
+	}
+	var creds struct {
+		AccessKeyID     string `json:"AccessKeyId"`
+		SecretAccessKey string `json:"SecretAccessKey"`
+		Token           string `json:"Token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&creds); err != nil {
+		return "", "", "", err
+	}
+	return creds.AccessKeyID, creds.SecretAccessKey, creds.Token, nil
+}
+
+func fetchAWSIMDSv2Creds(ctx context.Context, httpClient *http.Client, imdsBase string) (string, string, string, error) {
+	base := strings.TrimRight(imdsBase, "/")
+	tokenReq, err := http.NewRequestWithContext(ctx, http.MethodPut, base+"/latest/api/token", nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	tokenReq.Header.Set("X-aws-ec2-metadata-token-ttl-seconds", "300")
+	tokenResp, err := httpClient.Do(tokenReq)
+	if err != nil {
+		return "", "", "", err
+	}
+	tokenBytes, err := io.ReadAll(io.LimitReader(tokenResp.Body, 8192))
+	tokenResp.Body.Close()
+	if err != nil || tokenResp.StatusCode >= 400 {
+		return "", "", "", fmt.Errorf("imds token status %d", tokenResp.StatusCode)
+	}
+	imdsToken := strings.TrimSpace(string(tokenBytes))
+
+	roleReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/latest/meta-data/iam/security-credentials/", nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	roleReq.Header.Set("X-aws-ec2-metadata-token", imdsToken)
+	roleResp, err := httpClient.Do(roleReq)
+	if err != nil {
+		return "", "", "", err
+	}
+	roleBytes, err := io.ReadAll(io.LimitReader(roleResp.Body, 4096))
+	roleResp.Body.Close()
+	if err != nil || roleResp.StatusCode >= 400 {
+		return "", "", "", fmt.Errorf("imds role status %d", roleResp.StatusCode)
+	}
+	roleName := strings.TrimSpace(strings.Split(strings.TrimSpace(string(roleBytes)), "\n")[0])
+	if roleName == "" {
+		return "", "", "", fmt.Errorf("empty imds role")
+	}
+
+	credReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/latest/meta-data/iam/security-credentials/"+url.PathEscape(roleName), nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	credReq.Header.Set("X-aws-ec2-metadata-token", imdsToken)
+	credResp, err := httpClient.Do(credReq)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer credResp.Body.Close()
+	if credResp.StatusCode >= 400 {
+		return "", "", "", fmt.Errorf("imds creds status %d", credResp.StatusCode)
+	}
+	var creds struct {
+		AccessKeyID     string `json:"AccessKeyId"`
+		SecretAccessKey string `json:"SecretAccessKey"`
+		Token           string `json:"Token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(credResp.Body, 1<<20)).Decode(&creds); err != nil {
+		return "", "", "", err
+	}
+	return creds.AccessKeyID, creds.SecretAccessKey, creds.Token, nil
 }

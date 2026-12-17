@@ -489,14 +489,22 @@ type osvVulnDetail struct {
 }
 
 func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComponent) (int, error) {
-	// Filter PURLs that OSV.dev supports well (skip generic/unknown)
-	var queryComps []DistinctQueryComponent
+	// Filter PURLs that OSV.dev supports well (skip empty, generic, unknown) and prioritize
+	// fast application-ecosystem PURLs ahead of large OS distro package lists so a slow OS batch
+	// never prevents application CVEs (npm/PyPI/Maven/Go/NuGet) from enriching immediately.
+	var appComps, osComps []DistinctQueryComponent
 	for _, c := range comps {
-		if strings.HasPrefix(c.PURL, "pkg:generic/") || strings.Contains(c.PURL, "/unknown/") {
+		p := strings.TrimSpace(c.PURL)
+		if p == "" || strings.HasPrefix(p, "pkg:generic/") || strings.Contains(p, "/unknown/") {
 			continue
 		}
-		queryComps = append(queryComps, c)
+		if strings.HasPrefix(p, "pkg:deb/") || strings.HasPrefix(p, "pkg:rpm/") || strings.HasPrefix(p, "pkg:apk/") {
+			osComps = append(osComps, c)
+		} else {
+			appComps = append(appComps, c)
+		}
 	}
+	queryComps := append(appComps, osComps...)
 	if len(queryComps) == 0 {
 		return 0, nil
 	}
@@ -507,9 +515,10 @@ func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComp
 	}
 	var matches []vulnMatch
 	uniqueVulnIDs := map[string]bool{}
+	var batchErr error
 
-	// Batch in chunks of 200
-	const batchSize = 200
+	// Batch in chunks of 100 (smaller chunks avoid OSV.dev server-side timeouts on distro PURLs).
+	const batchSize = 100
 	for start := 0; start < len(queryComps); start += batchSize {
 		end := start + batchSize
 		if end > len(queryComps) {
@@ -527,23 +536,39 @@ func (e *CVEEnricher) syncWithOSV(ctx context.Context, comps []DistinctQueryComp
 		bodyBytes, _ := json.Marshal(reqPayload)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.osvBaseURL+"/v1/querybatch", bytes.NewReader(bodyBytes))
 		if err != nil {
-			return 0, err
+			batchErr = err
+			break
 		}
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := e.httpClient.Do(req)
 		if err != nil {
-			return 0, fmt.Errorf("osv querybatch: %w", err)
+			batchErr = fmt.Errorf("osv querybatch (batch %d/%d): %w", start/batchSize+1, (len(queryComps)+batchSize-1)/batchSize, err)
+			// Preserve matches already found in earlier batches (especially app ecosystems) instead of discarding them.
+			if len(matches) > 0 {
+				log.Printf("[cve-enricher] %v (keeping %d matches from prior batches)", batchErr, len(matches))
+				break
+			}
+			return 0, batchErr
 		}
 		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
-			return 0, fmt.Errorf("osv querybatch status %d", resp.StatusCode)
+			batchErr = fmt.Errorf("osv querybatch status %d", resp.StatusCode)
+			if len(matches) > 0 {
+				log.Printf("[cve-enricher] %v (keeping %d matches from prior batches)", batchErr, len(matches))
+				break
+			}
+			return 0, batchErr
 		}
 
 		var batchResp osvBatchResp
 		if err := json.Unmarshal(respBytes, &batchResp); err != nil {
+			batchErr = err
+			if len(matches) > 0 {
+				break
+			}
 			return 0, err
 		}
 

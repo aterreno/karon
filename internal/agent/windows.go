@@ -279,6 +279,7 @@ func detectDotnetRuntimeFromDir(dir string) (version string, runtimeKind string)
 
 // extractNuGetDeps extracts standard CycloneDX 1.5 pkg:nuget/... components from .NET deployments:
 //   - *.deps.json (.NET Core / .NET 5-9)
+//   - packages.lock.json (NuGet lockfile)
 //   - packages.config (legacy .NET Framework 4.x / IIS)
 //   - *.csproj PackageReference fallback
 func extractNuGetDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
@@ -331,6 +332,26 @@ func extractNuGetDeps(accessDir, logicalDir string) []model.CycloneDXComponent {
 				parts := strings.SplitN(key, "/", 2)
 				if len(parts) == 2 {
 					addNuGet(parts[0], parts[1], "native-nuget-deps")
+				}
+			}
+		}
+	}
+
+	// 1b. packages.lock.json (NuGet lockfile for .NET Core / .NET 5-9 & modern Framework)
+	if data, err := readFileCapped(filepath.Join(accessDir, "packages.lock.json"), maxManifestReadBytes); err == nil {
+		var lockDoc struct {
+			Dependencies map[string]map[string]struct {
+				Type     string `json:"type"`
+				Resolved string `json:"resolved"`
+			} `json:"dependencies"`
+		}
+		if json.Unmarshal(data, &lockDoc) == nil {
+			for _, tfmDeps := range lockDoc.Dependencies {
+				for pkgName, entry := range tfmDeps {
+					if strings.EqualFold(entry.Type, "Project") {
+						continue
+					}
+					addNuGet(pkgName, entry.Resolved, "native-nuget-lock")
 				}
 			}
 		}

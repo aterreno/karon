@@ -150,4 +150,34 @@ func TestIISApplicationHostConfigAndWorkerInspection(t *testing.T) {
 	if len(coreDeps) != 2 {
 		t.Fatalf("expected 2 NuGet package deps from *.deps.json (excluding type=project), got %d: %+v", len(coreDeps), coreDeps)
 	}
+
+	// 4. Verify NuGet packages.lock.json extraction
+	lockDir := t.TempDir()
+	lockJSON := `{
+		"version": 1,
+		"dependencies": {
+			"net8.0": {
+				"Newtonsoft.Json": { "type": "Direct", "resolved": "12.0.1" },
+				"LocalProject": { "type": "Project", "resolved": "1.0.0" }
+			}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(lockDir, "packages.lock.json"), []byte(lockJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockDeps := extractNuGetDeps(lockDir, lockDir)
+	if len(lockDeps) != 1 || lockDeps[0].PURL != "pkg:nuget/Newtonsoft.Json@12.0.1" {
+		t.Fatalf("unexpected packages.lock.json deps: %+v", lockDeps)
+	}
+
+	// 5. Verify cross-platform cloud DMI / Windows BIOS classification
+	if got := classifyDMIPlatform("SystemManufacturer REG_SZ Amazon EC2"); got != "aws" {
+		t.Fatalf("expected aws for EC2 Windows BIOS, got %q", got)
+	}
+	if got := classifyDMIPlatform("SystemManufacturer REG_SZ Google\nSystemProductName REG_SZ Google Compute Engine"); got != "gcp" {
+		t.Fatalf("expected gcp for GCE Windows BIOS, got %q", got)
+	}
+	if got := classifyDMIPlatform("SystemManufacturer REG_SZ Microsoft Corporation\nSystemProductName REG_SZ Virtual Machine"); got != "azure" {
+		t.Fatalf("expected azure for Azure Windows BIOS, got %q", got)
+	}
 }

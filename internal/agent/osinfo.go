@@ -64,6 +64,7 @@ func CollectHostInfo() model.HostInfo {
 	if info.Platform == "docker" || info.Platform == "kubernetes" {
 		if info.K8sNode != "" {
 			info.MachineID = "k8s-node/" + info.K8sNode
+			info.Hostname = info.K8sNode
 		} else if info.K8sPod != "" {
 			info.MachineID = info.K8sNamespace + "/" + info.K8sPod
 		} else if info.ContainerID != "" {
@@ -217,33 +218,49 @@ func detectPlatform(info *model.HostInfo) {
 		return
 	}
 
-	// 4. VMware / Cloud / Hypervisor via DMI sysfs on Linux
-	dmiFiles := []string{
-		"/sys/class/dmi/id/sys_vendor",
-		"/sys/class/dmi/id/product_name",
-		"/sys/class/dmi/id/board_vendor",
-	}
+	// 4. VMware / Cloud / Hypervisor via DMI sysfs (Linux) or BIOS registry keys (Windows)
 	var combined strings.Builder
-	for _, f := range dmiFiles {
-		if b, err := os.ReadFile(f); err == nil {
-			combined.WriteString(strings.ToLower(string(b)))
+	if runtime.GOOS == "windows" {
+		ctxReg, cancelReg := context.WithTimeout(context.Background(), 2*time.Second)
+		if out, err := exec.CommandContext(ctxReg, "reg", "query", `HKLM\HARDWARE\DESCRIPTION\System\BIOS`).Output(); err == nil {
+			combined.WriteString(strings.ToLower(string(out)))
 			combined.WriteString(" ")
 		}
+		cancelReg()
+	} else {
+		dmiFiles := []string{
+			"/sys/class/dmi/id/sys_vendor",
+			"/sys/class/dmi/id/product_name",
+			"/sys/class/dmi/id/board_vendor",
+		}
+		for _, f := range dmiFiles {
+			if b, err := os.ReadFile(f); err == nil {
+				combined.WriteString(strings.ToLower(string(b)))
+				combined.WriteString(" ")
+			}
+		}
 	}
-	dmi := combined.String()
+	info.Platform = classifyDMIPlatform(combined.String())
+}
+
+// classifyDMIPlatform maps Linux DMI / Windows BIOS vendor strings to Karon's standard platform label.
+func classifyDMIPlatform(raw string) string {
+	dmi := strings.ToLower(raw)
 	switch {
 	case strings.Contains(dmi, "vmware"):
-		info.Platform = "vmware"
+		return "vmware"
 	case strings.Contains(dmi, "amazon") || strings.Contains(dmi, "ec2"):
-		info.Platform = "aws"
+		return "aws"
 	case strings.Contains(dmi, "google"):
-		info.Platform = "gcp"
-	case strings.Contains(dmi, "microsoft") || strings.Contains(dmi, "hyper-v"):
-		info.Platform = "azure"
+		return "gcp"
+	case strings.Contains(dmi, "microsoft") && (strings.Contains(dmi, "virtual") || strings.Contains(dmi, "hyper-v") || strings.Contains(dmi, "azure")):
+		return "azure"
+	case strings.Contains(dmi, "hyper-v") || strings.Contains(dmi, "azure"):
+		return "azure"
 	case strings.Contains(dmi, "kvm") || strings.Contains(dmi, "qemu") || strings.Contains(dmi, "xen") || strings.Contains(dmi, "virtualbox"):
-		info.Platform = "vm"
+		return "vm"
 	default:
-		info.Platform = "bare-metal"
+		return "bare-metal"
 	}
 }
 

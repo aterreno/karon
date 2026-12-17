@@ -246,6 +246,12 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		appsToUpsert[defaultAppID] = snap.App
 	} else {
 		for _, c := range snap.SBOM.Components {
+			appProp := c.GetProperty("karon:app")
+			if appProp != "" {
+				if _, mapped := appsToUpsert[makeAppID(appProp, snap.App.Environment)]; mapped {
+					continue
+				}
+			}
 			if _, mapped := dirToAppID[c.GetProperty("karon:source_dir")]; !mapped {
 				appsToUpsert[defaultAppID] = snap.App
 				break
@@ -369,7 +375,11 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		lic := c.PrimaryLicense()
 		licRisk := ClassifyLicenseRisk(lic).Risk
 		aid := defaultAppID
-		if mapped, ok := dirToAppID[srcDir]; ok {
+		if appProp := c.GetProperty("karon:app"); appProp != "" {
+			if candidate := makeAppID(appProp, snap.App.Environment); appsToUpsert[candidate].Name != "" {
+				aid = candidate
+			}
+		} else if mapped, ok := dirToAppID[srcDir]; ok {
 			aid = mapped
 		}
 		_, err = s.txExec(ctx, tx, `

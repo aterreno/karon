@@ -287,6 +287,45 @@ func TestMultiAppHostAttributionAndStaleReplacement(t *testing.T) {
 		t.Fatalf("expected PID 105 (java 21.0.2) to replace stale PID 100, got %+v", detailA2.Processes)
 	}
 
+	// Verify two Kubernetes pods on the same node sharing identical WORKDIR (/app) get separate SBOMs via karon:app
+	snapK8s := &model.Snapshot{
+		SchemaVersion: "1.0",
+		AgentID:       "k8s-gke-node-1",
+		CollectedAt:   time.Now().UTC(),
+		App:           model.AppMeta{Name: "gcp-gke-retail", Environment: "prod", Team: "gcp-k8s"},
+		Host:          model.HostInfo{Hostname: "gke-node-1", MachineID: "k8s-node/gke-node-1", OS: "linux", OSName: "COS", OSVersion: "129", Platform: "kubernetes", K8sNode: "gke-node-1"},
+		Processes: []model.ProcessInfo{
+			{PID: 501, Name: "python3", Runtime: "python", RuntimeVersion: "3.11.18", ServedDir: "/app", AppName: "gke-pricing-py"},
+			{PID: 502, Name: "node", Runtime: "nodejs", RuntimeVersion: "20.20.2", ServedDir: "/app", AppName: "gke-checkout-node"},
+		},
+		SBOM: model.CycloneDXBOM{
+			BOMFormat:   "CycloneDX",
+			SpecVersion: "1.5",
+			Version:     1,
+			Components: []model.CycloneDXComponent{
+				{
+					Type: "library", Name: "Flask", Version: "2.0.1", PURL: "pkg:pypi/flask@2.0.1",
+					Properties: []model.CycloneDXProperty{{Name: "karon:ecosystem", Value: "PyPI"}, {Name: "karon:source_dir", Value: "/app"}, {Name: "karon:app", Value: "gke-pricing-py"}},
+				},
+				{
+					Type: "library", Name: "lodash", Version: "4.17.15", PURL: "pkg:npm/lodash@4.17.15",
+					Properties: []model.CycloneDXProperty{{Name: "karon:ecosystem", Value: "npm"}, {Name: "karon:source_dir", Value: "/app"}, {Name: "karon:app", Value: "gke-checkout-node"}},
+				},
+			},
+		},
+	}
+	if _, err := store.IngestSnapshot(ctx, snapK8s); err != nil {
+		t.Fatalf("ingest snapK8s: %v", err)
+	}
+	gkePy, err := store.GetAppDetail(ctx, "gke-pricing-py::prod")
+	if err != nil || len(gkePy.Components) != 1 || gkePy.Components[0].Name != "Flask" {
+		t.Fatalf("expected gke-pricing-py to own Flask only despite shared /app, err=%v comps=%+v", err, gkePy.Components)
+	}
+	gkeNode, err := store.GetAppDetail(ctx, "gke-checkout-node::prod")
+	if err != nil || len(gkeNode.Components) != 1 || gkeNode.Components[0].Name != "lodash" {
+		t.Fatalf("expected gke-checkout-node to own lodash only despite shared /app, err=%v comps=%+v", err, gkeNode.Components)
+	}
+
 	// Verify REST filter endpoints & error responses
 	srv := NewServer(store, NewCVEEnricher(store), "", "")
 	for _, tc := range []struct {
