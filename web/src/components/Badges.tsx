@@ -42,8 +42,52 @@ export function RuntimeBadge({ label }: { label: string }) {
   else if (lower.startsWith('swift')) cls = 'bg-amber-500/15 text-amber-300 border-amber-500/35';
   else if (lower.startsWith('elixir') || lower.startsWith('erlang'))
     cls = 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30';
-  else if (lower.startsWith('nginx') || lower.startsWith('envoy'))
+  else if (
+    lower.startsWith('nginx') ||
+    lower.startsWith('envoy') ||
+    lower.startsWith('haproxy') ||
+    lower.startsWith('traefik') ||
+    lower.startsWith('kong') ||
+    lower.startsWith('caddy') ||
+    lower.startsWith('apache')
+  )
     cls = 'bg-teal-500/15 text-teal-300 border-teal-500/30';
+  else if (
+    lower.startsWith('kafka') ||
+    lower.startsWith('rabbitmq') ||
+    lower.startsWith('activemq') ||
+    lower.startsWith('nats') ||
+    lower.startsWith('redpanda') ||
+    lower.startsWith('pulsar') ||
+    lower.startsWith('zookeeper')
+  )
+    cls = 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+  else if (
+    lower.startsWith('postgres') ||
+    lower.startsWith('mysql') ||
+    lower.startsWith('mariadb') ||
+    lower.startsWith('mongodb') ||
+    lower.startsWith('redis') ||
+    lower.startsWith('valkey') ||
+    lower.startsWith('elasticsearch') ||
+    lower.startsWith('opensearch') ||
+    lower.startsWith('cassandra') ||
+    lower.startsWith('clickhouse') ||
+    lower.startsWith('memcached') ||
+    lower.startsWith('etcd')
+  )
+    cls = 'bg-sky-500/15 text-sky-300 border-sky-500/35';
+  else if (
+    lower.startsWith('vault') ||
+    lower.startsWith('consul') ||
+    lower.startsWith('keycloak') ||
+    lower.startsWith('jenkins') ||
+    lower.startsWith('spark') ||
+    lower.startsWith('flink') ||
+    lower.startsWith('grafana') ||
+    lower.startsWith('prometheus')
+  )
+    cls = 'bg-purple-500/15 text-purple-300 border-purple-500/30';
   else if (
     lower.startsWith('cics') ||
     lower.startsWith('cobol') ||

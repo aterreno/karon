@@ -18,6 +18,9 @@ const CHECK_LABELS: Record<string, string> = {
   'mutable-image-tag': 'Mutable :latest Container Image',
   'unpinned-image-digest': 'Unpinned Container Digest',
   'unsigned-container-image': 'Unsigned Container Image',
+  'kafka-plaintext': 'Kafka Plaintext Listener (:9092)',
+  'search-unauthenticated': 'Unauthenticated Search Cluster',
+  'infra-control-exposed': 'Exposed Infra Control Plane',
 };
 
 export function PosturePage({ onSelectApp }: Props) {

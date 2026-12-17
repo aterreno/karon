@@ -1,10 +1,18 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
+
+var eolCatalogMu sync.RWMutex
 
 // EOLInfo captures End-of-Life lifecycle intelligence for a live runtime or OS (aligned with endoflife.date).
 type EOLInfo struct {
@@ -319,6 +327,309 @@ var eolCatalog = map[string]eolProduct{
 			{cycle: "3.23", eolDate: "2027-11-01"},
 		},
 	},
+	// Backend Infrastructure, Brokers, Datastores, Search & Proxies (endoflife.date parity)
+	"postgres": {
+		latest: "17",
+		cycles: []eolCycle{
+			{cycle: "11", eolDate: "2023-11-09"},
+			{cycle: "12", eolDate: "2024-11-14"},
+			{cycle: "13", eolDate: "2025-11-13"},
+			{cycle: "14", eolDate: "2026-11-12"},
+			{cycle: "15", eolDate: "2027-11-11"},
+			{cycle: "16", eolDate: "2028-11-09"},
+			{cycle: "17", eolDate: "2029-11-08"},
+			{cycle: "18", eolDate: "2030-11-14"},
+		},
+	},
+	"mysql": {
+		latest: "8.4 LTS",
+		cycles: []eolCycle{
+			{cycle: "5.7", eolDate: "2023-10-31"},
+			{cycle: "8.0", eolDate: "2026-04-30"},
+			{cycle: "8.4", eolDate: "2032-04-30"},
+			{cycle: "9.0", eolDate: "2024-10-31"},
+		},
+	},
+	"mariadb": {
+		latest: "11.4 LTS",
+		cycles: []eolCycle{
+			{cycle: "10.4", eolDate: "2024-06-18"},
+			{cycle: "10.5", eolDate: "2025-06-24"},
+			{cycle: "10.6", eolDate: "2026-07-06"},
+			{cycle: "10.11", eolDate: "2028-02-16"},
+			{cycle: "11.4", eolDate: "2029-05-29"},
+		},
+	},
+	"mongodb": {
+		latest: "8.0",
+		cycles: []eolCycle{
+			{cycle: "4.4", eolDate: "2024-02-29"},
+			{cycle: "5.0", eolDate: "2024-10-31"},
+			{cycle: "6.0", eolDate: "2025-07-31"},
+			{cycle: "7.0", eolDate: "2027-08-31"},
+			{cycle: "8.0", eolDate: "2029-10-31"},
+		},
+	},
+	"redis": {
+		latest: "7.4 / Valkey 8",
+		cycles: []eolCycle{
+			{cycle: "5.0", eolDate: "2022-04-30"},
+			{cycle: "6.0", eolDate: "2023-06-30"},
+			{cycle: "6.2", eolDate: "2026-04-30"},
+			{cycle: "7.0", eolDate: "2024-08-15"},
+			{cycle: "7.2", eolDate: "2026-08-31"},
+			{cycle: "7.4", eolDate: "2028-07-31"},
+			{cycle: "8.0", eolDate: "2029-05-31"},
+		},
+	},
+	"valkey": {
+		latest: "8.1",
+		cycles: []eolCycle{
+			{cycle: "7.2", eolDate: "2026-12-31"},
+			{cycle: "8.0", eolDate: "2028-09-30"},
+			{cycle: "8.1", eolDate: "2029-03-31"},
+		},
+	},
+	"kafka": {
+		latest: "4.0",
+		cycles: []eolCycle{
+			{cycle: "2.8", eolDate: "2022-04-30"},
+			{cycle: "3.3", eolDate: "2023-10-31"},
+			{cycle: "3.4", eolDate: "2024-02-28"},
+			{cycle: "3.5", eolDate: "2024-06-30"},
+			{cycle: "3.6", eolDate: "2024-10-31"},
+			{cycle: "3.7", eolDate: "2025-03-31"},
+			{cycle: "3.8", eolDate: "2025-08-31"},
+			{cycle: "3.9", eolDate: "2026-11-30"},
+			{cycle: "4.0", eolDate: "2028-03-31"},
+		},
+	},
+	"rabbitmq": {
+		latest: "4.0",
+		cycles: []eolCycle{
+			{cycle: "3.9", eolDate: "2023-01-31"},
+			{cycle: "3.10", eolDate: "2023-07-31"},
+			{cycle: "3.11", eolDate: "2024-07-31"},
+			{cycle: "3.12", eolDate: "2024-12-31"},
+			{cycle: "3.13", eolDate: "2025-12-31"},
+			{cycle: "4.0", eolDate: "2027-09-30"},
+			{cycle: "4.1", eolDate: "2028-06-30"},
+		},
+	},
+	"activemq": {
+		latest: "6.1 / Artemis 2.38",
+		cycles: []eolCycle{
+			{cycle: "5.16", eolDate: "2023-11-30"},
+			{cycle: "5.17", eolDate: "2024-11-30"},
+			{cycle: "5.18", eolDate: "2026-06-30"},
+			{cycle: "6.0", eolDate: "2025-12-31"},
+			{cycle: "6.1", eolDate: "2028-06-30"},
+		},
+	},
+	"elasticsearch": {
+		latest: "8.17",
+		cycles: []eolCycle{
+			{cycle: "6.8", eolDate: "2022-02-10"},
+			{cycle: "7.17", eolDate: "2026-01-15"},
+			{cycle: "8.11", eolDate: "2025-05-07"},
+			{cycle: "8.15", eolDate: "2026-02-07"},
+			{cycle: "8.17", eolDate: "2027-12-31"},
+			{cycle: "9.0", eolDate: "2029-12-31"},
+		},
+	},
+	"opensearch": {
+		latest: "2.19",
+		cycles: []eolCycle{
+			{cycle: "1.3", eolDate: "2024-09-30"},
+			{cycle: "2.11", eolDate: "2024-10-31"},
+			{cycle: "2.15", eolDate: "2025-06-30"},
+			{cycle: "2.17", eolDate: "2026-06-30"},
+			{cycle: "2.19", eolDate: "2027-12-31"},
+			{cycle: "3.0", eolDate: "2029-12-31"},
+		},
+	},
+	"cassandra": {
+		latest: "5.0",
+		cycles: []eolCycle{
+			{cycle: "3.11", eolDate: "2023-12-31"},
+			{cycle: "4.0", eolDate: "2024-12-31"},
+			{cycle: "4.1", eolDate: "2027-12-31"},
+			{cycle: "5.0", eolDate: "2029-09-30"},
+		},
+	},
+	"clickhouse": {
+		latest: "25.3 LTS",
+		cycles: []eolCycle{
+			{cycle: "22.8", eolDate: "2023-08-31"},
+			{cycle: "23.8", eolDate: "2024-08-31"},
+			{cycle: "24.3", eolDate: "2025-03-31"},
+			{cycle: "24.8", eolDate: "2025-08-31"},
+			{cycle: "25.3", eolDate: "2027-03-31"},
+		},
+	},
+	"memcached": {
+		latest: "1.6",
+		cycles: []eolCycle{
+			{cycle: "1.4", eolDate: "2017-07-01"},
+			{cycle: "1.5", eolDate: "2020-03-01"},
+			{cycle: "1.6", eolDate: "2029-12-31"},
+		},
+	},
+	"etcd": {
+		latest: "3.5",
+		cycles: []eolCycle{
+			{cycle: "3.3", eolDate: "2021-06-30"},
+			{cycle: "3.4", eolDate: "2025-06-30"},
+			{cycle: "3.5", eolDate: "2027-12-31"},
+			{cycle: "3.6", eolDate: "2029-12-31"},
+		},
+	},
+	"zookeeper": {
+		latest: "3.9",
+		cycles: []eolCycle{
+			{cycle: "3.5", eolDate: "2022-06-01"},
+			{cycle: "3.6", eolDate: "2022-12-31"},
+			{cycle: "3.7", eolDate: "2024-06-30"},
+			{cycle: "3.8", eolDate: "2026-12-31"},
+			{cycle: "3.9", eolDate: "2028-12-31"},
+		},
+	},
+	"nats": {
+		latest: "2.11",
+		cycles: []eolCycle{
+			{cycle: "2.8", eolDate: "2023-09-30"},
+			{cycle: "2.9", eolDate: "2024-09-30"},
+			{cycle: "2.10", eolDate: "2026-12-31"},
+			{cycle: "2.11", eolDate: "2028-06-30"},
+		},
+	},
+	"pulsar": {
+		latest: "4.0 LTS",
+		cycles: []eolCycle{
+			{cycle: "2.10", eolDate: "2023-10-31"},
+			{cycle: "2.11", eolDate: "2024-07-31"},
+			{cycle: "3.0", eolDate: "2026-05-31"},
+			{cycle: "4.0", eolDate: "2028-10-31"},
+		},
+	},
+	"apache": {
+		latest: "2.4",
+		cycles: []eolCycle{
+			{cycle: "2.2", eolDate: "2017-07-11"},
+			{cycle: "2.4", eolDate: "2029-12-31"},
+		},
+	},
+	"haproxy": {
+		latest: "3.0 LTS",
+		cycles: []eolCycle{
+			{cycle: "2.4", eolDate: "2026-04-30"},
+			{cycle: "2.6", eolDate: "2027-06-30"},
+			{cycle: "2.8", eolDate: "2028-06-30"},
+			{cycle: "3.0", eolDate: "2029-06-30"},
+		},
+	},
+	"envoy": {
+		latest: "1.33",
+		cycles: []eolCycle{
+			{cycle: "1.28", eolDate: "2024-10-18"},
+			{cycle: "1.29", eolDate: "2025-01-14"},
+			{cycle: "1.30", eolDate: "2025-04-17"},
+			{cycle: "1.31", eolDate: "2025-07-31"},
+			{cycle: "1.32", eolDate: "2026-10-31"},
+			{cycle: "1.33", eolDate: "2027-06-30"},
+		},
+	},
+	"traefik": {
+		latest: "3.3",
+		cycles: []eolCycle{
+			{cycle: "1.7", eolDate: "2022-03-31"},
+			{cycle: "2.10", eolDate: "2024-06-30"},
+			{cycle: "2.11", eolDate: "2026-12-31"},
+			{cycle: "3.3", eolDate: "2028-06-30"},
+		},
+	},
+	"kong": {
+		latest: "3.9",
+		cycles: []eolCycle{
+			{cycle: "2.8", eolDate: "2025-03-31"},
+			{cycle: "3.4", eolDate: "2026-08-31"},
+			{cycle: "3.9", eolDate: "2028-12-31"},
+		},
+	},
+	"vault": {
+		latest: "1.19",
+		cycles: []eolCycle{
+			{cycle: "1.14", eolDate: "2024-06-30"},
+			{cycle: "1.15", eolDate: "2024-12-31"},
+			{cycle: "1.16", eolDate: "2025-06-30"},
+			{cycle: "1.17", eolDate: "2026-06-30"},
+			{cycle: "1.18", eolDate: "2027-06-30"},
+			{cycle: "1.19", eolDate: "2028-06-30"},
+		},
+	},
+	"consul": {
+		latest: "1.20",
+		cycles: []eolCycle{
+			{cycle: "1.16", eolDate: "2024-08-31"},
+			{cycle: "1.17", eolDate: "2025-02-28"},
+			{cycle: "1.18", eolDate: "2025-08-31"},
+			{cycle: "1.19", eolDate: "2026-08-31"},
+			{cycle: "1.20", eolDate: "2027-12-31"},
+		},
+	},
+	"keycloak": {
+		latest: "26",
+		cycles: []eolCycle{
+			{cycle: "21", eolDate: "2023-07-12"},
+			{cycle: "22", eolDate: "2023-11-28"},
+			{cycle: "23", eolDate: "2024-03-04"},
+			{cycle: "24", eolDate: "2024-06-10"},
+			{cycle: "25", eolDate: "2024-10-01"},
+			{cycle: "26", eolDate: "2027-12-31"},
+		},
+	},
+	"jenkins": {
+		latest: "2.492 LTS",
+		cycles: []eolCycle{
+			{cycle: "2.387", eolDate: "2023-06-30"},
+			{cycle: "2.414", eolDate: "2023-11-30"},
+			{cycle: "2.440", eolDate: "2024-06-30"},
+			{cycle: "2.479", eolDate: "2025-06-30"},
+			{cycle: "2.492", eolDate: "2027-12-31"},
+		},
+	},
+	"grafana": {
+		latest: "11",
+		cycles: []eolCycle{
+			{cycle: "8", eolDate: "2023-05-31"},
+			{cycle: "9", eolDate: "2024-05-31"},
+			{cycle: "10", eolDate: "2025-05-31"},
+			{cycle: "11", eolDate: "2027-12-31"},
+		},
+	},
+	"prometheus": {
+		latest: "3.2",
+		cycles: []eolCycle{
+			{cycle: "2.45", eolDate: "2024-07-14"},
+			{cycle: "2.53", eolDate: "2025-07-31"},
+			{cycle: "3.2", eolDate: "2028-06-30"},
+		},
+	},
+	"kubernetes": {
+		latest: "1.33",
+		cycles: []eolCycle{
+			{cycle: "1.27", eolDate: "2024-06-28"},
+			{cycle: "1.28", eolDate: "2024-10-28"},
+			{cycle: "1.29", eolDate: "2025-02-28"},
+			{cycle: "1.30", eolDate: "2025-06-28"},
+			{cycle: "1.31", eolDate: "2025-10-28"},
+			{cycle: "1.32", eolDate: "2026-02-28"},
+			{cycle: "1.33", eolDate: "2027-06-28"},
+			{cycle: "1.34", eolDate: "2028-06-28"},
+			{cycle: "1.35", eolDate: "2029-06-28"},
+			{cycle: "1.36", eolDate: "2030-06-28"},
+		},
+	},
 }
 
 var reMajorMinor = regexp.MustCompile(`^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?`)
@@ -369,7 +680,9 @@ func EvaluateOSEOL(distro, version string, now time.Time) EOLInfo {
 }
 
 func evaluateProductEOL(productKey, version string, now time.Time) EOLInfo {
+	eolCatalogMu.RLock()
 	prod, ok := eolCatalog[productKey]
+	eolCatalogMu.RUnlock()
 	if !ok || strings.TrimSpace(version) == "" {
 		return EOLInfo{Status: "unknown"}
 	}
@@ -423,4 +736,109 @@ func evaluateProductEOL(productKey, version string, now time.Time) EOLInfo {
 		Cycle:       matched.cycle,
 		LatestCycle: prod.latest,
 	}
+}
+
+// endoflifeAPISlug maps Karon product keys to official https://endoflife.date/api/<slug>.json slugs.
+var endoflifeAPISlug = map[string]string{
+	"postgres":      "postgresql",
+	"mysql":         "mysql",
+	"mariadb":       "mariadb",
+	"mongodb":       "mongodb",
+	"redis":         "redis",
+	"kafka":         "apache-kafka",
+	"rabbitmq":      "rabbitmq",
+	"elasticsearch": "elasticsearch",
+	"opensearch":    "opensearch",
+	"cassandra":     "apache-cassandra",
+	"haproxy":       "haproxy",
+	"envoy":         "envoy",
+	"nginx":         "nginx",
+	"kubernetes":    "kubernetes",
+	"nodejs":        "nodejs",
+	"python":        "python",
+	"go":            "go",
+	"dotnet":        "dotnet",
+	"php":           "php",
+	"ruby":          "ruby",
+}
+
+// RefreshEOLCatalogFromAPI optionally refreshes Karon's in-memory EOL catalog from endoflife.date
+// (or a custom mirror URL) using SSRF-safe HTTP reads. Failures are non-fatal so offline/air-gapped
+// deployments retain full embedded EOL coverage.
+func RefreshEOLCatalogFromAPI(ctx context.Context, baseURL string, products []string, client *http.Client) (updated int, err error) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = "https://endoflife.date/api"
+	}
+	if err := validateHTTPURL(base); err != nil {
+		return 0, err
+	}
+	if client == nil {
+		client = newSafeOutboundHTTPClient(10 * time.Second)
+	}
+	if len(products) == 0 {
+		for k := range endoflifeAPISlug {
+			products = append(products, k)
+		}
+	}
+	for _, prodKey := range products {
+		slug := endoflifeAPISlug[prodKey]
+		if slug == "" {
+			slug = prodKey
+		}
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/%s.json", base, slug), nil)
+		if rerr != nil {
+			continue
+		}
+		req.Header.Set("Accept", "application/json")
+		resp, derr := client.Do(req)
+		if derr != nil {
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			continue
+		}
+		var rows []struct {
+			Cycle any `json:"cycle"`
+			EOL   any `json:"eol"`
+		}
+		if json.Unmarshal(body, &rows) != nil || len(rows) == 0 {
+			continue
+		}
+		var cycles []eolCycle
+		latest := ""
+		for _, r := range rows {
+			cyc := strings.TrimSpace(fmt.Sprintf("%v", r.Cycle))
+			if cyc == "" || cyc == "<nil>" {
+				continue
+			}
+			if latest == "" {
+				latest = cyc
+			}
+			switch ev := r.EOL.(type) {
+			case string:
+				if len(ev) == 10 {
+					cycles = append(cycles, eolCycle{cycle: cyc, eolDate: ev})
+				}
+			case bool:
+				if !ev {
+					// Active cycle without fixed EOL date yet
+					cycles = append(cycles, eolCycle{cycle: cyc, eolDate: "2030-12-31"})
+				}
+			}
+		}
+		if len(cycles) > 0 {
+			eolCatalogMu.Lock()
+			prev := eolCatalog[prodKey]
+			if latest == "" {
+				latest = prev.latest
+			}
+			eolCatalog[prodKey] = eolProduct{latest: latest, cycles: cycles}
+			eolCatalogMu.Unlock()
+			updated++
+		}
+	}
+	return updated, nil
 }

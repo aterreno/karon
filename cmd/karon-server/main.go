@@ -101,6 +101,7 @@ func main() {
 		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
 		enableGrype       = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
 		cveSyncInterval   = flag.Duration("cve-sync-interval", envDuration("KARON_CVE_SYNC_INTERVAL", 6*time.Hour), "Periodic OSV.dev/Grype/CISA KEV refresh interval (0 to disable)")
+		eolSyncInterval   = flag.Duration("eol-sync-interval", envDuration("KARON_EOL_SYNC_INTERVAL", 0), "Optional periodic endoflife.date EOL catalog refresh interval (e.g. 24h; 0 uses embedded offline catalog)")
 		podTTL            = flag.Duration("pod-ttl", envDuration("KARON_POD_TTL", defaultPodTTL), "TTL before stale ephemeral kubernetes/docker pods are pruned (0 to disable)")
 		hostTTL           = flag.Duration("host-ttl", envDuration("KARON_HOST_TTL", defaultHostTTL), "TTL before stale VMs/bare-metal hosts are pruned (0 to disable)")
 		snapshotRetention = flag.Duration("snapshot-retention", envDuration("KARON_SNAPSHOT_RETENTION", 168*time.Hour), "Retention duration for historical snapshots (always keeps latest per app/host)")
@@ -324,6 +325,34 @@ func main() {
 
 	// Warm up Anchore Grype vulnerability DB asynchronously on startup (if installed & enabled)
 	enricher.WarmupGrypeDB(ctx)
+
+	// Optional periodic endoflife.date lifecycle refresh (graceful offline fallback to embedded catalog)
+	if *eolSyncInterval > 0 {
+		log.Printf("[karon-server] periodic endoflife.date EOL catalog refresh enabled (every %s)", eolSyncInterval.String())
+		go func() {
+			refresh := func() {
+				eCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+				n, err := server.RefreshEOLCatalogFromAPI(eCtx, os.Getenv("KARON_EOL_API_URL"), nil, nil)
+				cancel()
+				if err != nil {
+					log.Printf("[karon-server] EOL catalog refresh warning: %v", err)
+				} else if n > 0 {
+					log.Printf("[karon-server] refreshed %d product lifecycle(s) from endoflife.date", n)
+				}
+			}
+			refresh()
+			ticker := time.NewTicker(*eolSyncInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					refresh()
+				}
+			}
+		}()
+	}
 
 	// Background periodic CVE + CISA KEV sync (coordinated via PostgreSQL advisory lock in multi-replica HA)
 	if *cveSyncInterval > 0 {

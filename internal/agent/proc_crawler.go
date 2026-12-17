@@ -344,7 +344,10 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		c.inspectPHP(pi, args)
 		return pi
 
-	// 7. Common Web Servers / Reverse Proxies / Databases
+	// 7. Common Web Servers / API Gateways / Brokers / Datastores / Backend Infrastructure
+	case (exeBase == "openresty" || exeBase == "nginx" || baseName == "openresty") && strings.Contains(strings.ToLower(cmdline), "kong"):
+		c.classifyNativeBackendInfra(pi, exeBase, baseName, cmdline, args)
+		return pi
 	case exeBase == "nginx" || baseName == "nginx":
 		c.inspectSimpleService(pi, "nginx", "-v", args)
 		if root := detectWebServerRoot("nginx", args); root != "" {
@@ -364,7 +367,11 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		c.inspectSimpleService(pi, "redis", "--version", args)
 		return pi
 	case exeBase == "mysqld" || exeBase == "mariadbd":
-		c.inspectSimpleService(pi, "mysql", "--version", args)
+		rt := "mysql"
+		if exeBase == "mariadbd" || baseName == "mariadbd" {
+			rt = "mariadb"
+		}
+		c.inspectSimpleService(pi, rt, "--version", args)
 		return pi
 	case exeBase == "mongod":
 		c.inspectSimpleService(pi, "mongodb", "--version", args)
@@ -386,12 +393,12 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		pi.ServedDir = cwd
 		return pi
 	case (exeBase == "beam.smp" || baseName == "beam.smp") && strings.Contains(strings.ToLower(cmdline), "rabbit"):
-		pi.Runtime = "rabbitmq"
-		pi.Framework = "RabbitMQ (Erlang/BEAM)"
-		pi.ServedDir = cwd
+		inspectRabbitMQ(pi, args, cmdline)
 		return pi
 	case exeBase == "beam.smp" || baseName == "beam.smp" || exeBase == "elixir" || baseName == "elixir" || exeBase == "iex":
 		c.inspectElixir(pi, args)
+		return pi
+	case c.classifyNativeBackendInfra(pi, exeBase, baseName, cmdline, args):
 		return pi
 
 	// 8. COBOL Runtime Runners (GnuCOBOL cobcrun, Micro Focus / Rocket cobrun/rts64/casstart)
@@ -497,6 +504,11 @@ func (c *ProcessCrawler) inspectJVM(pi *model.ProcessInfo, args []string) {
 
 	if mainClass != "" && pi.Entrypoint == "" {
 		pi.Entrypoint = mainClass
+	}
+	// Elevate JVM-hosted enterprise brokers, datastores & platform services (Kafka, Elasticsearch, OpenSearch,
+	// Cassandra, ZooKeeper, ActiveMQ, Pulsar, Spark, Flink, Keycloak, Jenkins) into first-class runtimes.
+	if detectJVMBackendService(pi, args, classpath, mainClass, jarPath) {
+		return
 	}
 	if catalinaBase != "" {
 		pi.Framework = "Apache Tomcat"
@@ -1085,6 +1097,26 @@ func InferServiceProtocol(port uint32) string {
 		return "ibm-mq"
 	case 9200:
 		return "elasticsearch"
+	case 2181:
+		return "zookeeper"
+	case 2379, 2380:
+		return "etcd"
+	case 4222, 6222:
+		return "nats"
+	case 6650, 6651:
+		return "pulsar"
+	case 8123, 9000:
+		return "clickhouse"
+	case 8200:
+		return "vault"
+	case 8500:
+		return "consul"
+	case 9042:
+		return "cassandra"
+	case 9090:
+		return "prometheus"
+	case 4317, 4318:
+		return "otlp"
 	case 11211:
 		return "memcached"
 	case 443, 8443, 9443, 9444:

@@ -184,6 +184,79 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 				ServedDir:   p.ServedDir,
 			})
 		}
+
+		// 10. Apache Kafka plaintext listener (:9092 without SASL_SSL / SSL)
+		if p.Runtime == "kafka" {
+			kPort := findMatchingPort(p.ListeningPorts, []uint32{9092})
+			kExp := portSpecificExposure(p.ListeningBindings, kPort, p.Exposure)
+			hasTLS := findMatchingPort(p.ListeningPorts, []uint32{9093, 9094}) > 0 || strings.Contains(cmdLower, "sasl_ssl")
+			if kPort == 9092 && kExp != "loopback" && kExp != "none" && !hasTLS {
+				add(model.SecurityFinding{
+					CheckID:     "kafka-plaintext",
+					Severity:    "HIGH",
+					Title:       fmt.Sprintf("Apache Kafka plaintext broker (:9092) exposed on %s without SASL_SSL/TLS", kExp),
+					Detail:      fmt.Sprintf("PID %d (%s) exposes Kafka port 9092 (%s) with no companion TLS listener (:9093/:9094) observed — unauthenticated clients can produce/consume topics in plaintext.", p.PID, p.Name, kExp),
+					Remediation: "Configure listeners=SASL_SSL://:9093 with SCRAM-SHA-512 or mTLS in server.properties and disable PLAINTEXT listeners.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			}
+		}
+
+		// 11. Elasticsearch / OpenSearch with security disabled or exposed unauthenticated
+		if p.Runtime == "elasticsearch" || p.Runtime == "opensearch" {
+			secDisabled := strings.Contains(cmdLower, "xpack.security.enabled=false") ||
+				strings.Contains(cmdLower, "plugins.security.disabled=true")
+			sPort := findMatchingPort(p.ListeningPorts, []uint32{9200, 9300})
+			sExp := portSpecificExposure(p.ListeningBindings, sPort, p.Exposure)
+			if secDisabled && sExp != "loopback" {
+				add(model.SecurityFinding{
+					CheckID:     "search-unauthenticated",
+					Severity:    "CRITICAL",
+					Title:       fmt.Sprintf("%s security explicitly disabled on %s", p.Framework, firstStr(sExp, "network")),
+					Detail:      fmt.Sprintf("PID %d (%s) runs with security flags disabled (%s) — anyone with network reachability can read, dump, or drop indices.", p.PID, p.Name, firstStr(sExp, "network")),
+					Remediation: "Enable xpack.security.enabled=true (Elasticsearch) or remove plugins.security.disabled=true (OpenSearch) with TLS + RBAC.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			}
+		}
+
+		// 12. Critical backend control planes exposed without loopback/TLS isolation (ZooKeeper :2181, etcd :2379, Vault -dev, Consul :8500, RabbitMQ mgmt :15672)
+		if ctrlPort := findMatchingPort(p.ListeningPorts, []uint32{2181, 2379, 8500, 15672}); ctrlPort > 0 {
+			cExp := portSpecificExposure(p.ListeningBindings, ctrlPort, p.Exposure)
+			if cExp != "loopback" && cExp != "none" &&
+				(p.Runtime == "zookeeper" || p.Runtime == "etcd" || p.Runtime == "consul" || p.Runtime == "rabbitmq") {
+				add(model.SecurityFinding{
+					CheckID:     "infra-control-exposed",
+					Severity:    "HIGH",
+					Title:       fmt.Sprintf("Backend control plane (%s :%d) exposed on %s", firstStr(p.Framework, p.Runtime), ctrlPort, cExp),
+					Detail:      fmt.Sprintf("PID %d (%s) exposes sensitive cluster/broker control port %d on %s — unauthorized access risks cluster takeover or message interception.", p.PID, p.Name, ctrlPort, cExp),
+					Remediation: "Restrict cluster/management ports to loopback or private management subnets and enforce mTLS client authentication.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			}
+		}
+		if p.Runtime == "vault" && strings.Contains(cmdLower, " -dev") {
+			add(model.SecurityFinding{
+				CheckID:     "infra-control-exposed",
+				Severity:    "CRITICAL",
+				Title:       "HashiCorp Vault running in insecure -dev mode (unsealed in-memory root token)",
+				Detail:      fmt.Sprintf("PID %d (%s) was launched with Vault -dev mode, disabling TLS and storing secrets unencrypted in memory.", p.PID, p.Name),
+				Remediation: "Run Vault in production server mode with TLS, KMS auto-unseal, and Raft integrated storage.",
+				PID:         p.PID,
+				ProcessName: p.Name,
+				AppName:     p.AppName,
+				ServedDir:   p.ServedDir,
+			})
+		}
 	}
 
 	return findings
