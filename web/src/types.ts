@@ -665,3 +665,73 @@ export interface DXSyncResponse {
   sync_note: string;
   entities: DXCatalogEntity[];
 }
+
+export interface TeamsCardResponse {
+  generated_at: string;
+  webhook_configured: boolean;
+  sent: boolean;
+  delivery_note?: string;
+  summary_text: string;
+  adaptive_card: Record<string, unknown>;
+}
+
+export interface JiraIssuePreview {
+  app_id: string;
+  app_name: string;
+  team: string;
+  dedup_label: string;
+  summary: string;
+  priority: string;
+  action_count: number;
+  remote_issue_key?: string;
+}
+
+export interface JiraPreviewResponse {
+  generated_at: string;
+  live_connected: boolean;
+  project_key: string;
+  issues: JiraIssuePreview[];
+  created_count?: number;
+  updated_count?: number;
+  sync_note?: string;
+}
+
+export interface PagerDutyPreviewResponse {
+  generated_at: string;
+  live_connected: boolean;
+  triggered_count?: number;
+  events: Record<string, unknown>[];
+  sync_note?: string;
+}
+
+export interface EnrollmentTokenResponse {
+  token: string;
+  token_hash: string;
+  label: string;
+  app_name?: string;
+  environment: string;
+  team?: string;
+  max_uses: number;
+  expires_at: string;
+  enroll_command: string;
+}
+
+export interface EnclaveStatusView {
+  enclave_id: string;
+  region: string;
+  description?: string;
+  apps_count: number;
+  hosts_count: number;
+  processes_count: number;
+  kev_count: number;
+  critical_cves: number;
+  eol_processes: number;
+  payload_sha256: string;
+  last_rollup_at: string;
+  status: 'online' | 'stale' | 'offline' | string;
+}
+
+export interface FederationEnclavesResponse {
+  total_enclaves: number;
+  enclaves: EnclaveStatusView[];
+}

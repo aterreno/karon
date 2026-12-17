@@ -7,6 +7,8 @@ import {
   ExternalLink,
   FileText,
   GitPullRequest,
+  Globe,
+  KeyRound,
   MessageSquare,
   Send,
   ServerCog,
@@ -14,7 +16,16 @@ import {
   Terminal,
 } from 'lucide-react';
 import { api } from '../api';
-import type { AuditLogResponse, ServiceNowPreviewResponse, SlackDigestResponse } from '../types';
+import type {
+  AuditLogResponse,
+  EnrollmentTokenResponse,
+  FederationEnclavesResponse,
+  JiraPreviewResponse,
+  PagerDutyPreviewResponse,
+  ServiceNowPreviewResponse,
+  SlackDigestResponse,
+  TeamsCardResponse,
+} from '../types';
 
 export function IntegrationsPage({
   canAdmin = true,
@@ -28,11 +39,21 @@ export function IntegrationsPage({
   const [snow, setSnow] = useState<ServiceNowPreviewResponse | null>(null);
   const [orgPreset, setOrgPreset] = useState<Record<string, unknown> | null>(null);
   const [auditLog, setAuditLog] = useState<AuditLogResponse | null>(null);
+  const [teams, setTeams] = useState<TeamsCardResponse | null>(null);
+  const [jira, setJira] = useState<JiraPreviewResponse | null>(null);
+  const [pagerDuty, setPagerDuty] = useState<PagerDutyPreviewResponse | null>(null);
+  const [enclaves, setEnclaves] = useState<FederationEnclavesResponse | null>(null);
+  const [enrollToken, setEnrollToken] = useState<EnrollmentTokenResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [slackMsg, setSlackMsg] = useState('');
   const [snowMsg, setSnowMsg] = useState('');
   const [dxMsg, setDxMsg] = useState('');
+  const [teamsMsg, setTeamsMsg] = useState('');
+  const [jiraMsg, setJiraMsg] = useState('');
+  const [pdMsg, setPdMsg] = useState('');
+  const [enrollMsg, setEnrollMsg] = useState('');
+  const [enrollLabel, setEnrollLabel] = useState('prod-fleet');
   const [snowTab, setSnowTab] = useState<'incidents' | 'cmdb'>('incidents');
   const [showSlackJSON, setShowSlackJSON] = useState(false);
   const [showPresetJSON, setShowPresetJSON] = useState(false);
@@ -49,13 +70,21 @@ export function IntegrationsPage({
       api.getServiceNowPreview(),
       api.getOrgRenovatePreset().catch(() => null),
       canReadAudit ? api.getAuditLog(12).catch(() => null) : Promise.resolve(null),
+      api.getTeamsDigest().catch(() => null),
+      api.getJiraPreview().catch(() => null),
+      api.getPagerDutyPreview().catch(() => null),
+      api.listFederationEnclaves().catch(() => null),
     ])
-      .then(([sl, sn, pr, au]) => {
+      .then(([sl, sn, pr, au, tm, jr, pd, enc]) => {
         if (cancelled) return;
         setSlack(sl);
         setSnow(sn);
         setOrgPreset(pr);
         setAuditLog(au);
+        setTeams(tm);
+        setJira(jr);
+        setPagerDuty(pd);
+        setEnclaves(enc);
       })
       .catch((e) => {
         if (!cancelled) setLoadError(String(e));
@@ -112,6 +141,59 @@ export function IntegrationsPage({
       refreshAuditIfAllowed();
     } catch (e) {
       setDxMsg(String(e));
+    }
+  };
+
+  const handleSendTeams = async () => {
+    setTeamsMsg('Delivering Adaptive Card 1.4...');
+    try {
+      const res = await api.sendTeamsDigest();
+      setTeams(res);
+      setTeamsMsg(res.delivery_note || (res.sent ? 'Delivered to Microsoft Teams!' : 'Dry-run preview ready.'));
+      refreshAuditIfAllowed();
+    } catch (e) {
+      setTeamsMsg(String(e));
+    }
+  };
+
+  const handleSyncJira = async () => {
+    setJiraMsg('Syncing Jira remediation epics...');
+    try {
+      const res = await api.syncJira();
+      setJira(res);
+      setJiraMsg(res.sync_note || `${res.issues?.length || 0} remediation epics ready.`);
+      refreshAuditIfAllowed();
+    } catch (e) {
+      setJiraMsg(String(e));
+    }
+  };
+
+  const handleTriggerPagerDuty = async () => {
+    setPdMsg('Evaluating PagerDuty Events API v2 triggers...');
+    try {
+      const res = await api.triggerPagerDuty();
+      setPagerDuty(res);
+      setPdMsg(res.sync_note || `${res.events?.length || 0} KEV escalation(s) prepared.`);
+      refreshAuditIfAllowed();
+    } catch (e) {
+      setPdMsg(String(e));
+    }
+  };
+
+  const handleMintEnrollmentToken = async () => {
+    setEnrollMsg('Minting short-lived bootstrap token...');
+    try {
+      const res = await api.createEnrollmentToken({
+        label: enrollLabel.trim() || 'prod-fleet',
+        environment: 'prod',
+        max_uses: 5,
+        ttl_minutes: 60,
+      });
+      setEnrollToken(res);
+      setEnrollMsg(`Minted token valid until ${new Date(res.expires_at).toLocaleTimeString()} (max ${res.max_uses} hosts).`);
+      refreshAuditIfAllowed();
+    } catch (e) {
+      setEnrollMsg(String(e));
     }
   };
 
@@ -618,6 +700,189 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
             Click <strong>Test Live tools/list</strong>, <strong>Test / Send Digest</strong>, or save a VEX decision to see live SHA-256 hash-chained SIEM events appear here immediately.
           </div>
         )}
+      </div>
+
+      {/* Enterprise Connectors: Microsoft Teams, Jira Remediation Epics & PagerDuty KEV Escalation */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* Microsoft Teams Adaptive Card 1.4 */}
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white">Microsoft Teams Adaptive Cards</h3>
+            <span
+              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                teams?.webhook_configured
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-700 bg-slate-800 text-slate-400'
+              }`}
+            >
+              {teams?.webhook_configured ? 'Live' : 'Preview'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-400">
+            Adaptive Card 1.4 executive digest with per-team webhook routing (<code className="text-slate-300">KARON_TEAMS_WEBHOOK_URL</code>).
+          </p>
+          {teams?.summary_text && (
+            <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-[11px] text-slate-300 line-clamp-3">
+              {teams.summary_text}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleSendTeams}
+              disabled={!canAdmin}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5" /> Send Teams Card
+            </button>
+            {teams && (
+              <button
+                onClick={() => copy('teams-card', JSON.stringify(teams.adaptive_card, null, 2))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                {copiedKey === 'teams-card' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                JSON
+              </button>
+            )}
+          </div>
+          {teamsMsg && <p className="text-[11px] text-cyan-300">{teamsMsg}</p>}
+        </div>
+
+        {/* Jira Remediation Epics */}
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white">Jira Remediation Epics</h3>
+            <span className="rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+              {jira?.issues?.length ?? 0} epic(s) · {jira?.project_key || 'SEC'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-400">
+            Idempotent Jira epics embedding live <strong>Renovate</strong>, <strong>Claude Code</strong> &amp;{' '}
+            <strong>Copilot</strong> fix prompts (<code className="text-slate-300">KARON_JIRA_*</code>).
+          </p>
+          {jira && (jira.issues || []).length > 0 && (
+            <div className="space-y-1.5 max-h-28 overflow-y-auto">
+              {jira.issues.slice(0, 3).map((iss) => (
+                <div key={iss.app_id} className="rounded border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px]">
+                  <span className="font-semibold text-white">{iss.app_name}</span>{' '}
+                  <span className="text-amber-300">({iss.priority})</span> · {iss.action_count} actions
+                </div>
+              ))}
+            </div>
+          )}
+          <button
+            onClick={handleSyncJira}
+            disabled={!canAdmin}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-40"
+          >
+            <GitPullRequest className="h-3.5 w-3.5" /> Sync Jira Epics
+          </button>
+          {jiraMsg && <p className="text-[11px] text-cyan-300">{jiraMsg}</p>}
+        </div>
+
+        {/* PagerDuty Events API v2 KEV Escalation */}
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white">PagerDuty KEV Escalation</h3>
+            <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
+              {pagerDuty?.events?.length ?? 0} P1 KEV(s)
+            </span>
+          </div>
+          <p className="text-xs text-slate-400">
+            Deterministic Events API v2 (<code className="text-slate-300">karon-kev::app::cve</code>) with per-team routing keys (<code className="text-slate-300">KARON_PAGERDUTY_ROUTING_KEY</code>).
+          </p>
+          <button
+            onClick={handleTriggerPagerDuty}
+            disabled={!canAdmin}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-40"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" /> Escalate Active KEVs
+          </button>
+          {pdMsg && <p className="text-[11px] text-cyan-300">{pdMsg}</p>}
+        </div>
+      </div>
+
+      {/* 1-Click Agent mTLS Enrollment Tokens & Multi-Enclave Federation */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-emerald-400" />
+            <h3 className="text-sm font-bold text-white">1-Click Agent mTLS Enrollment &amp; Zero-Restart Rotation</h3>
+          </div>
+          <p className="text-xs text-slate-400">
+            Mint a short-lived SHA-256-hashed bootstrap token (<code className="text-slate-300">POST /api/v1/enrollment/tokens</code>)
+            so new agents auto-mint host-scoped ECDSA client certs and hot-rotate before expiry.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={enrollLabel}
+              onChange={(e) => setEnrollLabel(e.target.value)}
+              aria-label="Enrollment token label"
+              placeholder="Token label (e.g. prod-fleet)"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+            />
+            <button
+              onClick={handleMintEnrollmentToken}
+              disabled={!canAdmin}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+            >
+              <KeyRound className="h-3.5 w-3.5" /> Mint Bootstrap Token
+            </button>
+          </div>
+          {enrollMsg && <p className="text-[11px] text-emerald-300">{enrollMsg}</p>}
+          {enrollToken && (
+            <div className="space-y-1.5 rounded-lg border border-emerald-500/30 bg-slate-950 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] text-emerald-400">READY-TO-RUN AGENT BOOTSTRAP COMMAND (SHOWN ONCE)</span>
+                <button
+                  onClick={() => copy('enroll-cmd', enrollToken.enroll_command)}
+                  className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white"
+                >
+                  {copiedKey === 'enroll-cmd' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                  {copiedKey === 'enroll-cmd' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <pre className="overflow-x-auto font-mono text-[11px] text-emerald-200">{enrollToken.enroll_command}</pre>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Globe className="h-4 w-4 text-cyan-400" />
+              <h3 className="text-sm font-bold text-white">Multi-Enclave Hub-and-Spoke Federation &amp; SCIM 2.0</h3>
+            </div>
+            <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+              {enclaves?.total_enclaves ?? 0} enclave(s)
+            </span>
+          </div>
+          <p className="text-xs text-slate-400">
+            Segmented enclaves (PCI CDE, mainframe DMZ, regional clouds) ship gzipped, HMAC-SHA256-signed delta rollups to{' '}
+            <code className="text-slate-300">POST /api/v1/federation/rollup</code>. Dynamic Entra/Okta group RBAC syncs via{' '}
+            <code className="text-slate-300">/scim/v2/Users</code> &amp; <code className="text-slate-300">/scim/v2/Groups</code>.
+          </p>
+          {enclaves && enclaves.enclaves.length > 0 ? (
+            <div className="space-y-1.5">
+              {enclaves.enclaves.map((e) => (
+                <div key={e.enclave_id} className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs">
+                  <div>
+                    <span className="font-semibold text-white">{e.enclave_id}</span>
+                    {e.region && <span className="ml-2 text-slate-400">({e.region})</span>}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-300">
+                    {e.apps_count} apps · {e.hosts_count} hosts ·{' '}
+                    <span className={e.status === 'online' ? 'text-emerald-400' : 'text-amber-400'}>{e.status}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-cyan-200">
+              {`# Relay an isolated PCI CDE or mainframe enclave to this hub:\nkaron-server --hub-url=https://karon-hub.internal:8080 \\\n  --hub-enclave-id=pci-cde-eu --hub-signing-secret=$SECRET`}
+            </pre>
+          )}
+        </div>
       </div>
 
       {/* Pre-Deploy CI Container Image Policy Gate */}

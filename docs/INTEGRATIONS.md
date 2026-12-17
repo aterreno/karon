@@ -12,9 +12,13 @@ Karon is designed to sit cleanly inside your existing engineering, security, ITS
 |---|---|---|---|
 | **Mend Renovate** | Org preset `GET /api/v1/renovate-preset.json` or per-app `GET /api/v1/apps/{id}/renovate` | Optional `KARON_READ_API_KEY` | Read-only JSON |
 | **Claude Code & GitHub Copilot** | Built-in MCP Server (`POST /api/v1/mcp` or `karon-server --mcp-stdio`) + `GET /api/v1/apps/{id}/ai-prompts` | `KARON_READ_API_KEY` / Google SSO RBAC | Strictly Read-Only |
-| **Slack & Microsoft Teams** | Real-time CRITICAL/KEV alerts + scheduled Block Kit weekly digest (`POST /api/v1/integrations/slack/digest`) | `KARON_WEBHOOK_URL`, `KARON_DIGEST_INTERVAL=168h` | Outbound Webhook |
-| **ServiceNow (CMDB & ITSM)** | `cmdb_ci_appl` + P0 Security `incident` preview & live Table API push | `KARON_SERVICENOW_INSTANCE`, `_USER`, `_PASSWORD` | Preview (0 creds) or Table API |
-| **DX (`getdx.com`)** | `GET /api/v1/scorecards` (`dx_catalog_preview`) + `/api/v1/export/inventory.csv` | `KARON_READ_API_KEY` + `DX_WEB_API_TOKEN` | Catalog & Scorecards Sync |
+| **Slack & Microsoft Teams** | Real-time KEV/Shadow/TLS/mTLS alerts (`--alert-cooldown`) + Slack Block Kit & **Teams Adaptive Cards 1.4** (`POST /api/v1/integrations/teams/digest`) | `KARON_WEBHOOK_URL`, `KARON_TEAMS_WEBHOOK_URL`, `KARON_DIGEST_INTERVAL=168h` | Outbound Webhook |
+| **ServiceNow (Bidirectional CMDB & ITSM)** | Pulls authoritative CMDB metadata (`team`/`owner`/`business_unit`/`criticality`), idempotent `cmdb_ci_appl` + `incident` upsert, and auto-resolves cleared CVEs (`--servicenow-sync-interval`) | `KARON_SERVICENOW_INSTANCE`, `_USER`, `_PASSWORD` | Bidirectional Table API |
+| **Jira Remediation Epics** | Idempotent Jira epics (`POST /api/v1/integrations/jira/sync`) embedding live Renovate + Claude Code + Copilot fix prompts | `KARON_JIRA_URL`, `_EMAIL`, `_TOKEN`, `_PROJECT` | Jira REST API |
+| **PagerDuty (Events API v2)** | Deterministic `karon-kev::<app>::<cve>` P1 KEV escalations with per-team routing (`POST /api/v1/integrations/pagerduty/trigger`) | `KARON_PAGERDUTY_ROUTING_KEY` | Events API v2 |
+| **SCIM 2.0 (Entra / Okta / Google)** | Dynamic group-to-RBAC sync (`karon-admin`, `karon-team-<slug>`) & instant `active=false` deprovisioning (`/scim/v2/Users`, `/Groups`) | `KARON_SCIM_TOKEN` | RFC 7643/7644 SCIM 2.0 |
+| **Multi-Enclave Federation & 1-Click mTLS** | Signed gzipped spoke-to-hub rollups (`POST /api/v1/federation/rollup`) & bootstrap mTLS enrollment + zero-restart rotation (`POST /api/v1/enrollment/*`) | `KARON_HUB_URL`, `KARON_HUB_SIGNING_SECRET`, `KARON_ENROLL_CA_CERT` | HMAC-SHA256 / PKI mTLS |
+| **DX (`getdx.com`)** | `GET /api/v1/scorecards` (`dx_catalog_preview`) + scheduled HA-locked `POST /api/v1/integrations/dx/sync` (`--dx-sync-interval`) | `KARON_READ_API_KEY`, `KARON_DX_API_TOKEN` | Catalog & Scorecards Sync |
 | **Spotify Backstage** | `GET /api/v1/apps/{id}/backstage` (`catalog-info.yaml`) | Optional `KARON_READ_API_KEY` | Standard YAML Entity |
 | **Prometheus & Grafana** | `GET /metrics` (20+ runtime, EOL, KEV, attack-path, license & TLS gauges) | Optional `KARON_READ_API_KEY` | Pull Scrape |
 | **Splunk / Datadog / Elastic / Sentinel** | `--audit-log=/var/log/karon/audit.jsonl` OR `GET /api/v1/audit?format=jsonl` | `admin` / `security_auditor` RBAC or `KARON_READ_API_KEY` | SHA-256 Hash-Chained JSONL |

@@ -9,11 +9,15 @@ import type {
   ComplianceReport,
   ComponentView,
   DXSyncResponse,
+  EnrollmentTokenResponse,
+  FederationEnclavesResponse,
   GlobalSearchResponse,
   HostSummary,
+  JiraPreviewResponse,
   LicenseSummaryResponse,
   MCPResponse,
   OverviewResponse,
+  PagerDutyPreviewResponse,
   PolicyEvaluationReport,
   PostureSummaryResponse,
   ProcessView,
@@ -24,6 +28,7 @@ import type {
   ServiceTopologyResponse,
   SlackDigestResponse,
   SyncStatus,
+  TeamsCardResponse,
   TLSCertView,
   VEXStatement,
   VulnerabilitySummary,
@@ -202,6 +207,20 @@ export const api = {
 
   syncServiceNow: () => sendJSON<ServiceNowPreviewResponse>('/api/v1/integrations/servicenow/sync', 'POST'),
   syncDX: () => sendJSON<DXSyncResponse>('/api/v1/integrations/dx/sync', 'POST'),
+
+  getTeamsDigest: () => getJSON<TeamsCardResponse>('/api/v1/integrations/teams/digest'),
+  sendTeamsDigest: () => sendJSON<TeamsCardResponse>('/api/v1/integrations/teams/digest', 'POST'),
+
+  getJiraPreview: () => getJSON<JiraPreviewResponse>('/api/v1/integrations/jira/preview'),
+  syncJira: () => sendJSON<JiraPreviewResponse>('/api/v1/integrations/jira/sync', 'POST'),
+
+  getPagerDutyPreview: () => getJSON<PagerDutyPreviewResponse>('/api/v1/integrations/pagerduty/preview'),
+  triggerPagerDuty: () => sendJSON<PagerDutyPreviewResponse>('/api/v1/integrations/pagerduty/trigger', 'POST'),
+
+  createEnrollmentToken: (payload: { label?: string; app_name?: string; environment?: string; team?: string; max_uses?: number; ttl_minutes?: number }) =>
+    sendJSON<EnrollmentTokenResponse>('/api/v1/enrollment/tokens', 'POST', payload),
+
+  listFederationEnclaves: () => getJSON<FederationEnclavesResponse>('/api/v1/federation/enclaves'),
 
   listRuntimes: (runtime?: string) =>
     getJSON<RuntimeMatrixRow[]>(

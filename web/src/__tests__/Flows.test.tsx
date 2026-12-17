@@ -363,6 +363,74 @@ beforeEach(() => {
           sync_note: 'Offline preview mode',
         });
       }
+      if (url.includes('/api/v1/integrations/teams/')) {
+        return ok({
+          generated_at: '2026-12-17T12:00:00Z',
+          webhook_configured: false,
+          sent: false,
+          delivery_note: 'Dry-run preview: set KARON_TEAMS_WEBHOOK_URL.',
+          summary_text: 'Karon Runtime & Security Digest — Hygiene 82/100',
+          adaptive_card: { type: 'message', attachments: [] },
+        });
+      }
+      if (url.includes('/api/v1/integrations/jira/')) {
+        return ok({
+          generated_at: '2026-12-17T12:00:00Z',
+          live_connected: false,
+          project_key: 'SEC',
+          issues: [
+            {
+              app_id: 'order-fulfilment-api::prod',
+              app_name: 'order-fulfilment-api',
+              team: 'fulfilment-eng',
+              dedup_label: 'karon-app-order-fulfilment-api-prod',
+              summary: '[Karon Remediation] order-fulfilment-api (prod): 2 live security/EOL action(s)',
+              priority: 'Highest',
+              action_count: 2,
+            },
+          ],
+          sync_note: 'Offline preview mode: set KARON_JIRA_*',
+        });
+      }
+      if (url.includes('/api/v1/integrations/pagerduty/')) {
+        return ok({
+          generated_at: '2026-12-17T12:00:00Z',
+          live_connected: false,
+          events: [{ dedup_key: 'karon-kev::order-fulfilment-api::prod::CVE-2021-44228' }],
+          sync_note: 'Offline preview mode: set KARON_PAGERDUTY_ROUTING_KEY',
+        });
+      }
+      if (url.includes('/api/v1/enrollment/tokens')) {
+        return ok({
+          token: 'krn_enroll_test123',
+          token_hash: 'abc123',
+          label: 'prod-fleet',
+          environment: 'prod',
+          max_uses: 5,
+          expires_at: '2026-12-17T13:00:00Z',
+          enroll_command: 'karon-agent --server=https://karon.internal:8080 --enroll-token=krn_enroll_test123 --enroll-dir=/var/lib/karon/pki',
+        });
+      }
+      if (url.includes('/api/v1/federation/enclaves')) {
+        return ok({
+          total_enclaves: 1,
+          enclaves: [
+            {
+              enclave_id: 'pci-cde-eu',
+              region: 'eu-west-2',
+              apps_count: 4,
+              hosts_count: 8,
+              processes_count: 14,
+              kev_count: 0,
+              critical_cves: 0,
+              eol_processes: 0,
+              payload_sha256: 'deadbeef',
+              last_rollup_at: '2026-12-17T12:00:00Z',
+              status: 'online',
+            },
+          ],
+        });
+      }
       if (url.includes('/api/v1/changes'))
         return ok([
           {
@@ -1327,6 +1395,27 @@ describe('End-to-End Karon UI Flows', () => {
     fireEvent.click(screen.getByText('Clear Focus'));
     await waitFor(() => {
       expect(screen.queryByText(/Blast-Radius Focus:/i)).not.toBeInTheDocument();
+    });
+  });
+
+  it('renders Teams, Jira, PagerDuty, 1-Click Agent mTLS Enrollment & Multi-Enclave Federation in Integrations tab', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    fireEvent.click(screen.getAllByText('Slack & ServiceNow')[0]);
+    await waitFor(() => {
+      expect(screen.getByText('Microsoft Teams Adaptive Cards')).toBeInTheDocument();
+      expect(screen.getByText('Jira Remediation Epics')).toBeInTheDocument();
+      expect(screen.getByText('PagerDuty KEV Escalation')).toBeInTheDocument();
+      expect(screen.getByText(/1-Click Agent mTLS Enrollment/i)).toBeInTheDocument();
+      expect(screen.getByText('pci-cde-eu')).toBeInTheDocument();
+    });
+
+    // Mint a 1-click bootstrap enrollment token & verify CLI command appears
+    fireEvent.click(screen.getByText('Mint Bootstrap Token'));
+    await waitFor(() => {
+      expect(screen.getByText(/--enroll-token=krn_enroll_test123/)).toBeInTheDocument();
     });
   });
 });
