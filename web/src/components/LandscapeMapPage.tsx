@@ -1,5 +1,17 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, Building2, ChevronRight, Database, GitFork, ShieldAlert } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  ChevronRight,
+  Crosshair,
+  Database,
+  Download,
+  ExternalLink,
+  Filter,
+  GitFork,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import { api } from '../api';
 import type { AppSummary, ServiceTopologyResponse, TopologyNode } from '../types';
 import { AgeBadge, EnvBadge, PlatformBadge, RuntimeBadge, ShadowBadge, VulnCountPills } from './Badges';
@@ -16,13 +28,108 @@ function DependencyGraph({
   topo: ServiceTopologyResponse;
   onSelectApp: (appId: string) => void;
 }) {
-  const edges = topo.edges || [];
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [protoFilter, setProtoFilter] = useState<string>('all');
+  const [attackOnly, setAttackOnly] = useState<boolean>(false);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+
+  const allEdges = topo.edges || [];
+  const allNodes = topo.nodes || [];
+
+  // Build unique protocol counts from all edges
+  const protocolCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of allEdges) {
+      const proto = (e.protocol || 'tcp').toLowerCase();
+      counts.set(proto, (counts.get(proto) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [allEdges]);
+
+  // Apply protocol & attack-path edge filters
+  const edges = useMemo(() => {
+    return allEdges.filter((e) => {
+      if (protoFilter !== 'all' && (e.protocol || 'tcp').toLowerCase() !== protoFilter) {
+        return false;
+      }
+      if (attackOnly && !e.is_attack_path) {
+        return false;
+      }
+      return true;
+    });
+  }, [allEdges, protoFilter, attackOnly]);
+
   const connectedIds = new Set<string>();
   for (const e of edges) {
     connectedIds.add(e.source_id);
     connectedIds.add(e.target_id);
   }
-  const activeNodes = (topo.nodes || []).filter((n) => connectedIds.has(n.id));
+  const activeNodes = allNodes.filter((n) => connectedIds.has(n.id));
+  const nodeById = useMemo(() => {
+    const m = new Map<string, TopologyNode>();
+    for (const n of allNodes) m.set(n.id, n);
+    return m;
+  }, [allNodes]);
+
+  // Compute bidirectional BFS blast-radius highlight sets when a datastore or app node is focused
+  const blastHighlight = useMemo(() => {
+    if (!focusedNodeId || !connectedIds.has(focusedNodeId)) {
+      return null;
+    }
+    const upstreamNodes = new Set<string>();
+    const downstreamNodes = new Set<string>();
+    const highlightedEdgeIds = new Set<string>();
+
+    // Walk upstream (who depends on focusedNodeId?)
+    const upQueue = [focusedNodeId];
+    const upVisited = new Set<string>([focusedNodeId]);
+    while (upQueue.length > 0) {
+      const cur = upQueue.shift()!;
+      for (const e of edges) {
+        if (e.target_id === cur) {
+          highlightedEdgeIds.add(e.id);
+          if (!upVisited.has(e.source_id)) {
+            upVisited.add(e.source_id);
+            upstreamNodes.add(e.source_id);
+            upQueue.push(e.source_id);
+          }
+        }
+      }
+    }
+
+    // Walk downstream (what does focusedNodeId call?)
+    const downQueue = [focusedNodeId];
+    const downVisited = new Set<string>([focusedNodeId]);
+    while (downQueue.length > 0) {
+      const cur = downQueue.shift()!;
+      for (const e of edges) {
+        if (e.source_id === cur) {
+          highlightedEdgeIds.add(e.id);
+          if (!downVisited.has(e.target_id)) {
+            downVisited.add(e.target_id);
+            downstreamNodes.add(e.target_id);
+            downQueue.push(e.target_id);
+          }
+        }
+      }
+    }
+
+    const allHighlightedNodes = new Set<string>([focusedNodeId, ...upstreamNodes, ...downstreamNodes]);
+    let kevOnPath = 0;
+    for (const id of allHighlightedNodes) {
+      kevOnPath += nodeById.get(id)?.kev_count || 0;
+    }
+
+    return {
+      focused: nodeById.get(focusedNodeId),
+      upstreamNodes,
+      downstreamNodes,
+      allHighlightedNodes,
+      highlightedEdgeIds,
+      kevOnPath,
+    };
+  }, [focusedNodeId, edges, nodeById]);
+
   const entryNodes = activeNodes.filter(
     (n) => n.kind === 'app' && (n.exposure === 'internet-exposed' || n.kev_count > 0)
   );
@@ -55,7 +162,66 @@ function DependencyGraph({
     return { fill: '#0f172a', stroke: '#6366f1', text: '#e0e7ff' };
   };
 
-  if (activeNodes.length === 0) {
+  const buildStandaloneSVG = (): string | null => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return null;
+    const clone = svgEl.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', String(svgW));
+    clone.setAttribute('height', String(svgH));
+    const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bg.setAttribute('width', '100%');
+    bg.setAttribute('height', '100%');
+    bg.setAttribute('fill', '#020617');
+    clone.insertBefore(bg, clone.firstChild);
+    return new XMLSerializer().serializeToString(clone);
+  };
+
+  const handleExportSVG = () => {
+    const xml = buildStandaloneSVG();
+    if (!xml) return;
+    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `karon-topology-${new Date().toISOString().slice(0, 10)}.svg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportPNG = () => {
+    const xml = buildStandaloneSVG();
+    if (!xml) return;
+    const svgBlob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = svgW * scale;
+      canvas.height = svgH * scale;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#020617';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0, svgW, svgH);
+        const pngUrl = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = pngUrl;
+        a.download = `karon-topology-${new Date().toISOString().slice(0, 10)}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
+
+  if (allEdges.length === 0) {
     return (
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
         No established outbound TCP dependencies reported yet. Run karon-agent on active multi-tier hosts to map live
@@ -65,109 +231,244 @@ function DependencyGraph({
   }
 
   return (
-    <div className="space-y-5">
-      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80 p-4">
-        <svg
-          viewBox={`0 0 ${svgW} ${svgH}`}
-          className="min-w-[760px] w-full"
-          role="img"
-          aria-label="Live Service Dependency and Attack-Path Graph"
-        >
-          <defs>
-            <marker id="arrow-normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
-            </marker>
-            <marker id="arrow-attack" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb7185" />
-            </marker>
-          </defs>
-
-          {columns.map((c) => (
-            <text
-              key={c.title}
-              x={c.x}
-              y={24}
-              textAnchor="middle"
-              fill="#94a3b8"
-              fontSize="11"
-              fontWeight="700"
-              fontFamily="monospace"
+    <div className="space-y-4">
+      {/* Interactive Protocol Filter + Blast-Radius Hint + SVG/PNG Export Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <Filter className="h-3.5 w-3.5 text-indigo-400" /> Protocol:
+          </span>
+          <button
+            onClick={() => setProtoFilter('all')}
+            className={`rounded-md px-2.5 py-1 font-mono text-[11px] transition ${
+              protoFilter === 'all'
+                ? 'bg-indigo-600 font-semibold text-white'
+                : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            All ({allEdges.length})
+          </button>
+          {protocolCounts.map(([proto, count]) => (
+            <button
+              key={proto}
+              onClick={() => setProtoFilter(proto)}
+              className={`rounded-md px-2.5 py-1 font-mono text-[11px] transition ${
+                protoFilter === proto
+                  ? 'bg-cyan-600 font-semibold text-white'
+                  : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+              }`}
             >
-              {c.title}
-            </text>
+              {proto} ({count})
+            </button>
           ))}
+          <button
+            onClick={() => setAttackOnly((v) => !v)}
+            className={`ml-1 inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-[11px] transition ${
+              attackOnly
+                ? 'border-rose-500 bg-rose-600/25 font-semibold text-rose-200'
+                : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-rose-500/50'
+            }`}
+          >
+            <ShieldAlert className="h-3 w-3" /> Attack Paths Only
+          </button>
+        </div>
 
-          {edges.map((e) => {
-            const s = pos[e.source_id];
-            const t = pos[e.target_id];
-            if (!s || !t) return null;
-            const x1 = s.x + 92;
-            const x2 = t.x - 92;
-            const mx = (x1 + x2) / 2;
-            const dy = Math.abs(s.y - t.y) < 10 && Math.abs(s.x - t.x) < 10 ? 35 : 0;
-            const pathD =
-              s.x === t.x
-                ? `M ${s.x + 90} ${s.y} C ${s.x + 150} ${s.y}, ${t.x + 150} ${t.y}, ${t.x + 90} ${t.y}`
-                : `M ${x1} ${s.y} C ${mx} ${s.y - dy}, ${mx} ${t.y + dy}, ${x2} ${t.y}`;
-            return (
-              <g key={e.id}>
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke={e.is_attack_path ? '#fb7185' : '#475569'}
-                  strokeWidth={e.is_attack_path ? 2.4 : 1.5}
-                  strokeDasharray={e.is_attack_path ? '6 3' : undefined}
-                  markerEnd={e.is_attack_path ? 'url(#arrow-attack)' : 'url(#arrow-normal)'}
-                />
-                <text
-                  x={(s.x + t.x) / 2}
-                  y={(s.y + t.y) / 2 - 5}
-                  textAnchor="middle"
-                  fill={e.is_attack_path ? '#fda4af' : '#94a3b8'}
-                  fontSize="9.5"
-                  fontFamily="monospace"
-                >
-                  {e.protocol}:{e.port}
-                </text>
-              </g>
-            );
-          })}
-
-          {activeNodes.map((n) => {
-            const p = pos[n.id];
-            if (!p) return null;
-            const c = nodeColor(n);
-            const clickable = n.kind === 'app';
-            return (
-              <g
-                key={n.id}
-                transform={`translate(${p.x - 90}, ${p.y - 24})`}
-                onClick={() => clickable && onSelectApp(n.id)}
-                style={{ cursor: clickable ? 'pointer' : 'default' }}
-              >
-                <rect
-                  width="180"
-                  height="48"
-                  rx="10"
-                  fill={c.fill}
-                  stroke={c.stroke}
-                  strokeWidth={n.kev_count > 0 ? 2 : 1.3}
-                />
-                <text x="10" y="20" fill={c.text} fontSize="11.5" fontWeight="700" fontFamily="monospace">
-                  {n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label}
-                </text>
-                <text x="10" y="36" fill="#94a3b8" fontSize="9.5" fontFamily="monospace">
-                  {n.kind === 'datastore'
-                    ? 'LIVE DATASTORE'
-                    : `${n.kev_count > 0 ? `${n.kev_count} KEV · ` : ''}${n.criticality || 'tier-2'}${
-                        n.has_eol ? ' · EOL' : ''
-                      }`}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleExportSVG}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-indigo-500 hover:text-white"
+            title="Download standalone SVG architecture diagram"
+          >
+            <Download className="h-3.5 w-3.5 text-indigo-400" /> Export SVG
+          </button>
+          <button
+            onClick={handleExportPNG}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-cyan-500 hover:text-white"
+            title="Download 2x Retina PNG architecture diagram"
+          >
+            <Download className="h-3.5 w-3.5 text-cyan-400" /> Export PNG
+          </button>
+        </div>
       </div>
+
+      {/* Blast-Radius Highlight Banner when a Datastore or App node is selected */}
+      {blastHighlight?.focused ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/40 bg-cyan-950/25 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Crosshair className="h-4 w-4 text-cyan-400" />
+            <span className="font-semibold text-white">Blast-Radius Focus:</span>
+            <span className="rounded bg-slate-900 px-2 py-0.5 font-mono font-bold text-cyan-200">
+              {blastHighlight.focused.label}
+            </span>
+            <span className="font-mono text-slate-300">
+              {blastHighlight.upstreamNodes.size} upstream dependent{blastHighlight.upstreamNodes.size === 1 ? '' : 's'}{' '}
+              · {blastHighlight.downstreamNodes.size} downstream target
+              {blastHighlight.downstreamNodes.size === 1 ? '' : 's'}
+              {blastHighlight.kevOnPath > 0 && (
+                <span className="ml-1.5 rounded bg-rose-600/30 px-1.5 py-0.5 font-bold text-rose-200">
+                  {blastHighlight.kevOnPath} CISA KEV on path
+                </span>
+              )}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {blastHighlight.focused.kind === 'app' && (
+              <button
+                onClick={() => onSelectApp(blastHighlight.focused!.id)}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+              >
+                Open App Detail <ExternalLink className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              onClick={() => setFocusedNodeId(null)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:text-white"
+            >
+              <X className="h-3 w-3" /> Clear Focus
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="text-[11px] text-slate-500">
+          Tip: Click any datastore or service node below to highlight its full upstream &amp; downstream blast radius.
+        </div>
+      )}
+
+      {activeNodes.length === 0 ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
+          No edges match the active filter ({protoFilter}
+          {attackOnly ? ', attack paths only' : ''}).
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            className="min-w-[760px] w-full"
+            role="img"
+            aria-label="Live Service Dependency and Attack-Path Graph"
+          >
+            <defs>
+              <marker id="arrow-normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+              </marker>
+              <marker id="arrow-attack" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb7185" />
+              </marker>
+              <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+              </marker>
+            </defs>
+
+            {columns.map((c) => (
+              <text
+                key={c.title}
+                x={c.x}
+                y={24}
+                textAnchor="middle"
+                fill="#94a3b8"
+                fontSize="11"
+                fontWeight="700"
+                fontFamily="monospace"
+              >
+                {c.title}
+              </text>
+            ))}
+
+            {edges.map((e) => {
+              const s = pos[e.source_id];
+              const t = pos[e.target_id];
+              if (!s || !t) return null;
+              const x1 = s.x + 92;
+              const x2 = t.x - 92;
+              const mx = (x1 + x2) / 2;
+              const dy = Math.abs(s.y - t.y) < 10 && Math.abs(s.x - t.x) < 10 ? 35 : 0;
+              const pathD =
+                s.x === t.x
+                  ? `M ${s.x + 90} ${s.y} C ${s.x + 150} ${s.y}, ${t.x + 150} ${t.y}, ${t.x + 90} ${t.y}`
+                  : `M ${x1} ${s.y} C ${mx} ${s.y - dy}, ${mx} ${t.y + dy}, ${x2} ${t.y}`;
+              const isHighlighted = !blastHighlight || blastHighlight.highlightedEdgeIds.has(e.id);
+              const edgeStroke =
+                blastHighlight && isHighlighted
+                  ? e.is_attack_path
+                    ? '#fb7185'
+                    : '#38bdf8'
+                  : e.is_attack_path
+                    ? '#fb7185'
+                    : '#475569';
+              const marker =
+                blastHighlight && isHighlighted
+                  ? e.is_attack_path
+                    ? 'url(#arrow-attack)'
+                    : 'url(#arrow-focus)'
+                  : e.is_attack_path
+                    ? 'url(#arrow-attack)'
+                    : 'url(#arrow-normal)';
+              return (
+                <g key={e.id} opacity={isHighlighted ? 1 : 0.14}>
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke={edgeStroke}
+                    strokeWidth={blastHighlight && isHighlighted ? 2.6 : e.is_attack_path ? 2.4 : 1.5}
+                    strokeDasharray={e.is_attack_path ? '6 3' : undefined}
+                    markerEnd={marker}
+                  />
+                  <text
+                    x={(s.x + t.x) / 2}
+                    y={(s.y + t.y) / 2 - 5}
+                    textAnchor="middle"
+                    fill={e.is_attack_path ? '#fda4af' : blastHighlight && isHighlighted ? '#7dd3fc' : '#94a3b8'}
+                    fontSize="9.5"
+                    fontFamily="monospace"
+                  >
+                    {e.protocol}:{e.port}
+                  </text>
+                </g>
+              );
+            })}
+
+            {activeNodes.map((n) => {
+              const p = pos[n.id];
+              if (!p) return null;
+              const c = nodeColor(n);
+              const isSelected = focusedNodeId === n.id;
+              const isHighlighted = !blastHighlight || blastHighlight.allHighlightedNodes.has(n.id);
+              return (
+                <g
+                  key={n.id}
+                  transform={`translate(${p.x - 90}, ${p.y - 24})`}
+                  onClick={() => setFocusedNodeId((cur) => (cur === n.id ? null : n.id))}
+                  onDoubleClick={() => n.kind === 'app' && onSelectApp(n.id)}
+                  style={{ cursor: 'pointer' }}
+                  opacity={isHighlighted ? 1 : 0.18}
+                  role="button"
+                  aria-label={`Focus blast radius for ${n.label}`}
+                >
+                  <rect
+                    width="180"
+                    height="48"
+                    rx="10"
+                    fill={c.fill}
+                    stroke={isSelected ? '#38bdf8' : c.stroke}
+                    strokeWidth={isSelected ? 3 : n.kev_count > 0 ? 2 : 1.3}
+                  />
+                  <text x="10" y="20" fill={c.text} fontSize="11.5" fontWeight="700" fontFamily="monospace">
+                    {n.label.length > 22 ? n.label.slice(0, 21) + '…' : n.label}
+                  </text>
+                  <text x="10" y="36" fill="#94a3b8" fontSize="9.5" fontFamily="monospace">
+                    {n.kind === 'datastore'
+                      ? 'LIVE DATASTORE'
+                      : `${n.kev_count > 0 ? `${n.kev_count} KEV · ` : ''}${n.criticality || 'tier-2'}${
+                          n.has_eol ? ' · EOL' : ''
+                        }`}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      )}
 
       {/* Attack Paths Table */}
       {(topo.attack_paths || []).length > 0 && (

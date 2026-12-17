@@ -22,7 +22,39 @@ const (
 	LockIDPeriodicPrune   int64 = 741852963002
 	LockIDSlackDigest     int64 = 741852963003
 	LockIDOTLPExport      int64 = 741852963004
+	LockIDDXSync          int64 = 741852963005
+	LockIDServiceNowSync  int64 = 741852963006
 )
+
+// RunScheduledDXSync acquires the HA advisory lock and runs one idempotent GetDX catalog upsert pass.
+// Returns (res, ran, err) where ran=false means another replica currently holds LockIDDXSync.
+func (s *Store) RunScheduledDXSync(ctx context.Context, cfg DXConfig) (*DXSyncResponse, bool, error) {
+	if strings.TrimSpace(cfg.APIToken) == "" {
+		return nil, false, nil
+	}
+	unlock, ok := s.TryAdvisoryLock(ctx, LockIDDXSync)
+	if !ok {
+		return nil, false, nil
+	}
+	defer unlock()
+	res, err := s.PushDXCatalog(ctx, cfg)
+	return res, true, err
+}
+
+// RunScheduledServiceNowSync acquires the HA advisory lock and runs one idempotent ServiceNow CMDB/Incident sync pass.
+// Returns (res, ran, err) where ran=false means another replica currently holds LockIDServiceNowSync.
+func (s *Store) RunScheduledServiceNowSync(ctx context.Context, cfg ServiceNowConfig) (*ServiceNowPreviewResponse, bool, error) {
+	if strings.TrimSpace(cfg.InstanceURL) == "" || strings.TrimSpace(cfg.Username) == "" || strings.TrimSpace(cfg.Password) == "" {
+		return nil, false, nil
+	}
+	unlock, ok := s.TryAdvisoryLock(ctx, LockIDServiceNowSync)
+	if !ok {
+		return nil, false, nil
+	}
+	defer unlock()
+	res, err := s.PushServiceNow(ctx, cfg)
+	return res, true, err
+}
 
 func (s *Store) recordSchemaMigration(ctx context.Context) {
 	nowStr := time.Now().UTC().Format(time.RFC3339)

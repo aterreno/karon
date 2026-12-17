@@ -2,6 +2,7 @@ package server
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
@@ -94,6 +95,7 @@ type ServerOptions struct {
 	SyncCooldown     time.Duration       // Minimum interval between manual /vulnerabilities/sync triggers (0 = 15s default, <0 = disabled)
 	Advisor          *RemediationAdvisor // Optional remediation & AI modernization advisor
 	Auth             *AuthManager        // Optional OAuth2/OIDC SSO manager (Google, Entra ID, Okta, Keycloak)
+	Notifier         *AlertNotifier      // Optional shared webhook notifier for KEV, shadow drift, TLS & mTLS expiry alerts
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -102,6 +104,7 @@ type Server struct {
 	enricher          *CVEEnricher
 	advisor           *RemediationAdvisor
 	auth              *AuthManager
+	notifier          *AlertNotifier
 	rbac              *RBACEngine
 	audit             *AuditLogger
 	policyRules       []PolicyRule
@@ -163,11 +166,16 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		log.Printf("[karon-server] audit log file init warning (%s): %v — falling back to in-memory ring buffer", opts.AuditLogPath, err)
 		auditLog, _ = NewAuditLogger("")
 	}
+	notifier := opts.Notifier
+	if notifier == nil && strings.TrimSpace(opts.WebhookURL) != "" {
+		notifier = NewAlertNotifier(opts.WebhookURL)
+	}
 	s := &Server{
 		store:            store,
 		enricher:         enricher,
 		advisor:          advisor,
 		auth:             authMgr,
+		notifier:         notifier,
 		rbac:             rbacEngine,
 		audit:            auditLog,
 		policyRules:      policyRules,
@@ -616,6 +624,21 @@ func (s *Server) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
 
 	log.Printf("[karon-server] ingested snapshot agent=%s app=%s host=%s procs=%d components=%d",
 		snap.AgentID, appID, snap.Host.Hostname, len(snap.Processes), len(snap.SBOM.Components))
+
+	// Fire non-blocking real-time drift & expiry webhook alerts (shadow workloads, expiring TLS <=14d, expiring mTLS <=30d)
+	if s.notifier != nil {
+		if opAlerts := EvaluateSnapshotAlerts(&snap, certCN, certNotAfter, time.Now().UTC()); len(opAlerts) > 0 {
+			go func(alerts []OperationalAlert) {
+				aCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if sent, aerr := s.notifier.NotifyOperationalAlerts(aCtx, alerts); aerr != nil {
+					log.Printf("[karon-server] drift/expiry webhook warning: %v", aerr)
+				} else if sent > 0 {
+					log.Printf("[karon-server] dispatched %d drift/expiry webhook alert(s)", sent)
+				}
+			}(opAlerts)
+		}
+	}
 
 	// Trigger debounced background CVE enrichment (OSV.dev + serialized Grype)
 	s.enricher.TriggerAsyncSync()

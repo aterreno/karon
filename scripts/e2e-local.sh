@@ -183,7 +183,7 @@ assert(Array.isArray(certs), "expected array from /api/v1/certificates");
 assert(dora.framework === "dora" && dora.sha256_digest && dora.controls.length >= 4, "invalid DORA compliance pack");
 assert(scorecards.org_grade && Array.isArray(scorecards.teams) && scorecards.teams.length >= 1, "invalid /api/v1/scorecards response");
 assert(licenses.risk_counts && typeof licenses.total_components === "number", "invalid /api/v1/licenses response");
-assert(policies.total_rules === 7 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
+assert(policies.total_rules === 8 && (policies.overall_status === "PASS" || policies.overall_status === "FAIL"), "invalid /api/v1/policies/evaluate response");
 assert(search.total_hits >= 1 && search.incident_brief_markdown.includes("lodash"), "invalid /api/v1/search?q=lodash response");
 assert(backstage.includes("apiVersion: backstage.io/v1alpha1") && backstage.includes("name: demo-node-api"), "invalid Backstage YAML export");
 assert(renovate["$schema"] && Array.isArray(renovate.packageRules), "invalid renovate.json export");

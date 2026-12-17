@@ -143,6 +143,8 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS git_repo TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS git_commit TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS image_ref TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS image_spec TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS image_signed INTEGER NOT NULL DEFAULT -1`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN IF NOT EXISTS license_id TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN IF NOT EXISTS license_risk TEXT NOT NULL DEFAULT 'unknown'`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS sbom_sha256 TEXT NOT NULL DEFAULT ''`)
@@ -157,6 +159,8 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN git_repo TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN git_commit TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_ref TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_spec TEXT NOT NULL DEFAULT ''`)
+		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_signed INTEGER NOT NULL DEFAULT -1`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_id TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_risk TEXT NOT NULL DEFAULT 'unknown'`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN sbom_sha256 TEXT NOT NULL DEFAULT ''`)
@@ -352,16 +356,24 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		if p.IsUnmapped {
 			unmappedInt = 1
 		}
+		imgSignedInt := -1
+		if p.ImageSigned != nil {
+			if *p.ImageSigned {
+				imgSignedInt = 1
+			} else {
+				imgSignedInt = 0
+			}
+		}
 		_, err = s.txExec(ctx, tx, `
 			INSERT INTO processes (app_id, host_id, pid, ppid, user_name, name, exe, cmdline, cwd, served_dir,
 			                       entrypoint, runtime, runtime_version, runtime_detail, framework,
 			                       listening_ports_json, listening_bindings_json, exposure, memory_rss_mb, started_at, artifact_modified_at, is_unmapped,
-			                       git_repo, git_commit, image_ref, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                       git_repo, git_commit, image_ref, image_spec, image_signed, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, aid, hostID, p.PID, p.PPID, p.User, p.Name, p.Exe, p.Cmdline, p.Cwd, p.ServedDir,
 			p.Entrypoint, p.Runtime, p.RuntimeVersion, p.RuntimeDetail, p.Framework,
 			string(portsJSON), string(bindingsJSON), exp, p.MemoryRSSMB, startedStr, artifactModStr, unmappedInt,
-			p.GitRepo, p.GitCommit, p.ImageRef, nowStr)
+			p.GitRepo, p.GitCommit, p.ImageRef, p.ImageSpec, imgSignedInt, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert process: %w", err)
 		}
@@ -601,6 +613,8 @@ type ProcessView struct {
 	GitRepo            string   `json:"git_repo,omitempty"`
 	GitCommit          string   `json:"git_commit,omitempty"`
 	ImageRef           string   `json:"image_ref,omitempty"`
+	ImageSpec          string   `json:"image_spec,omitempty"`
+	ImageSigned        *bool    `json:"image_signed,omitempty"`
 	EOLStatus          string   `json:"eol_status"`
 	EOLDate            string   `json:"eol_date,omitempty"`
 	LatestCycle        string   `json:"latest_cycle,omitempty"`
@@ -1184,7 +1198,7 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 		       TRIM(h.os_name || ' ' || h.os_version), h.os_distro, h.os_version, p.pid, p.user_name, p.name, p.exe,
 		       p.cmdline, p.cwd, p.served_dir, p.entrypoint, p.runtime, p.runtime_version,
 		       p.runtime_detail, p.framework, p.listening_ports_json, p.listening_bindings_json, p.exposure,
-		       p.memory_rss_mb, p.artifact_modified_at, p.is_unmapped, p.git_repo, p.git_commit, p.image_ref, p.last_seen_at
+		       p.memory_rss_mb, p.artifact_modified_at, p.is_unmapped, p.git_repo, p.git_commit, p.image_ref, p.image_spec, p.image_signed, p.last_seen_at
 		FROM processes p
 		JOIN apps a ON p.app_id = a.id
 		JOIN hosts h ON p.host_id = h.id
@@ -1202,15 +1216,22 @@ func (s *Store) queryProcesses(ctx context.Context, whereClause string, args ...
 	for rows.Next() {
 		var pv ProcessView
 		var portsRaw, bindingsRaw string
-		var unmappedInt int
+		var unmappedInt, imgSignedInt int
 		if err := rows.Scan(
 			&pv.ID, &pv.AppID, &pv.AppName, &pv.Environment, &pv.Team, &pv.BusinessUnit, &pv.HostID, &pv.Hostname, &pv.Platform,
 			&pv.OSName, &pv.OSDistro, &pv.OSVersion, &pv.PID, &pv.User, &pv.Name, &pv.Exe, &pv.Cmdline, &pv.Cwd, &pv.ServedDir,
 			&pv.Entrypoint, &pv.Runtime, &pv.RuntimeVersion, &pv.RuntimeDetail, &pv.Framework,
 			&portsRaw, &bindingsRaw, &pv.Exposure, &pv.MemoryRSSMB, &pv.ArtifactModifiedAt, &unmappedInt,
-			&pv.GitRepo, &pv.GitCommit, &pv.ImageRef, &pv.LastSeenAt,
+			&pv.GitRepo, &pv.GitCommit, &pv.ImageRef, &pv.ImageSpec, &imgSignedInt, &pv.LastSeenAt,
 		); err != nil {
 			return nil, err
+		}
+		if imgSignedInt == 0 {
+			f := false
+			pv.ImageSigned = &f
+		} else if imgSignedInt == 1 {
+			t := true
+			pv.ImageSigned = &t
 		}
 		_ = json.Unmarshal([]byte(portsRaw), &pv.ListeningPorts)
 		if pv.ListeningPorts == nil {

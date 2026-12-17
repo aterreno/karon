@@ -1293,4 +1293,40 @@ describe('End-to-End Karon UI Flows', () => {
     });
     expect(remAttempts).toBe(2);
   });
+
+  it('exercises Interactive Topology Graph protocol filters, datastore blast-radius focus, and SVG/PNG exports', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    fireEvent.click(screen.getAllByText('Org Topology Map')[0]);
+    const graphBtn = await screen.findByText(/Live Dependency & Attack-Path Graph/i);
+    fireEvent.click(graphBtn);
+
+    // Protocol filter pills & SVG/PNG export buttons render cleanly
+    await waitFor(() => {
+      expect(screen.getByText('postgres (1)')).toBeInTheDocument();
+      expect(screen.getByText('Export SVG')).toBeInTheDocument();
+      expect(screen.getByText('Export PNG')).toBeInTheDocument();
+    });
+
+    // Click protocol filter pill & Attack Paths Only toggle
+    fireEvent.click(screen.getByText('postgres (1)'));
+    fireEvent.click(screen.getByText('Attack Paths Only'));
+
+    // Click datastore node in SVG to activate Blast-Radius Focus banner
+    const dsNode = screen.getByRole('button', { name: /Focus blast radius for POSTGRES/i });
+    fireEvent.click(dsNode);
+    await waitFor(() => {
+      expect(screen.getByText(/Blast-Radius Focus:/i)).toBeInTheDocument();
+      expect(screen.getByText(/1 upstream dependent/i)).toBeInTheDocument();
+      expect(screen.getByText(/1 CISA KEV on path/i)).toBeInTheDocument();
+    });
+
+    // Clear Focus dismisses banner cleanly
+    fireEvent.click(screen.getByText('Clear Focus'));
+    await waitFor(() => {
+      expect(screen.queryByText(/Blast-Radius Focus:/i)).not.toBeInTheDocument();
+    });
+  });
 });

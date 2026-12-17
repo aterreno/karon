@@ -1132,7 +1132,7 @@ curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
         ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD', '(preview)', 'Optional live ServiceNow Table API credentials for idempotent cmdb_ci_appl & P0 security incident sync.'],
         ['KARON_DX_API_TOKEN / KARON_DX_API_URL', '(preview)', 'Optional native DX (getdx.com) catalog push via POST /api/v1/integrations/dx/sync.'],
         ['KARON_OTLP_ENDPOINT / KARON_OTLP_INTERVAL', '(off)', 'OpenTelemetry OTLP/HTTP metrics push (Datadog, Dynatrace, New Relic, Grafana Cloud).'],
-        ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 7 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
+        ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 8 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
         ['KARON_RBAC_FILE', '(open/admin)', 'Optional YAML file mapping Google SSO users/domains to admin, security_auditor, or team_member roles.'],
         ['KARON_LLM_PROVIDER / KEY / ENDPOINT', '(offline)', 'Optional gemini, openai, or air-gapped ollama LLM for executive modernization narratives.'],
         ['KARON_POD_TTL / KARON_HOST_TTL', '2h / 72h', 'Automatic janitor pruning stale pods, hosts, orphaned service edges, findings, and expired snapshots.'],

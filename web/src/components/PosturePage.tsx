@@ -15,6 +15,9 @@ const CHECK_LABELS: Record<string, string> = {
   'root-process': 'Running as Root / SYSTEM',
   'secret-in-cmdline': 'Plaintext Secret in CLI Args',
   'plaintext-http': 'Plaintext HTTP (:80)',
+  'mutable-image-tag': 'Mutable :latest Container Image',
+  'unpinned-image-digest': 'Unpinned Container Digest',
+  'unsigned-container-image': 'Unsigned Container Image',
 };
 
 export function PosturePage({ onSelectApp }: Props) {

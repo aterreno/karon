@@ -171,6 +171,13 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 				if info.ImageRef == "" && podMeta.ImageRef != "" {
 					info.ImageRef = podMeta.ImageRef
 				}
+				if info.ImageSpec == "" && podMeta.ImageSpec != "" {
+					info.ImageSpec = podMeta.ImageSpec
+				}
+				if info.ImageSigned == nil && podMeta.ImageSigned != nil {
+					signed := *podMeta.ImageSigned
+					info.ImageSigned = &signed
+				}
 			}
 		}
 		if len(c.cfg.AppMappings) > 0 && !matched {

@@ -73,7 +73,9 @@ type ProcessInfo struct {
 	IsUnmapped         bool      `json:"is_unmapped,omitempty"`          // True if host has app_mappings and this process matched none (shadow/unowned)
 	GitRepo            string               `json:"git_repo,omitempty"`             // Passively discovered source repository URL (sanitized, zero credentials)
 	GitCommit          string               `json:"git_commit,omitempty"`           // Passively discovered Git commit SHA (from Go buildinfo, JAR git.properties, .git/HEAD, env)
-	ImageRef           string               `json:"image_ref,omitempty"`            // Optional container image reference / digest when available
+	ImageRef           string               `json:"image_ref,omitempty"`            // Optional resolved container image reference / digest when available
+	ImageSpec          string               `json:"image_spec,omitempty"`           // Configured container image spec (e.g. node:20-alpine, nginx:latest) for mutable tag/digest pinning checks
+	ImageSigned        *bool                `json:"image_signed,omitempty"`         // Optional Cosign/SLSA signature verification status when observed on container/pod metadata
 	OutboundConns      []OutboundConnection `json:"outbound_conns,omitempty"`       // Passively observed established outbound TCP dependencies
 	RedactedSecrets    int                  `json:"redacted_secrets,omitempty"`     // Count of plaintext credentials scrubbed from cmdline before leaving host
 }

@@ -93,6 +93,8 @@ export interface ProcessView {
   git_repo?: string;
   git_commit?: string;
   image_ref?: string;
+  image_spec?: string;
+  image_signed?: boolean;
   last_seen_at: string;
 }
 

@@ -133,6 +133,8 @@ func schemaStatements(dialect dbDialect) []string {
 			git_repo TEXT NOT NULL DEFAULT '',
 			git_commit TEXT NOT NULL DEFAULT '',
 			image_ref TEXT NOT NULL DEFAULT '',
+			image_spec TEXT NOT NULL DEFAULT '',
+			image_signed INTEGER NOT NULL DEFAULT -1,
 			last_seen_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS components (

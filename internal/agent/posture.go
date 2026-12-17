@@ -139,9 +139,95 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 				ServedDir:   p.ServedDir,
 			})
 		}
+
+		// 7 & 8. Container image supply-chain hygiene: mutable :latest / untagged image or unpinned digest
+		if specRef := firstStr(p.ImageSpec, p.ImageRef); specRef != "" {
+			isLatest, missingDigest := InspectContainerImageRef(p.ImageSpec, p.ImageRef)
+			if isLatest {
+				add(model.SecurityFinding{
+					CheckID:     "mutable-image-tag",
+					Severity:    "HIGH",
+					Title:       fmt.Sprintf("Container uses mutable :latest / untagged image %q", specRef),
+					Detail:      fmt.Sprintf("PID %d (%s) is deployed with mutable image reference %q — tags like :latest silently drift across pod restarts and prevent reproducible rollbacks.", p.PID, p.Name, specRef),
+					Remediation: "Pin container image to an immutable SHA-256 digest (e.g. image@sha256:...) and verify Cosign signatures in CI/admission.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			} else if missingDigest {
+				add(model.SecurityFinding{
+					CheckID:     "unpinned-image-digest",
+					Severity:    "MEDIUM",
+					Title:       fmt.Sprintf("Container image %q is not pinned to an immutable @sha256 digest", specRef),
+					Detail:      fmt.Sprintf("PID %d (%s) references mutable tag %q without a cryptographic @sha256 digest pin in the workload spec.", p.PID, p.Name, specRef),
+					Remediation: "Pin the container image tag to its exact OCI digest (image:tag@sha256:...) via Renovate or CI release automation.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			}
+		}
+
+		// 9. Container image Cosign/SLSA signature attestation missing on application containers
+		if p.ImageSigned != nil && !*p.ImageSigned && isAppRuntime(p.Runtime) && firstStr(p.ImageSpec, p.ImageRef) != "" {
+			add(model.SecurityFinding{
+				CheckID:     "unsigned-container-image",
+				Severity:    "LOW",
+				Title:       fmt.Sprintf("Container image %q has no verified Cosign/SLSA signature attestation", firstStr(p.ImageSpec, p.ImageRef)),
+				Detail:      fmt.Sprintf("PID %d (%s) runs container image %q without observed Cosign/SLSA/Kyverno verification metadata.", p.PID, p.Name, firstStr(p.ImageSpec, p.ImageRef)),
+				Remediation: "Sign container images with Sigstore Cosign in CI and enforce signature verification via Kyverno, Sigstore Policy Controller, or admission policy.",
+				PID:         p.PID,
+				ProcessName: p.Name,
+				AppName:     p.AppName,
+				ServedDir:   p.ServedDir,
+			})
+		}
 	}
 
 	return findings
+}
+
+// InspectContainerImageRef classifies an OCI container image reference for supply-chain mutability.
+// When specRef (e.g. Kubernetes spec.containers[].image) is present, it is evaluated directly so
+// containerd's resolved imageID digest doesn't mask a mutable deployment spec like "node:20-alpine" or "nginx:latest".
+func InspectContainerImageRef(specRef, resolvedRef string) (isLatest bool, missingDigest bool) {
+	ref := strings.TrimSpace(specRef)
+	if ref == "" {
+		ref = strings.TrimSpace(resolvedRef)
+	}
+	if ref == "" {
+		return false, false
+	}
+	// Strip common runtime URI prefixes if present
+	for _, pref := range []string{"docker-pullable://", "docker://", "containerd://", "cri-o://"} {
+		ref = strings.TrimPrefix(ref, pref)
+	}
+	// Digest-pinned reference (either image@sha256:... or image:tag@sha256:...) is immutable
+	if idx := strings.Index(ref, "@sha256:"); idx > 0 {
+		digestHex := strings.TrimSpace(ref[idx+len("@sha256:"):])
+		if len(digestHex) >= 32 {
+			return false, false
+		}
+	}
+	// Isolate the tag portion after the last "/" so registry ports (e.g. localhost:5000/app) aren't mistaken for tags
+	lastSlash := strings.LastIndex(ref, "/")
+	tail := ref
+	if lastSlash >= 0 {
+		tail = ref[lastSlash+1:]
+	}
+	colonIdx := strings.LastIndex(tail, ":")
+	if colonIdx < 0 {
+		// Untagged image implicitly pulls :latest
+		return true, true
+	}
+	tag := strings.ToLower(strings.TrimSpace(tail[colonIdx+1:]))
+	if tag == "" || tag == "latest" || tag == "main" || tag == "master" || tag == "dev" || tag == "edge" || tag == "nightly" {
+		return true, true
+	}
+	// Named semver/variant tag without @sha256 digest pin
+	return false, true
 }
 
 func portSpecificExposure(bindings []string, port uint32, fallback string) string {

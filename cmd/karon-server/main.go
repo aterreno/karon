@@ -84,6 +84,9 @@ func main() {
 		otlpHeaders       = flag.String("otlp-headers", os.Getenv("KARON_OTLP_HEADERS"), "Optional comma-separated OTLP HTTP headers (e.g. Authorization=Bearer xxx)")
 		otlpInterval      = flag.Duration("otlp-interval", envDuration("KARON_OTLP_INTERVAL", 60*time.Second), "OpenTelemetry OTLP metrics export interval")
 		digestInterval    = flag.Duration("digest-interval", envDuration("KARON_DIGEST_INTERVAL", 0), "Optional scheduled Slack executive digest interval (e.g. 168h for weekly; 0 disabled)")
+		dxSyncInterval    = flag.Duration("dx-sync-interval", envDuration("KARON_DX_SYNC_INTERVAL", 0), "Optional scheduled GetDX catalog sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
+		snowSyncInterval  = flag.Duration("servicenow-sync-interval", envDuration("KARON_SERVICENOW_SYNC_INTERVAL", 0), "Optional scheduled ServiceNow CMDB/Incident sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
+		alertCooldown     = flag.Duration("alert-cooldown", envDuration("KARON_ALERT_COOLDOWN", 6*time.Hour), "Per-finding deduplication cooldown for real-time KEV, shadow drift, TLS & mTLS webhook alerts")
 		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
 		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
 		enableGrype       = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
@@ -145,9 +148,12 @@ func main() {
 
 	enricher := server.NewCVEEnricher(store)
 	enricher.SetGrypeEnabled(*enableGrype)
+	var notifier *server.AlertNotifier
 	if *webhookURL != "" {
-		enricher.SetNotifier(server.NewAlertNotifier(*webhookURL))
-		log.Printf("[karon-server] CRITICAL/KEV webhook alerting enabled")
+		notifier = server.NewAlertNotifier(*webhookURL)
+		notifier.SetCooldown(*alertCooldown)
+		enricher.SetNotifier(notifier)
+		log.Printf("[karon-server] real-time KEV, shadow drift, TLS & mTLS webhook alerting enabled (cooldown=%s)", alertCooldown.String())
 	}
 
 	llmAPIKey := os.Getenv("KARON_LLM_API_KEY")
@@ -228,6 +234,16 @@ func main() {
 		log.Fatalf("karon-server: --mtls-require-agent requires --tls-cert, --tls-key, and --tls-client-ca")
 	}
 
+	serviceNowCfg := server.ServiceNowConfig{
+		InstanceURL: os.Getenv("KARON_SERVICENOW_INSTANCE"),
+		Username:    os.Getenv("KARON_SERVICENOW_USER"),
+		Password:    os.Getenv("KARON_SERVICENOW_PASSWORD"),
+	}
+	dxCfg := server.DXConfig{
+		BaseURL:  os.Getenv("KARON_DX_API_URL"),
+		APIToken: os.Getenv("KARON_DX_API_TOKEN"),
+	}
+
 	srv := server.NewServerWithOptions(store, enricher, server.ServerOptions{
 		APIKey:           *apiKey,
 		ReadAPIKey:       *readAPIKey,
@@ -241,17 +257,11 @@ func main() {
 		TLSEnabled:       tlsSettings.Enabled(),
 		MTLSEnabled:      tlsSettings.MTLSEnabled(),
 		OTLPEnabled:      otlpExporter != nil,
-		ServiceNow: server.ServiceNowConfig{
-			InstanceURL: os.Getenv("KARON_SERVICENOW_INSTANCE"),
-			Username:    os.Getenv("KARON_SERVICENOW_USER"),
-			Password:    os.Getenv("KARON_SERVICENOW_PASSWORD"),
-		},
-		DX: server.DXConfig{
-			BaseURL:  os.Getenv("KARON_DX_API_URL"),
-			APIToken: os.Getenv("KARON_DX_API_TOKEN"),
-		},
-		Advisor: advisor,
-		Auth:    authMgr,
+		ServiceNow:       serviceNowCfg,
+		DX:               dxCfg,
+		Advisor:          advisor,
+		Auth:             authMgr,
+		Notifier:         notifier,
 	})
 	defer srv.Close()
 
@@ -348,6 +358,60 @@ func main() {
 						log.Printf("[karon-server] scheduled Slack digest warning: %v", err)
 					} else {
 						log.Printf("[karon-server] scheduled Slack digest delivered: %s", res.DeliveryNote)
+					}
+				}
+			}
+		}()
+	}
+
+	// Optional scheduled GetDX catalog sync (coordinated via PostgreSQL advisory lock in multi-replica HA)
+	if *dxSyncInterval > 0 && dxCfg.APIToken != "" {
+		log.Printf("[karon-server] scheduled GetDX catalog sync enabled (every %s, HA advisory lock)", dxSyncInterval.String())
+		go func() {
+			ticker := time.NewTicker(*dxSyncInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					sCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					res, ran, err := store.RunScheduledDXSync(sCtx, dxCfg)
+					cancel()
+					if !ran {
+						continue
+					}
+					if err != nil {
+						log.Printf("[karon-server] scheduled GetDX sync warning: %v", err)
+					} else if res != nil {
+						log.Printf("[karon-server] scheduled GetDX sync complete: %s", res.SyncNote)
+					}
+				}
+			}
+		}()
+	}
+
+	// Optional scheduled ServiceNow CMDB/Incident sync (coordinated via PostgreSQL advisory lock in multi-replica HA)
+	if *snowSyncInterval > 0 && serviceNowCfg.InstanceURL != "" && serviceNowCfg.Username != "" && serviceNowCfg.Password != "" {
+		log.Printf("[karon-server] scheduled ServiceNow CMDB/Incident sync enabled (every %s, HA advisory lock)", snowSyncInterval.String())
+		go func() {
+			ticker := time.NewTicker(*snowSyncInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					sCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					res, ran, err := store.RunScheduledServiceNowSync(sCtx, serviceNowCfg)
+					cancel()
+					if !ran {
+						continue
+					}
+					if err != nil {
+						log.Printf("[karon-server] scheduled ServiceNow sync warning: %v", err)
+					} else if res != nil {
+						log.Printf("[karon-server] scheduled ServiceNow sync complete: %s", res.SyncNote)
 					}
 				}
 			}

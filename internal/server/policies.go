@@ -122,6 +122,15 @@ func DefaultPolicyRules() []PolicyRule {
 			Type:        "no_critical_posture",
 			Description: "Block exposed remote debuggers (JDWP/inspect/debugpy), privileged containers, and unencrypted internet-exposed datastores.",
 		},
+		{
+			ID:          "no-mutable-container-tags",
+			Name:        "No Mutable (:latest) or Unpinned Container Images in Production",
+			Severity:    "high",
+			Enabled:     true,
+			Type:        "no_mutable_container_tags",
+			Environment: "prod",
+			Description: "Production containers must pin immutable @sha256 image digests instead of mutable tags like :latest or untagged references.",
+		},
 	}
 }
 
@@ -414,6 +423,43 @@ func (s *Store) EvaluatePolicies(ctx context.Context, rules []PolicyRule, source
 					})
 				}
 			}
+
+		case "no_mutable_container_tags":
+			seen := map[string]bool{}
+			for _, p := range procs {
+				if !matchesApp(p.AppID) || !matchesEnv(p.Environment, rule.Environment) {
+					continue
+				}
+				ref := firstNonEmpty(p.ImageSpec, p.ImageRef)
+				if ref == "" {
+					continue
+				}
+				isLatest, unpinned := classifyContainerImageSpec(p.ImageSpec, p.ImageRef)
+				if !isLatest && !unpinned {
+					continue
+				}
+				k := p.AppID + "|" + ref
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				msg := fmt.Sprintf("Container image %q is not pinned to an immutable @sha256 digest", ref)
+				if isLatest {
+					msg = fmt.Sprintf("Container uses mutable :latest / untagged image %q", ref)
+				}
+				res.Violations = append(res.Violations, PolicyViolation{
+					RuleID:      rule.ID,
+					RuleName:    rule.Name,
+					Severity:    rule.Severity,
+					AppID:       p.AppID,
+					AppName:     p.AppName,
+					Environment: p.Environment,
+					Team:        p.Team,
+					Target:      fmt.Sprintf("%s · %s", p.Hostname, ref),
+					Message:     msg,
+					Remediation: "Pin container image to an immutable @sha256 digest and verify Cosign signatures in CI/CD",
+				})
+			}
 		}
 
 		res.ViolationCount = len(res.Violations)
@@ -556,6 +602,28 @@ func (s *Store) EvaluateCandidateSnapshot(ctx context.Context, rules []PolicyRul
 					})
 				}
 			}
+		case "no_mutable_container_tags":
+			for _, p := range snap.Processes {
+				ref := firstNonEmpty(p.ImageSpec, p.ImageRef)
+				if ref == "" {
+					continue
+				}
+				isLatest, unpinned := classifyContainerImageSpec(p.ImageSpec, p.ImageRef)
+				if !isLatest && !unpinned {
+					continue
+				}
+				msg := fmt.Sprintf("Candidate image %q is not pinned to an immutable @sha256 digest", ref)
+				if isLatest {
+					msg = fmt.Sprintf("Candidate image %q uses a mutable :latest / untagged tag", ref)
+				}
+				res.Violations = append(res.Violations, PolicyViolation{
+					RuleID: rule.ID, RuleName: rule.Name, Severity: rule.Severity,
+					AppID: appID, AppName: appName, Environment: env, Team: snap.App.Team,
+					Target:      ref,
+					Message:     msg,
+					Remediation: "Pin image reference to @sha256 digest and sign with Cosign before deploying",
+				})
+			}
 		}
 
 		res.ViolationCount = len(res.Violations)
@@ -573,4 +641,33 @@ func (s *Store) EvaluateCandidateSnapshot(ctx context.Context, rules []PolicyRul
 	}
 
 	return report, nil
+}
+
+func classifyContainerImageSpec(specRef, resolvedRef string) (isLatest bool, unpinned bool) {
+	ref := strings.TrimSpace(specRef)
+	if ref == "" {
+		ref = strings.TrimSpace(resolvedRef)
+	}
+	if ref == "" {
+		return false, false
+	}
+	for _, pref := range []string{"docker-pullable://", "docker://", "containerd://", "cri-o://"} {
+		ref = strings.TrimPrefix(ref, pref)
+	}
+	if idx := strings.Index(ref, "@sha256:"); idx > 0 && len(strings.TrimSpace(ref[idx+len("@sha256:"):])) >= 32 {
+		return false, false
+	}
+	tail := ref
+	if lastSlash := strings.LastIndex(ref, "/"); lastSlash >= 0 {
+		tail = ref[lastSlash+1:]
+	}
+	colonIdx := strings.LastIndex(tail, ":")
+	if colonIdx < 0 {
+		return true, true
+	}
+	tag := strings.ToLower(strings.TrimSpace(tail[colonIdx+1:]))
+	if tag == "" || tag == "latest" || tag == "main" || tag == "master" || tag == "dev" || tag == "edge" || tag == "nightly" {
+		return true, true
+	}
+	return false, true
 }

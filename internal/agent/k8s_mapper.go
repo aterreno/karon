@@ -26,6 +26,8 @@ type K8sPodMeta struct {
 	AppName       string
 	Team          string
 	ImageRef      string
+	ImageSpec     string
+	ImageSigned   *bool
 }
 
 // K8sPodMapper maps Linux process PIDs on a Kubernetes DaemonSet node to their owning Pod, App label,
@@ -201,6 +203,12 @@ func BuildPodIndexFromJSON(raw []byte) (map[string]K8sPodMeta, error) {
 				Labels      map[string]string `json:"labels"`
 				Annotations map[string]string `json:"annotations"`
 			} `json:"metadata"`
+			Spec struct {
+				Containers []struct {
+					Name  string `json:"name"`
+					Image string `json:"image"`
+				} `json:"containers"`
+			} `json:"spec"`
 			Status struct {
 				ContainerStatuses []struct {
 					Name        string `json:"name"`
@@ -219,15 +227,35 @@ func BuildPodIndexFromJSON(raw []byte) (map[string]K8sPodMeta, error) {
 	for _, pod := range list.Items {
 		appName := inferK8sAppName(pod.Metadata.Name, pod.Metadata.Labels, pod.Metadata.Annotations)
 		team := inferK8sTeam(pod.Metadata.Namespace, pod.Metadata.Labels, pod.Metadata.Annotations)
+		specImages := make(map[string]string, len(pod.Spec.Containers))
+		for _, c := range pod.Spec.Containers {
+			if c.Name != "" && strings.TrimSpace(c.Image) != "" {
+				specImages[c.Name] = strings.TrimSpace(c.Image)
+			}
+		}
+		signed := detectK8sImageSignatureAnnotation(pod.Metadata.Annotations)
+		isSystemNS := pod.Metadata.Namespace == "kube-system" || pod.Metadata.Namespace == "kube-public" || pod.Metadata.Namespace == "kube-node-lease"
 		for _, cs := range pod.Status.ContainerStatuses {
 			cid := stripContainerRuntimeScheme(cs.ContainerID)
 			if cid == "" {
 				continue
 			}
+			imgSpec := specImages[cs.Name]
+			if imgSpec == "" {
+				imgSpec = strings.TrimSpace(cs.Image)
+			}
 			img := strings.TrimSpace(cs.Image)
 			if strings.Contains(cs.ImageID, "@sha256:") {
 				// Prefer immutable digest reference when containerd/CRI-O provides it
 				img = strings.TrimPrefix(strings.TrimPrefix(cs.ImageID, "docker-pullable://"), "containerd://")
+			}
+			var imgSigned *bool
+			if signed {
+				v := true
+				imgSigned = &v
+			} else if !isSystemNS {
+				v := false
+				imgSigned = &v
 			}
 			meta := K8sPodMeta{
 				Namespace:     pod.Metadata.Namespace,
@@ -236,6 +264,8 @@ func BuildPodIndexFromJSON(raw []byte) (map[string]K8sPodMeta, error) {
 				AppName:       appName,
 				Team:          team,
 				ImageRef:      img,
+				ImageSpec:     imgSpec,
+				ImageSigned:   imgSigned,
 			}
 			idx[cid] = meta
 			if len(cid) >= 12 {
@@ -244,6 +274,30 @@ func BuildPodIndexFromJSON(raw []byte) (map[string]K8sPodMeta, error) {
 		}
 	}
 	return idx, nil
+}
+
+// detectK8sImageSignatureAnnotation checks standard Cosign / Sigstore / SLSA / Kyverno pod annotations
+// indicating cryptographic container image signature or provenance attestation verification.
+func detectK8sImageSignatureAnnotation(annotations map[string]string) bool {
+	if len(annotations) == 0 {
+		return false
+	}
+	for k, v := range annotations {
+		kl := strings.ToLower(strings.TrimSpace(k))
+		vl := strings.ToLower(strings.TrimSpace(v))
+		if vl == "" || vl == "false" || vl == "failed" || vl == "unverified" {
+			continue
+		}
+		if strings.Contains(kl, "cosign.sigstore.dev") ||
+			strings.Contains(kl, "policy.sigstore.dev") ||
+			strings.Contains(kl, "slsa.dev/provenance") ||
+			strings.Contains(kl, "kyverno.io/verify-images") ||
+			kl == "karon.io/image-verified" ||
+			kl == "karon.io/cosign-verified" {
+			return true
+		}
+	}
+	return false
 }
 
 func stripContainerRuntimeScheme(raw string) string {

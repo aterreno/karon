@@ -115,7 +115,7 @@ func TestLivePostgresBackendOptional(t *testing.T) {
 	if scRep, err := store.GetScorecards(ctx); err != nil || len(scRep.Teams) < 5 || len(scRep.Trends) < 15 {
 		t.Fatalf("postgres GetScorecards: teams=%d trends=%d err=%v", len(scRep.Teams), len(scRep.Trends), err)
 	}
-	if polRep, err := store.EvaluatePolicies(ctx, DefaultPolicyRules(), "defaults", "", "high"); err != nil || polRep.TotalRules != 7 || polRep.OverallStatus != "FAIL" {
+	if polRep, err := store.EvaluatePolicies(ctx, DefaultPolicyRules(), "defaults", "", "high"); err != nil || polRep.TotalRules != 8 || polRep.OverallStatus != "FAIL" {
 		t.Fatalf("postgres EvaluatePolicies: %+v (err=%v)", polRep, err)
 	}
 	if srchRep, err := store.GlobalSearch(ctx, "log4j"); err != nil || srchRep.TotalHits < 2 {
