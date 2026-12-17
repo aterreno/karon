@@ -396,12 +396,25 @@ func extractNativeDirDeps(accessDir, logicalDir string) []model.CycloneDXCompone
 		comps = append(comps, extractRequirementsTxt(reqPath, logicalDir)...)
 	}
 
-	// Java / Kotlin / Scala: pom.xml & gradle.lockfile
-	if pomPath := filepath.Join(accessDir, "pom.xml"); fileExists(pomPath) {
-		comps = append(comps, extractPomXML(pomPath, logicalDir)...)
+	// Java / Kotlin / Scala: pom.xml & gradle.lockfile (also check parent dir when classpath points to /lib, /libs, /target, or /build)
+	jvmDirs := []string{accessDir}
+	switch strings.ToLower(filepath.Base(accessDir)) {
+	case "lib", "libs", "target", "build", "dist":
+		if parent := filepath.Dir(accessDir); parent != "" && parent != "/" && parent != accessDir {
+			jvmDirs = append(jvmDirs, parent)
+		}
 	}
-	if gradlePath := filepath.Join(accessDir, "gradle.lockfile"); fileExists(gradlePath) {
-		comps = append(comps, extractGradleLockfile(gradlePath, logicalDir)...)
+	for _, jd := range jvmDirs {
+		if pomPath := filepath.Join(jd, "pom.xml"); fileExists(pomPath) {
+			comps = append(comps, extractPomXML(pomPath, logicalDir)...)
+			break
+		}
+	}
+	for _, jd := range jvmDirs {
+		if gradlePath := filepath.Join(jd, "gradle.lockfile"); fileExists(gradlePath) {
+			comps = append(comps, extractGradleLockfile(gradlePath, logicalDir)...)
+			break
+		}
 	}
 
 	// Go: go.mod

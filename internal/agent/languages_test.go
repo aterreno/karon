@@ -189,6 +189,10 @@ PLATFORMS
 		gradleLock := "# Gradle lockfile\norg.springframework.boot:spring-boot-starter:3.2.5=compileClasspath,runtimeClasspath\nempty=\n"
 		_ = os.WriteFile(filepath.Join(dir, "gradle.lockfile"), []byte(gradleLock), 0o644)
 		assertHasPURL(t, extractNativeDirDeps(dir, dir), "pkg:maven/org.springframework.boot/spring-boot-starter@3.2.5", "Maven")
+		// Also verify classpath pointing into /lib still resolves ../gradle.lockfile
+		libDir := filepath.Join(dir, "lib")
+		_ = os.MkdirAll(libDir, 0o755)
+		assertHasPURL(t, extractNativeDirDeps(libDir, libDir), "pkg:maven/org.springframework.boot/spring-boot-starter@3.2.5", "Maven")
 	})
 
 	t.Run("TypeScript annotation on Node/tsx", func(t *testing.T) {
