@@ -4,10 +4,10 @@ import "strings"
 
 // Version is injected at build time via:
 //
-//	-ldflags "-X github.com/karon-sh/karon/internal/version.Version=1.2.1"
+//	-ldflags "-X github.com/karon-sh/karon/internal/version.Version=2.0.0"
 //
 // When not overridden by ldflags, it defaults to the current release version in the root VERSION file.
-var Version = "1.2.1"
+var Version = "2.0.0"
 
 // Normalized returns the clean semantic version without a leading "v" (e.g. "0.3.0").
 func Normalized() string {

@@ -2,8 +2,8 @@ apiVersion: v2
 name: karon
 description: Enterprise live runtime, served-folder, CycloneDX SBOM, TLS certificate, and CVE/KEV/EPSS discovery platform
 type: application
-version: 1.2.1
-appVersion: "1.2.1"
+version: 2.0.0
+appVersion: "2.0.0"
 home: https://karon.sh
 icon: https://karon.sh/karon-icon-512.png
 sources:

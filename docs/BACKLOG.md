@@ -6,7 +6,7 @@ tags:
   - roadmap
   - gtm
 status: active
-release: v1.2.1
+release: v2.0.0
 updated: 2026-12-17
 ---
 
@@ -15,7 +15,7 @@ updated: 2026-12-17
 > [!info] Live Production & Launch Surface
 > - **Homepage, Docs & Installers**: <https://karon.sh> (`install.sh`, `install.ps1`, `legacy-probe.sh`)
 > - **Live Interactive Console**: <https://demo.karon.sh/>
-> - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v1.2.1`, 17 Cosign-signed assets + CycloneDX 1.5 SBOM) · Homebrew Tap: <https://github.com/karon-sh/homebrew-tap> · Public Multi-Cloud Lab: <https://github.com/karon-sh/karon-cloud-lab>
+> - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v2.0.0`, Cosign-signed binaries/images/OCI Helm chart + CycloneDX 1.5 SBOM) · Homebrew Tap: <https://github.com/karon-sh/homebrew-tap> · Public Multi-Cloud Lab: <https://github.com/karon-sh/karon-cloud-lab>
 > - **Public GHCR Packages**: `ghcr.io/karon-sh/karon-server`, `ghcr.io/karon-sh/karon-agent`, `oci://ghcr.io/karon-sh/charts/karon`
 > - **Social & Brand Channels**: YouTube <https://www.youtube.com/@karon-sh> (Public demo: <https://youtu.be/n-Yz0zpFmKU> · Live 3-Cloud+Mainframe Proof [Unlisted]: <https://youtu.be/EqBP8YD4Zaw>) · LinkedIn <https://www.linkedin.com/company/karon-sh/> · X <https://x.com/get_karon_sh> · Email: `hello@karon.sh` / `security@karon.sh`
 
@@ -113,8 +113,8 @@ updated: 2026-12-17
 
 ### Milestone `v2.3` — SBOM Drift Diff Viewer, "Top-3 Fixes" Impact Simulator & Release Polish `#v2-3` `#agent`
 
-- [ ] **SBOM Drift Diff Viewer & "Top-3 Fixes" Blast-Radius Impact Simulator** — add `GET /api/v1/apps/{id}/sbom-diff` (side-by-side library additions/removals/version bumps across sweeps) and `GET /api/v1/remediation/impact` ("Fixing these top N packages eliminates X% of CISA KEVs and breaks Y/Z live Attack Paths") wired cleanly into the React Web Console 🔼 #agent #v2-3 #ui
-- [ ] **Cut Official `v2.0.0` (or `v1.3.0`) Signed Release** — bump version metadata, finalize `CHANGELOG.md`, verify `make test && make build && ./scripts/e2e-local.sh`, and push annotated release tag (Cosign-signed binaries, GHCR images, OCI Helm chart, automated Homebrew tap sync) 🔼 #agent #v2-3 #release
+- [x] **SBOM Drift Diff Viewer & "Top-3 Fixes" Blast-Radius Impact Simulator** — add `GET /api/v1/apps/{id}/sbom-diff` (side-by-side library additions/removals/version bumps across sweeps) and `GET /api/v1/remediation/impact` ("Fixing these top N packages eliminates X% of CISA KEVs and breaks Y/Z live Attack Paths") wired cleanly into the React Web Console 🔼 #agent #v2-3 #ui ✅ 2026-12-17
+- [x] **Cut Official `v2.0.0` (or `v1.3.0`) Signed Release** — bump version metadata, finalize `CHANGELOG.md`, verify `make test && make build && ./scripts/e2e-local.sh`, and push annotated release tag (Cosign-signed binaries, GHCR images, OCI Helm chart, automated Homebrew tap sync) 🔼 #agent #v2-3 #release ✅ 2026-12-17
 
 ---
 

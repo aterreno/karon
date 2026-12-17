@@ -738,3 +738,78 @@ export interface FederationEnclavesResponse {
   total_enclaves: number;
   enclaves: EnclaveStatusView[];
 }
+
+export interface SBOMDiffEntry {
+  name: string;
+  ecosystem: string;
+  type: string;
+  version?: string;
+  old_version?: string;
+  new_version?: string;
+  purl?: string;
+  source_dir?: string;
+}
+
+export interface SBOMDiffResponse {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  has_previous: boolean;
+  from_snapshot_id?: number;
+  from_collected_at?: string;
+  to_snapshot_id?: number;
+  to_collected_at?: string;
+  added_count: number;
+  removed_count: number;
+  upgraded_count: number;
+  unchanged_count: number;
+  added: SBOMDiffEntry[];
+  removed: SBOMDiffEntry[];
+  upgraded: SBOMDiffEntry[];
+}
+
+export interface ImpactAppRef {
+  app_id: string;
+  app_name: string;
+  environment: string;
+  team: string;
+}
+
+export interface RemediationImpactItem {
+  rank: number;
+  package_name: string;
+  ecosystem: string;
+  current_versions: string[];
+  recommended_version: string;
+  cves_eliminated: number;
+  kev_eliminated: number;
+  critical_eliminated: number;
+  high_eliminated: number;
+  confirmed_loaded_eliminated: number;
+  attack_paths_broken: number;
+  affected_apps_count: number;
+  affected_apps: ImpactAppRef[];
+  cve_ids: string[];
+  upgrade_command: string;
+  impact_score: number;
+}
+
+export interface RemediationImpactSummary {
+  top_n: number;
+  total_open_cves: number;
+  total_kevs: number;
+  total_attack_paths: number;
+  top_n_cves_eliminated: number;
+  top_n_cve_pct: number;
+  top_n_kevs_eliminated: number;
+  top_n_kev_pct: number;
+  top_n_attack_paths_broken: number;
+  headline: string;
+}
+
+export interface RemediationImpactResponse {
+  generated_at: string;
+  limit: number;
+  summary: RemediationImpactSummary;
+  top_fixes: RemediationImpactItem[];
+}

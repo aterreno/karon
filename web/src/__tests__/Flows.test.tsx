@@ -411,6 +411,63 @@ beforeEach(() => {
           enroll_command: 'karon-agent --server=https://karon.internal:8080 --enroll-token=krn_enroll_test123 --enroll-dir=/var/lib/karon/pki',
         });
       }
+      if (url.includes('/api/v1/remediation/impact')) {
+        return ok({
+          generated_at: '2026-12-17T15:00:00Z',
+          limit: 3,
+          summary: {
+            top_n: 1,
+            total_open_cves: 1,
+            total_kevs: 1,
+            total_attack_paths: 1,
+            top_n_cves_eliminated: 1,
+            top_n_cve_pct: 100,
+            top_n_kevs_eliminated: 1,
+            top_n_kev_pct: 100,
+            top_n_attack_paths_broken: 1,
+            headline: 'Fixing the top 1 package eliminates 100% of CISA KEVs (1/1), 100% of open CVEs (1/1), breaks 1/1 live Attack Paths.',
+          },
+          top_fixes: [
+            {
+              rank: 1,
+              package_name: 'log4j-core',
+              ecosystem: 'maven',
+              current_versions: ['2.14.1'],
+              recommended_version: '2.17.1',
+              cves_eliminated: 1,
+              kev_eliminated: 1,
+              critical_eliminated: 1,
+              high_eliminated: 0,
+              confirmed_loaded_eliminated: 1,
+              attack_paths_broken: 1,
+              affected_apps_count: 1,
+              affected_apps: [{ app_id: 'order-fulfilment-api::prod', app_name: 'order-fulfilment-api', environment: 'prod', team: 'fulfilment-eng' }],
+              cve_ids: ['CVE-2021-44228'],
+              upgrade_command: 'Bump log4j-core to 2.17.1 in pom.xml / build.gradle',
+              impact_score: 203,
+            },
+          ],
+        });
+      }
+      if (url.includes('/sbom-diff')) {
+        return ok({
+          app_id: 'order-fulfilment-api::prod',
+          app_name: 'order-fulfilment-api',
+          environment: 'prod',
+          has_previous: true,
+          from_snapshot_id: 11,
+          from_collected_at: '2026-12-17T10:00:00Z',
+          to_snapshot_id: 12,
+          to_collected_at: '2026-12-17T14:00:00Z',
+          added_count: 1,
+          removed_count: 1,
+          upgraded_count: 1,
+          unchanged_count: 14,
+          added: [{ name: 'micrometer-core', ecosystem: 'maven', type: 'library', version: '1.13.4' }],
+          removed: [{ name: 'commons-collections', ecosystem: 'maven', type: 'library', version: '3.2.1' }],
+          upgraded: [{ name: 'log4j-core', ecosystem: 'maven', type: 'library', old_version: '2.14.1', new_version: '2.17.2' }],
+        });
+      }
       if (url.includes('/api/v1/federation/enclaves')) {
         return ok({
           total_enclaves: 1,
@@ -1299,7 +1356,7 @@ describe('End-to-End Karon UI Flows', () => {
             ],
           });
         }
-        if (url.includes('/remediation')) {
+        if (url.includes('/apps/') && url.includes('/remediation')) {
           remAttempts++;
           if (remAttempts === 1) {
             return new Response(JSON.stringify({ error: 'transient upstream failure' }), { status: 500 });
@@ -1416,6 +1473,30 @@ describe('End-to-End Karon UI Flows', () => {
     fireEvent.click(screen.getByText('Mint Bootstrap Token'));
     await waitFor(() => {
       expect(screen.getByText(/--enroll-token=krn_enroll_test123/)).toBeInTheDocument();
+    });
+  });
+
+  it('exercises Top-3 Fixes Blast-Radius Impact Simulator and SBOM Drift Diff sub-tab', async () => {
+    window.history.pushState({}, '', '/app');
+    render(<App />);
+    await waitFor(() => screen.getByText('order-fulfilment-api'));
+
+    // 1. Open Vulnerabilities -> verify Top-3 Fixes Impact Simulator card & Loaded in Memory pill
+    fireEvent.click(screen.getAllByText('Vulnerabilities (CVEs)')[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Top-3 Fixes Blast-Radius Impact Simulator/i)).toBeInTheDocument();
+      expect(screen.getByText(/eliminates 100% of CISA KEVs/i)).toBeInTheDocument();
+      expect(screen.getByText(/Loaded in Memory/i)).toBeInTheDocument();
+    });
+
+    // 2. Click affected app pill from Impact Simulator -> opens AppDetailPage -> SBOM Drift Diff tab
+    fireEvent.click(screen.getAllByText('order-fulfilment-api')[0]);
+    await waitFor(() => screen.getByText('SBOM Drift Diff'));
+    fireEvent.click(screen.getByText('SBOM Drift Diff'));
+    await waitFor(() => {
+      expect(screen.getByText(/Version Changes \(1\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/\+ micrometer-core@1\.13\.4/)).toBeInTheDocument();
+      expect(screen.getByText(/- commons-collections@3\.2\.1/)).toBeInTheDocument();
     });
   });
 });

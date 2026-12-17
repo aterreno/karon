@@ -302,7 +302,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/apps", s.withReadAuth(s.handleListApps))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}", s.withReadAuth(s.handleGetApp))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom", s.withReadAuth(s.handleGetAppSBOM))
+	s.mux.HandleFunc("GET /api/v1/apps/{id}/sbom-diff", s.withReadAuth(s.handleGetAppSBOMDiff))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/remediation", s.withReadAuth(s.handleGetAppRemediation))
+	s.mux.HandleFunc("GET /api/v1/remediation/impact", s.withReadAuth(s.handleRemediationImpact))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/backstage", s.withReadAuth(s.handleGetAppBackstage))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/renovate", s.withReadAuth(s.handleGetAppRenovate))
 	s.mux.HandleFunc("GET /api/v1/apps/{id}/ai-prompts", s.withReadAuth(s.handleGetAppAIPrompts))
@@ -800,6 +802,52 @@ func (s *Server) handleGetAppSBOM(w http.ResponseWriter, r *http.Request) {
 	safeName := sanitizeDownloadFilename(appID)
 	w.Header().Set("Content-Disposition", `attachment; filename="sbom-`+safeName+`.cdx.json"`)
 	writeJSON(w, http.StatusOK, bom)
+}
+
+func (s *Server) handleGetAppSBOMDiff(w http.ResponseWriter, r *http.Request) {
+	rawID := r.PathValue("id")
+	appID, err := url.PathUnescape(rawID)
+	if err != nil {
+		appID = rawID
+	}
+	detail, err := s.store.GetAppDetail(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !s.accessContext(r).CanAccessTeam(detail.App.Team) {
+		writeError(w, http.StatusForbidden, "team scope prohibits viewing this application's SBOM drift diff")
+		return
+	}
+	diff, err := s.store.GetAppSBOMDiff(r.Context(), appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "application not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, diff)
+}
+
+func (s *Server) handleRemediationImpact(w http.ResponseWriter, r *http.Request) {
+	limit := 5
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	resp, err := s.store.SimulateRemediationImpact(r.Context(), s.accessContext(r), limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetAppRemediation(w http.ResponseWriter, r *http.Request) {

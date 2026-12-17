@@ -22,7 +22,9 @@ import type {
   PostureSummaryResponse,
   ProcessView,
   RemediationBrief,
+  RemediationImpactResponse,
   RuntimeMatrixRow,
+  SBOMDiffResponse,
   ScorecardsResponse,
   ServiceNowPreviewResponse,
   ServiceTopologyResponse,
@@ -140,6 +142,12 @@ export const api = {
 
   getAppAIPrompts: (id: string) =>
     getJSON<AIFixKit>(`/api/v1/apps/${encodeURIComponent(id)}/ai-prompts`),
+
+  getAppSBOMDiff: (id: string) =>
+    getJSON<SBOMDiffResponse>(`/api/v1/apps/${encodeURIComponent(id)}/sbom-diff`),
+
+  getRemediationImpact: (limit = 5) =>
+    getJSON<RemediationImpactResponse>(`/api/v1/remediation/impact?limit=${limit}`),
 
   getOrgRenovatePresetUrl: (download = false) =>
     withDemoRoleParam(`/api/v1/renovate-preset.json${download ? '?download=1' : ''}`),

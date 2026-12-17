@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Bot, Check, Copy, Download, ExternalLink, FileCode2, FolderOpen, GitBranch, Package, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
+import { ArrowLeft, Bot, Check, Copy, Download, ExternalLink, FileCode2, FolderOpen, GitBranch, GitCompare, Package, Server, Sparkles, Terminal, ShieldAlert, Layers } from 'lucide-react';
 import { api } from '../api';
-import type { AIFixKit, AppDetailResponse, RemediationBrief } from '../types';
+import type { AIFixKit, AppDetailResponse, RemediationBrief, SBOMDiffResponse } from '../types';
 import {
   CertStatusBadge,
   EnvBadge,
@@ -23,7 +23,10 @@ export function AppDetailPage({ appId, onBack }: Props) {
   const [detail, setDetail] = useState<AppDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [subTab, setSubTab] = useState<'processes' | 'vulnerabilities' | 'components' | 'hosts' | 'remediation' | 'autofix'>('processes');
+  const [subTab, setSubTab] = useState<'processes' | 'vulnerabilities' | 'components' | 'sbom-diff' | 'hosts' | 'remediation' | 'autofix'>('processes');
+  const [sbomDiff, setSbomDiff] = useState<SBOMDiffResponse | null>(null);
+  const [sbomDiffLoading, setSbomDiffLoading] = useState(false);
+  const [sbomDiffError, setSbomDiffError] = useState('');
   const [brief, setBrief] = useState<RemediationBrief | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState('');
@@ -42,6 +45,8 @@ export function AppDetailPage({ appId, onBack }: Props) {
     setBriefError('');
     setFixKit(null);
     setFixKitError('');
+    setSbomDiff(null);
+    setSbomDiffError('');
     setSubTab('processes');
     api
       .getAppDetail(appId)
@@ -106,6 +111,30 @@ export function AppDetailPage({ appId, onBack }: Props) {
       cancelled = true;
     };
   }, [subTab, appId, fixKitRetry]);
+
+  useEffect(() => {
+    if (subTab !== 'sbom-diff' || sbomDiff) return;
+    let cancelled = false;
+    setSbomDiffLoading(true);
+    setSbomDiffError('');
+    api
+      .getAppSBOMDiff(appId)
+      .then((d) => {
+        if (!cancelled) {
+          setSbomDiff(d);
+          setSbomDiffError('');
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setSbomDiffError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setSbomDiffLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, appId, sbomDiff]);
 
   const copyText = (key: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -205,6 +234,7 @@ export function AppDetailPage({ appId, onBack }: Props) {
           { id: 'processes', label: `Live Processes & Folders (${processes.length})`, icon: Terminal },
           { id: 'vulnerabilities', label: `Vulnerabilities (${vulnerabilities.length})`, icon: ShieldAlert },
           { id: 'components', label: `SBOM Components (${components.length})`, icon: Layers },
+          { id: 'sbom-diff', label: 'SBOM Drift Diff', icon: GitCompare },
           { id: 'hosts', label: `Hosts & OS (${hosts.length})`, icon: Server },
           { id: 'remediation', label: 'Modernization & Remediation', icon: Sparkles },
           { id: 'autofix', label: 'Renovate & AI Prompts', icon: Bot },
@@ -383,7 +413,16 @@ export function AppDetailPage({ appId, onBack }: Props) {
               <tbody className="divide-y divide-slate-800/70">
                 {components.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-800/30">
-                    <td className="px-4 py-2.5 font-mono text-slate-100">{c.name}</td>
+                    <td className="px-4 py-2.5 font-mono text-slate-100">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{c.name}</span>
+                        {c.loaded_in_memory && (
+                          <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                            LOADED
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-4 py-2.5 font-mono text-slate-300">{c.version}</td>
                     <td className="px-4 py-2.5 text-slate-400">{c.ecosystem || c.type}</td>
                     <td className="px-4 py-2.5">
@@ -410,6 +449,111 @@ export function AppDetailPage({ appId, onBack }: Props) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* SBOM Drift Diff */}
+      {subTab === 'sbom-diff' && (
+        <div className="space-y-4">
+          {sbomDiffLoading && (
+            <div className="py-10 text-center text-sm text-slate-400">Comparing latest SBOM snapshots...</div>
+          )}
+          {sbomDiffError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/25 p-4 text-xs text-rose-200">
+              Failed to load SBOM drift diff: {sbomDiffError}
+            </div>
+          )}
+          {sbomDiff && !sbomDiffLoading && (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3.5">
+                  <div className="text-[11px] uppercase tracking-wider text-emerald-300">Added</div>
+                  <div className="mt-1 text-2xl font-bold text-white">+{sbomDiff.added_count}</div>
+                </div>
+                <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-3.5">
+                  <div className="text-[11px] uppercase tracking-wider text-amber-300">Version Bumps</div>
+                  <div className="mt-1 text-2xl font-bold text-white">{sbomDiff.upgraded_count}</div>
+                </div>
+                <div className="rounded-xl border border-rose-500/30 bg-rose-950/15 p-3.5">
+                  <div className="text-[11px] uppercase tracking-wider text-rose-300">Removed</div>
+                  <div className="mt-1 text-2xl font-bold text-white">-{sbomDiff.removed_count}</div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
+                  <div className="text-[11px] uppercase tracking-wider text-slate-400">Unchanged</div>
+                  <div className="mt-1 text-2xl font-bold text-white">{sbomDiff.unchanged_count}</div>
+                </div>
+              </div>
+
+              {!sbomDiff.has_previous ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center text-xs text-slate-400">
+                  Only one distinct SBOM sweep has been recorded so far ({sbomDiff.unchanged_count} components).
+                  Once a deployment changes any dependency, side-by-side SBOM drift will appear here automatically.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-4 py-2 text-xs text-slate-400">
+                    <span>
+                      Comparing Sweep <strong className="font-mono text-slate-200">#{sbomDiff.from_snapshot_id}</strong> ({sbomDiff.from_collected_at?.slice(0, 19).replace('T', ' ')})
+                      {' → '}
+                      <strong className="font-mono text-slate-200">#{sbomDiff.to_snapshot_id}</strong> ({sbomDiff.to_collected_at?.slice(0, 19).replace('T', ' ')})
+                    </span>
+                  </div>
+
+                  {(sbomDiff.upgraded || []).length > 0 && (
+                    <div className="rounded-xl border border-amber-500/30 bg-slate-900/60 p-4">
+                      <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                        Version Changes ({sbomDiff.upgraded.length})
+                      </h4>
+                      <div className="space-y-1.5 font-mono text-xs">
+                        {sbomDiff.upgraded.map((u, idx) => (
+                          <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2">
+                            <span className="text-slate-100">{u.name} <span className="text-slate-500">({u.ecosystem})</span></span>
+                            <span>
+                              <span className="text-rose-300 line-through">{u.old_version}</span>
+                              <span className="mx-2 text-slate-500">→</span>
+                              <span className="text-emerald-300 font-semibold">{u.new_version}</span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(sbomDiff.added || []).length > 0 && (
+                    <div className="rounded-xl border border-emerald-500/30 bg-slate-900/60 p-4">
+                      <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                        Added Dependencies ({sbomDiff.added.length})
+                      </h4>
+                      <div className="space-y-1.5 font-mono text-xs">
+                        {sbomDiff.added.map((a, idx) => (
+                          <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-950/20 px-3 py-2">
+                            <span className="text-emerald-200">+ {a.name}@{a.version}</span>
+                            <span className="text-slate-400">{a.ecosystem}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(sbomDiff.removed || []).length > 0 && (
+                    <div className="rounded-xl border border-rose-500/30 bg-slate-900/60 p-4">
+                      <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-rose-300">
+                        Removed Dependencies ({sbomDiff.removed.length})
+                      </h4>
+                      <div className="space-y-1.5 font-mono text-xs">
+                        {sbomDiff.removed.map((r, idx) => (
+                          <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-950/20 px-3 py-2">
+                            <span className="text-rose-200">- {r.name}@{r.version}</span>
+                            <span className="text-slate-400">{r.ecosystem}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 
