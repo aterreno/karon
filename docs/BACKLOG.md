@@ -6,8 +6,8 @@ tags:
   - roadmap
   - gtm
 status: active
-release: v1.2.0
-updated: 2026-12-16
+release: v1.2.1
+updated: 2026-12-17
 ---
 
 # Karon — Dual Backlog (Obsidian Edition)
@@ -15,9 +15,9 @@ updated: 2026-12-16
 > [!info] Live Production & Launch Surface
 > - **Homepage, Docs & Installers**: <https://karon.sh> (`install.sh`, `install.ps1`, `legacy-probe.sh`)
 > - **Live Interactive Console**: <https://demo.karon.sh/>
-> - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v1.2.0`, 17 Cosign-signed assets + CycloneDX 1.5 SBOM) · Homebrew Tap: <https://github.com/karon-sh/homebrew-tap>
+> - **GitHub Org & Releases**: <https://github.com/karon-sh/karon> (`v1.2.1`, 17 Cosign-signed assets + CycloneDX 1.5 SBOM) · Homebrew Tap: <https://github.com/karon-sh/homebrew-tap> · Public Multi-Cloud Lab: <https://github.com/karon-sh/karon-cloud-lab>
 > - **Public GHCR Packages**: `ghcr.io/karon-sh/karon-server`, `ghcr.io/karon-sh/karon-agent`, `oci://ghcr.io/karon-sh/charts/karon`
-> - **Social & Brand Channels**: YouTube <https://www.youtube.com/@karon-sh> (Public demo: <https://youtu.be/n-Yz0zpFmKU>) · LinkedIn <https://www.linkedin.com/company/karon-sh/> · X <https://x.com/get_karon_sh> · Email: `hello@karon.sh` / `security@karon.sh`
+> - **Social & Brand Channels**: YouTube <https://www.youtube.com/@karon-sh> (Public demo: <https://youtu.be/n-Yz0zpFmKU> · Live 3-Cloud+Mainframe Proof [Unlisted]: <https://youtu.be/EqBP8YD4Zaw>) · LinkedIn <https://www.linkedin.com/company/karon-sh/> · X <https://x.com/get_karon_sh> · Email: `hello@karon.sh` / `security@karon.sh`
 
 > [!tip] How to Use This File in Obsidian
 > - Works out of the box with **Obsidian Checkboxes**, **Obsidian Tasks** (`⏫` High, `🔼` Medium, `🔽` Low), and **Dataview** tag queries (`#founder` vs `#agent`).
@@ -110,3 +110,4 @@ updated: 2026-12-16
 - [x] **`v1.1.0` 3-Wave Red-Team Security Hardening** — Agent LPE elimination, CSRF/SSRF/RBAC/Postgres 16 parity fixes, zero Go/npm CVEs, 14/14 clean-box guide verifications ✅
 - [x] **`v1.2.0` `karon.sh` Launch & `karon-sh` GitHub Org Migration** — Custom domain `https://karon.sh` (GitHub Pages HTTPS + direct `install.sh`/`install.ps1`/`legacy-probe.sh`), `https://demo.karon.sh/` direct console root, Cosign-signed OCI Helm chart (`oci://ghcr.io/karon-sh/charts/karon`), public GHCR images, studio 1080p demo video, and Banana brand kit ✅
 - [x] **UX & Brand Polish (`v1.2.x`)** — Browser Back/Forward URL history (`?tab=...&app=...` shareable deep links), `← karon.sh` header button on `demo.karon.sh`, favicon + `og:image` social metadata, Helm `Chart.yaml` icon, and this Obsidian Dual Backlog ✅
+- [x] **`v1.2.1` Live Multi-Cloud, Mainframe & Polyglot Verification + Field Hardening** — Built & published [`karon-sh/karon-cloud-lab`](https://github.com/karon-sh/karon-cloud-lab) (15 live hosts across AWS, GCP, Managed GKE, Azure, Windows IIS, RHEL 9 SELinux, IBM Z `s390x` COBOL, IBM z/OS 2.4, and 21 real runtimes — zero demo data), caught & shipped 9 real-world fixes (`v1.2.1`, Cosign-signed binaries/images/OCI Helm chart + updated Homebrew tap), and uploaded 1080p live proof walkthrough (<https://youtu.be/EqBP8YD4Zaw>) ✅ 2026-12-17
