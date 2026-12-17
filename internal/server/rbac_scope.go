@@ -108,6 +108,7 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 		appsSet := map[string]bool{}
 		hostsSet := map[string]bool{}
 		bestReach := "local-only"
+		anyLoaded := false
 		teamVEXStatus := ""
 		allSuppressed := true
 		for _, br := range v.BlastRadius {
@@ -115,6 +116,9 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 				keptTargets = append(keptTargets, br)
 				appsSet[br.AppID] = true
 				hostsSet[br.HostID] = true
+				if br.LoadedInMemory {
+					anyLoaded = true
+				}
 				if br.Exposure == "internet-exposed" {
 					bestReach = "internet-exposed"
 				} else if br.Exposure == "network-exposed" && bestReach != "internet-exposed" {
@@ -133,6 +137,7 @@ func FilterVulnerabilitiesForAccess(vulns []VulnerabilitySummary, acc AccessCont
 			v.AffectedApps = len(appsSet)
 			v.AffectedHosts = len(hostsSet)
 			v.Reachability = bestReach
+			v.ConfirmedLoaded = anyLoaded
 			// Recompute VEX visibility strictly from the caller's team targets (never leak another team's VEX).
 			if teamVEXStatus == "" {
 				v.VEXStatus = ""

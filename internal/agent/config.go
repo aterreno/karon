@@ -31,6 +31,8 @@ type Config struct {
 	GCPOnly               bool                   `yaml:"gcp_only,omitempty"`
 	AzureFunctionsTargets []AzureFunctionsTarget `yaml:"azure_functions_targets,omitempty"`
 	AzureOnly             bool                   `yaml:"azure_only,omitempty"`
+	CloudPaaSTargets      []CloudPaaSTarget      `yaml:"cloud_paas_targets,omitempty"`
+	CloudPaaSOnly         bool                   `yaml:"cloud_paas_only,omitempty"`
 }
 
 // TLSConfig configures optional enterprise PKI (custom root CA and mTLS client certificate) for karon-server connections.
@@ -139,6 +141,12 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		for i := range cfg.AzureFunctionsTargets {
 			cfg.AzureFunctionsTargets[i].AccessToken = expandBracedEnv(cfg.AzureFunctionsTargets[i].AccessToken)
+		}
+		for i := range cfg.CloudPaaSTargets {
+			cfg.CloudPaaSTargets[i].AccessKeyID = expandBracedEnv(cfg.CloudPaaSTargets[i].AccessKeyID)
+			cfg.CloudPaaSTargets[i].SecretAccessKey = expandBracedEnv(cfg.CloudPaaSTargets[i].SecretAccessKey)
+			cfg.CloudPaaSTargets[i].SessionToken = expandBracedEnv(cfg.CloudPaaSTargets[i].SessionToken)
+			cfg.CloudPaaSTargets[i].AccessToken = expandBracedEnv(cfg.CloudPaaSTargets[i].AccessToken)
 		}
 	}
 
@@ -275,6 +283,23 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if strings.EqualFold(os.Getenv("KARON_AZURE_ONLY"), "true") || os.Getenv("KARON_AZURE_ONLY") == "1" {
 		cfg.AzureOnly = true
+	}
+	if v := strings.TrimSpace(os.Getenv("KARON_AWS_PAAS_REGIONS")); v != "" {
+		for _, reg := range strings.Split(v, ",") {
+			if reg = strings.TrimSpace(reg); reg != "" {
+				cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "aws", Region: reg, App: cfg.App})
+			}
+		}
+	}
+	if proj := strings.TrimSpace(os.Getenv("KARON_GCP_PAAS_PROJECT")); proj != "" {
+		reg := firstNonEmpty(os.Getenv("KARON_GCP_PAAS_REGION"), "-")
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "gcp", Project: proj, Region: reg, AccessToken: os.Getenv("GCP_ACCESS_TOKEN"), App: cfg.App})
+	}
+	if sub := strings.TrimSpace(os.Getenv("KARON_AZURE_PAAS_SUBSCRIPTION_ID")); sub != "" {
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, CloudPaaSTarget{Provider: "azure", SubscriptionID: sub, AccessToken: os.Getenv("AZURE_ACCESS_TOKEN"), App: cfg.App})
+	}
+	if strings.EqualFold(os.Getenv("KARON_CLOUD_PAAS_ONLY"), "true") || os.Getenv("KARON_CLOUD_PAAS_ONLY") == "1" {
+		cfg.CloudPaaSOnly = true
 	}
 
 	if cfg.Interval <= 0 {

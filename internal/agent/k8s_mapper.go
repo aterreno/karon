@@ -49,11 +49,12 @@ type K8sPodMapper struct {
 	token      string
 	httpClient *http.Client
 
-	mu          sync.RWMutex
-	lastFetch   time.Time
-	byCID       map[string]K8sPodMeta
-	byServiceIP map[string]K8sServiceTarget
-	byPodIP     map[string]string
+	mu            sync.RWMutex
+	lastFetch     time.Time
+	byCID         map[string]K8sPodMeta
+	byServiceIP   map[string]K8sServiceTarget
+	byPodIP       map[string]string
+	serverVersion string
 }
 
 var (
@@ -169,11 +170,13 @@ func (m *K8sPodMapper) Refresh(ctx context.Context) error {
 		return err
 	}
 
-	// Best-effort read-only Service / Endpoints / Ingress topology lookup (gracefully skipped on 403 RBAC).
+	// Best-effort read-only Service / Endpoints / Ingress topology lookup + cluster /version for K8s EOL radar.
 	svcRaw, _ := m.fetchK8sPath(ctx, "/api/v1/services", token)
 	epRaw, _ := m.fetchK8sPath(ctx, "/api/v1/endpoints", token)
 	ingRaw, _ := m.fetchK8sPath(ctx, "/apis/networking.k8s.io/v1/ingresses", token)
+	verRaw, _ := m.fetchK8sPath(ctx, "/version", token)
 	svcIdx, podIPIdx := BuildK8sTopologyIndex(raw, svcRaw, epRaw, ingRaw)
+	k8sVer := ParseK8sVersionJSON(verRaw)
 
 	m.mu.Lock()
 	m.byCID = idx
@@ -183,9 +186,50 @@ func (m *K8sPodMapper) Refresh(ctx context.Context) error {
 	if len(podIPIdx) > 0 {
 		m.byPodIP = podIPIdx
 	}
+	if k8sVer != "" {
+		m.serverVersion = k8sVer
+	}
 	m.lastFetch = time.Now()
 	m.mu.Unlock()
 	return nil
+}
+
+// ServerVersion returns the Kubernetes API server control-plane version (e.g. "1.29.4") discovered from /version.
+func (m *K8sPodMapper) ServerVersion() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.serverVersion
+}
+
+// ParseK8sVersionJSON extracts a clean semver string from Kubernetes API `/version` JSON (`gitVersion`, `major`/`minor`).
+func ParseK8sVersionJSON(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var v struct {
+		GitVersion string `json:"gitVersion"`
+		Major      string `json:"major"`
+		Minor      string `json:"minor"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	if gv := strings.TrimSpace(v.GitVersion); gv != "" {
+		gv = strings.TrimPrefix(gv, "v")
+		// Strip distro suffixes like +k3s1, -gke.1200, -eks-a5565ad
+		if idx := strings.IndexAny(gv, "+-"); idx > 0 {
+			gv = gv[:idx]
+		}
+		return strings.TrimSpace(gv)
+	}
+	if v.Major != "" && v.Minor != "" {
+		minor := strings.TrimRight(strings.TrimSpace(v.Minor), "+")
+		return strings.TrimSpace(v.Major) + "." + minor
+	}
+	return ""
 }
 
 // ResolveTargetIP maps a Kubernetes Service ClusterIP or backing PodIP to a canonical service/app target hostname

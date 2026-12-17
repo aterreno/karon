@@ -178,6 +178,18 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 					signed := *podMeta.ImageSigned
 					info.ImageSigned = &signed
 				}
+				// Tag common K8s cluster add-on workloads for clearer visibility in the Runtime Matrix
+				lowPodApp := strings.ToLower(podMeta.AppName + " " + podMeta.PodName)
+				if info.Framework == "" {
+					switch {
+					case strings.Contains(lowPodApp, "ingress-nginx"):
+						info.Framework = "ingress-nginx"
+					case strings.Contains(lowPodApp, "coredns"):
+						info.Framework = "CoreDNS"
+					case strings.Contains(lowPodApp, "cert-manager"):
+						info.Framework = "cert-manager"
+					}
+				}
 			}
 			// Enrich outbound TCP edges targeting Kubernetes ClusterIPs or backing Pod IPs.
 			for i := range info.OutboundConns {
@@ -220,6 +232,23 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 					results[0].OutboundConns = append(results[0].OutboundConns, oc)
 				}
 			}
+		}
+	}
+
+	// Emit Kubernetes control-plane version entry when running inside a K8s cluster so cluster EOL
+	// surfaces automatically in Karon's Legacy & EOL Radar alongside node workloads.
+	if c.k8sMapper != nil {
+		if k8sVer := c.k8sMapper.ServerVersion(); k8sVer != "" {
+			results = append(results, model.ProcessInfo{
+				PID:            0,
+				Name:           "kube-apiserver",
+				AppName:        "kubernetes-control-plane",
+				Runtime:        "kubernetes",
+				RuntimeVersion: k8sVer,
+				RuntimeDetail:  "Kubernetes Control Plane v" + k8sVer,
+				Framework:      "Kubernetes Control Plane",
+				Exposure:       "network",
+			})
 		}
 	}
 
@@ -318,6 +347,10 @@ func (c *ProcessCrawler) classifyProcess(pid int32, name, exe string, args []str
 		return pi
 	case exeBase == "deno" || baseName == "deno":
 		c.inspectNode(pi, "deno", args)
+		return pi
+
+	// 2b. AI / LLM Inference Servers & Vector Databases (checked before Python so vLLM/LiteLLM/ChromaDB are elevated)
+	case c.classifyAIRuntime(pi, exeBase, baseName, cmdline, args):
 		return pi
 
 	// 3. Python
@@ -1119,6 +1152,12 @@ func InferServiceProtocol(port uint32) string {
 		return "otlp"
 	case 11211:
 		return "memcached"
+	case 11434:
+		return "ollama"
+	case 6333, 6334:
+		return "qdrant"
+	case 19530:
+		return "milvus"
 	case 443, 8443, 9443, 9444:
 		return "https"
 	case 80, 8080, 8081, 8000, 3000, 4000, 5000:

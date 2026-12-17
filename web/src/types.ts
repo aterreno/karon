@@ -114,6 +114,7 @@ export interface ComponentView {
   scanner: string;
   license?: string;
   license_risk?: string;
+  loaded_in_memory?: boolean;
   vuln_count: number;
   max_severity: string;
 }
@@ -166,6 +167,7 @@ export interface VulnImpactTarget {
   hostname: string;
   platform: string;
   exposure?: string;
+  loaded_in_memory?: boolean;
   vex_status?: string;
   package_name: string;
   installed_version: string;
@@ -189,6 +191,7 @@ export interface VulnerabilitySummary {
   epss_score?: number;
   epss_percentile?: number;
   reachability?: string;
+  confirmed_loaded?: boolean;
   vex_status?: string;
   vex_justification?: string;
   vex_expires_at?: string;

@@ -147,6 +147,7 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN IF NOT EXISTS image_signed INTEGER NOT NULL DEFAULT -1`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN IF NOT EXISTS license_id TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN IF NOT EXISTS license_risk TEXT NOT NULL DEFAULT 'unknown'`)
+		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN IF NOT EXISTS loaded_in_memory INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS sbom_sha256 TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS is_kev INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN IF NOT EXISTS epss_score DOUBLE PRECISION NOT NULL DEFAULT 0`)
@@ -163,6 +164,7 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE processes ADD COLUMN image_signed INTEGER NOT NULL DEFAULT -1`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_id TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN license_risk TEXT NOT NULL DEFAULT 'unknown'`)
+		_, _ = s.db.Exec(`ALTER TABLE components ADD COLUMN loaded_in_memory INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE snapshots ADD COLUMN sbom_sha256 TEXT NOT NULL DEFAULT ''`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN is_kev INTEGER NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_score REAL NOT NULL DEFAULT 0`)
@@ -409,10 +411,14 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 		} else if mapped, ok := dirToAppID[srcDir]; ok {
 			aid = mapped
 		}
+		loadedInt := 0
+		if strings.EqualFold(c.GetProperty("karon:loaded_in_memory"), "true") {
+			loadedInt = 1
+		}
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO components (app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, lic, licRisk, nowStr)
+			INSERT INTO components (app_id, host_id, type, group_name, name, version, purl, ecosystem, source_dir, scanner, license_id, license_risk, loaded_in_memory, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, aid, hostID, c.Type, c.Group, c.Name, c.Version, c.PURL, eco, srcDir, scanner, lic, licRisk, loadedInt, nowStr)
 		if err != nil {
 			return "", fmt.Errorf("insert component: %w", err)
 		}
@@ -653,10 +659,11 @@ type ComponentView struct {
 	Ecosystem   string `json:"ecosystem"`
 	SourceDir   string `json:"source_dir"`
 	Scanner     string `json:"scanner"`
-	License     string `json:"license,omitempty"`
-	LicenseRisk string `json:"license_risk,omitempty"`
-	VulnCount   int    `json:"vuln_count"`
-	MaxSeverity string `json:"max_severity"`
+	License        string `json:"license,omitempty"`
+	LicenseRisk    string `json:"license_risk,omitempty"`
+	LoadedInMemory bool   `json:"loaded_in_memory,omitempty"`
+	VulnCount      int    `json:"vuln_count"`
+	MaxSeverity    string `json:"max_severity"`
 }
 
 type HostSummary struct {
@@ -712,6 +719,7 @@ type VulnerabilitySummary struct {
 	EPSSScore      float64            `json:"epss_score"`
 	EPSSPercentile float64            `json:"epss_percentile"`
 	Reachability     string             `json:"reachability"` // internet-exposed, network-exposed, local-only
+	ConfirmedLoaded  bool               `json:"confirmed_loaded,omitempty"`
 	VEXStatus        string             `json:"vex_status,omitempty"`
 	VEXJustification string             `json:"vex_justification,omitempty"`
 	VEXExpiresAt     string             `json:"vex_expires_at,omitempty"`
@@ -730,6 +738,7 @@ type VulnImpactTarget struct {
 	Hostname         string `json:"hostname"`
 	Platform         string `json:"platform"`
 	Exposure         string `json:"exposure"`
+	LoadedInMemory   bool   `json:"loaded_in_memory,omitempty"`
 	VEXStatus        string `json:"vex_status,omitempty"`
 	PackageName      string `json:"package_name"`
 	InstalledVersion string `json:"installed_version"`
@@ -1595,7 +1604,7 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 	q := `
 		SELECT c.id, c.app_id, a.name, a.environment, c.host_id, h.hostname,
 		       c.type, c.name, c.version, c.purl, c.ecosystem, c.source_dir, c.scanner,
-		       c.license_id, c.license_risk,
+		       c.license_id, c.license_risk, c.loaded_in_memory,
 		       (SELECT COUNT(*) FROM component_vulnerabilities cv WHERE cv.purl = c.purl AND c.purl != '') AS vuln_count,
 		       COALESCE((SELECT v.severity FROM component_vulnerabilities cv
 		                 JOIN vulnerabilities v ON cv.vuln_id = v.id
@@ -1633,12 +1642,14 @@ func (s *Store) ListComponentsPaged(ctx context.Context, search, ecosystem, appI
 	comps := []ComponentView{}
 	for rows.Next() {
 		var cv ComponentView
+		var loadedInt int
 		if err := rows.Scan(&cv.ID, &cv.AppID, &cv.AppName, &cv.Environment, &cv.HostID, &cv.Hostname,
 			&cv.Type, &cv.Name, &cv.Version, &cv.PURL, &cv.Ecosystem, &cv.SourceDir, &cv.Scanner,
-			&cv.License, &cv.LicenseRisk,
+			&cv.License, &cv.LicenseRisk, &loadedInt,
 			&cv.VulnCount, &cv.MaxSeverity); err != nil {
 			return nil, err
 		}
+		cv.LoadedInMemory = loadedInt != 0
 		comps = append(comps, cv)
 	}
 	return comps, nil
@@ -1669,7 +1680,7 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		SELECT v.id, v.aliases_json, v.severity, v.cvss_score, v.summary, v.details,
 		       v.references_json, v.published_at, v.source, v.is_kev, v.epss_score, v.epss_percentile,
 		       c.app_id, a.name, a.environment, a.team, a.tags_json, c.host_id, h.hostname, h.platform,
-		       c.name, c.version, cv.fixed_version, c.ecosystem, c.source_dir, c.purl
+		       c.name, c.version, cv.fixed_version, c.ecosystem, c.source_dir, c.purl, c.loaded_in_memory
 		FROM vulnerabilities v
 		JOIN component_vulnerabilities cv ON v.id = cv.vuln_id
 		JOIN components c ON c.purl = cv.purl AND c.purl != ''
@@ -1683,6 +1694,8 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 			q += ` AND v.is_kev = 1`
 		} else if strings.EqualFold(severityFilter, "EXPLOITABLE") {
 			q += ` AND (v.is_kev = 1 OR v.epss_score >= 0.10)`
+		} else if strings.EqualFold(severityFilter, "LOADED") {
+			q += ` AND c.loaded_in_memory = 1`
 		} else {
 			q += ` AND UPPER(v.severity) = UPPER(?)`
 			args = append(args, severityFilter)
@@ -1717,15 +1730,16 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 	for rows.Next() {
 		var (
 			id, aliasesRaw, sev, summary, details, refsRaw, pubAt, src, tagsRaw string
-			isKEVInt                                                            int
+			isKEVInt, loadedInt                                                 int
 			score, epssScore, epssPct                                           float64
 			t                                                                   VulnImpactTarget
 		)
 		if err := rows.Scan(&id, &aliasesRaw, &sev, &score, &summary, &details, &refsRaw, &pubAt, &src, &isKEVInt, &epssScore, &epssPct,
 			&t.AppID, &t.AppName, &t.Environment, &t.Team, &tagsRaw, &t.HostID, &t.Hostname, &t.Platform,
-			&t.PackageName, &t.InstalledVersion, &t.FixedVersion, &t.Ecosystem, &t.SourceDir, &t.PURL); err != nil {
+			&t.PackageName, &t.InstalledVersion, &t.FixedVersion, &t.Ecosystem, &t.SourceDir, &t.PURL, &loadedInt); err != nil {
 			return nil, err
 		}
+		t.LoadedInMemory = loadedInt != 0
 
 		// Determine exposure for this target (internet-facing tag or public bind -> internet-exposed)
 		exp := exposureMap[t.AppID+"|"+t.HostID]
@@ -1782,6 +1796,9 @@ func (s *Store) ListVulnerabilities(ctx context.Context, severityFilter, search,
 		}
 		if exposureTierRank(t.Exposure) > exposureTierRank(g.v.Reachability) {
 			g.v.Reachability = t.Exposure
+		}
+		if t.LoadedInMemory {
+			g.v.ConfirmedLoaded = true
 		}
 		g.apps[t.AppID] = true
 		g.hosts[t.HostID] = true

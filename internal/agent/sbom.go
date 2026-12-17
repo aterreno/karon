@@ -259,6 +259,16 @@ func (s *SBOMCollector) Collect(host model.HostInfo, procs []model.ProcessInfo) 
 		}
 	}
 
+	// 5. Append CycloneDX 1.5 ML-BOM components for live AI/LLM inference servers & served model weights
+	for _, c := range ExtractMLBOMComponents(procs) {
+		addComp(c)
+	}
+
+	// 6. Stamp in-memory loaded reachability (karon:loaded_in_memory=true) from passive Linux /proc/<pid>/maps & /proc/<pid>/fd
+	if loaded := CollectLoadedArtifactsForPIDs(procs); len(loaded) > 0 {
+		MarkLoadedSBOMComponents(bom.Components, loaded)
+	}
+
 	info := model.ScannerInfo{
 		SyftAvailable: s.syftAvailable,
 		SyftVersion:   s.syftVersion,

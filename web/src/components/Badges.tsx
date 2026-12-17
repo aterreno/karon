@@ -89,6 +89,21 @@ export function RuntimeBadge({ label }: { label: string }) {
   )
     cls = 'bg-purple-500/15 text-purple-300 border-purple-500/30';
   else if (
+    lower.startsWith('ollama') ||
+    lower.startsWith('vllm') ||
+    lower.startsWith('triton') ||
+    lower.startsWith('tgi') ||
+    lower.startsWith('llama-cpp') ||
+    lower.startsWith('litellm') ||
+    lower.startsWith('qdrant') ||
+    lower.startsWith('milvus') ||
+    lower.startsWith('weaviate') ||
+    lower.startsWith('chromadb')
+  )
+    cls = 'bg-lime-500/15 text-lime-300 border-lime-500/35';
+  else if (lower.startsWith('kubernetes'))
+    cls = 'bg-blue-500/15 text-blue-200 border-blue-400/40';
+  else if (
     lower.startsWith('cics') ||
     lower.startsWith('cobol') ||
     lower.startsWith('db2') ||

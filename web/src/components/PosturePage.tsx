@@ -21,6 +21,8 @@ const CHECK_LABELS: Record<string, string> = {
   'kafka-plaintext': 'Kafka Plaintext Listener (:9092)',
   'search-unauthenticated': 'Unauthenticated Search Cluster',
   'infra-control-exposed': 'Exposed Infra Control Plane',
+  'shadow-ai-exposed': 'Shadow AI / Unauth LLM Endpoint',
+  'unsafe-ml-pickle': 'Unsafe Pickle ML Weights',
 };
 
 export function PosturePage({ onSelectApp }: Props) {

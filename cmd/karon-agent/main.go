@@ -50,6 +50,10 @@ func main() {
 		gcpOnly         = flag.Bool("gcp-only", false, "Only poll configured GCP serverless targets (skip local host crawl)")
 		azureSub        = flag.String("azure-subscription", "", "Optional Azure Subscription ID to poll Azure Functions & App Service agentlessly")
 		azureOnly       = flag.Bool("azure-only", false, "Only poll configured Azure Functions targets (skip local host crawl)")
+		awsPaasRegion   = flag.String("aws-paas", "", "Optional AWS region to poll managed RDS/Aurora, MSK Kafka, ElastiCache, and EKS versions agentlessly")
+		gcpPaasProject  = flag.String("gcp-paas", "", "Optional GCP project ID to poll Cloud SQL, Memorystore, and GKE versions agentlessly")
+		azurePaasSub    = flag.String("azure-paas", "", "Optional Azure Subscription ID to poll Managed PostgreSQL, Redis Cache, and AKS versions agentlessly")
+		cloudPaasOnly   = flag.Bool("cloud-paas-only", false, "Only poll configured managed cloud PaaS targets (skip local host crawl)")
 		scanImage       = flag.String("scan-image", os.Getenv("KARON_SCAN_IMAGE"), "Pre-deploy CI mode: scan a container image or dir:<path> and evaluate against Karon Runtime Policies")
 		policyFailOn    = flag.String("policy-fail-on", "high", "Severity threshold for --scan-image CI gate (critical, high, medium, low)")
 		netConntrack    = flag.Bool("net-conntrack", false, "Opt-in read-only Linux conntrack (/proc/net/nf_conntrack) capture for short-lived outbound TCP flows")
@@ -108,6 +112,9 @@ func main() {
 		for i := range cfg.AzureFunctionsTargets {
 			applyMeta(&cfg.AzureFunctionsTargets[i].App)
 		}
+		for i := range cfg.CloudPaaSTargets {
+			applyMeta(&cfg.CloudPaaSTargets[i].App)
+		}
 	}
 	if *interval > 0 {
 		cfg.Interval = *interval
@@ -165,6 +172,18 @@ func main() {
 	}
 	if *azureOnly {
 		cfg.AzureOnly = true
+	}
+	if *awsPaasRegion != "" {
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "aws", Region: *awsPaasRegion, App: cfg.App})
+	}
+	if *gcpPaasProject != "" {
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "gcp", Project: *gcpPaasProject, Region: *gcpRegion, App: cfg.App})
+	}
+	if *azurePaasSub != "" {
+		cfg.CloudPaaSTargets = append(cfg.CloudPaaSTargets, agent.CloudPaaSTarget{Provider: "azure", SubscriptionID: *azurePaasSub, App: cfg.App})
+	}
+	if *cloudPaasOnly {
+		cfg.CloudPaaSOnly = true
 	}
 	if *netConntrack {
 		cfg.Scan.NetConntrack = true
@@ -267,7 +286,7 @@ func main() {
 				}
 			}
 
-			if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly {
+			if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly && !cfg.CloudPaaSOnly {
 				log.Printf("[karon-agent] scanning host=%s app=%s env=%s ...", cfg.AgentID, cfg.App.Name, cfg.App.Environment)
 
 				hostInfo := agent.CollectHostInfo()
@@ -359,6 +378,33 @@ func main() {
 				}
 				log.Printf("[karon-agent] discovered %d Azure Functions/App Services (%dms)",
 					len(snap.Processes), snap.Scanner.DurationMS)
+				submitOrPrint(snap)
+			}
+
+			for _, target := range cfg.CloudPaaSTargets {
+				var (
+					snap *model.Snapshot
+					err  error
+				)
+				switch strings.ToLower(strings.TrimSpace(target.Provider)) {
+				case "aws":
+					log.Printf("[karon-agent] polling AWS managed data services & EKS region=%s ...", target.Region)
+					snap, err = agent.CollectAWSManagedDataServices(ctx, target, agentVersion, nil)
+				case "gcp":
+					log.Printf("[karon-agent] polling GCP Cloud SQL, Memorystore & GKE project=%s ...", target.Project)
+					snap, err = agent.CollectGCPManagedDataServices(ctx, target, agentVersion, nil)
+				case "azure":
+					log.Printf("[karon-agent] polling Azure Managed Data & AKS subscription=%s ...", target.SubscriptionID)
+					snap, err = agent.CollectAzureManagedDataServices(ctx, target, agentVersion, nil)
+				default:
+					continue
+				}
+				if err != nil {
+					log.Printf("[karon-agent] cloud PaaS poll error (%s): %v", target.Provider, err)
+					continue
+				}
+				log.Printf("[karon-agent] discovered %d managed cloud PaaS / K8s control-plane services (%s)",
+					len(snap.Processes), target.Provider)
 				submitOrPrint(snap)
 			}
 

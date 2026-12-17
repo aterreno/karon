@@ -110,12 +110,15 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
 
   const kevCount = vulns.filter((v) => v.is_kev).length;
   const exploitableCount = vulns.filter((v) => v.is_kev || (v.epss_score || 0) >= 0.1).length;
+  const loadedCount = vulns.filter((v) => v.confirmed_loaded).length;
 
   const filtered = vulns.filter((v) => {
     if (sevFilter === 'KEV') {
       if (!v.is_kev) return false;
     } else if (sevFilter === 'EXPLOITABLE') {
       if (!v.is_kev && (v.epss_score || 0) < 0.1) return false;
+    } else if (sevFilter === 'LOADED') {
+      if (!v.confirmed_loaded) return false;
     } else if (sevFilter !== 'ALL' && (v.severity || '').toUpperCase() !== sevFilter) {
       return false;
     }
@@ -175,7 +178,7 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {['ALL', 'EXPLOITABLE', 'KEV', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((sev) => (
+          {['ALL', 'EXPLOITABLE', 'KEV', 'LOADED', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((sev) => (
             <button
               key={sev}
               onClick={() => setSevFilter(sev)}
@@ -183,9 +186,13 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
                 sevFilter === sev
                   ? sev === 'KEV' || sev === 'EXPLOITABLE'
                     ? 'bg-rose-600 text-white'
+                    : sev === 'LOADED'
+                    ? 'bg-emerald-600 text-white'
                     : 'bg-indigo-600 text-white'
                   : sev === 'KEV' || sev === 'EXPLOITABLE'
                   ? 'border border-rose-500/40 bg-rose-950/30 text-rose-300 hover:bg-rose-900/40'
+                  : sev === 'LOADED'
+                  ? 'border border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-900/40'
                   : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
@@ -193,6 +200,8 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
                 ? `CISA KEV (${kevCount})`
                 : sev === 'EXPLOITABLE'
                 ? `Exploitable (${exploitableCount})`
+                : sev === 'LOADED'
+                ? `Loaded in Memory (${loadedCount})`
                 : sev}
             </button>
           ))}
@@ -238,6 +247,11 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
                       {v.is_kev && <KEVBadge />}
                       <EPSSBadge score={v.epss_score} />
                       <ReachabilityBadge reachability={v.reachability} />
+                      {v.confirmed_loaded && (
+                        <span className="inline-flex items-center rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                          CONFIRMED LOADED
+                        </span>
+                      )}
                       <VEXBadge status={v.vex_status} expiresAt={v.vex_expires_at} />
                       <span className="font-mono text-sm font-bold text-white">{v.id}</span>
                       {(v.aliases || []).map((a) => (
@@ -304,7 +318,14 @@ export function VulnerabilitiesPage({ vulns, onSelectApp, canWriteVEX = true, on
                               <td className="px-3 py-2.5 font-mono">
                                 <span className="text-rose-300">{b.package_name}</span>
                                 <span className="text-slate-400">@{b.installed_version}</span>
-                                <div className="text-[10px] text-slate-500">{b.ecosystem}</div>
+                                <div className="mt-0.5 flex items-center gap-1.5">
+                                  <span className="text-[10px] text-slate-500">{b.ecosystem}</span>
+                                  {b.loaded_in_memory && (
+                                    <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-300">
+                                      IN MEMORY
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="px-3 py-2.5 font-mono text-emerald-400">
                                 {b.fixed_version || '—'}

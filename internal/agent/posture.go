@@ -257,6 +257,42 @@ func AuditProcessPosture(host model.HostInfo, procs []model.ProcessInfo) []model
 				ServedDir:   p.ServedDir,
 			})
 		}
+
+		// 13. Shadow AI / unauthenticated LLM inference endpoint exposed beyond loopback
+		if p.Runtime == "ollama" || p.Runtime == "vllm" || p.Runtime == "llama-cpp" || p.Runtime == "triton" || p.Runtime == "tgi" || p.Runtime == "litellm" {
+			aiPort := findMatchingPort(p.ListeningPorts, []uint32{11434, 8000, 8001, 8080, 3000, 4000})
+			aiExp := portSpecificExposure(p.ListeningBindings, aiPort, p.Exposure)
+			if aiPort > 0 && aiExp != "loopback" && aiExp != "none" {
+				add(model.SecurityFinding{
+					CheckID:     "shadow-ai-exposed",
+					Severity:    "HIGH",
+					Title:       fmt.Sprintf("AI/LLM inference endpoint (%s :%d) exposed on %s without gateway auth", firstStr(p.Framework, p.Runtime), aiPort, aiExp),
+					Detail:      fmt.Sprintf("PID %d (%s) exposes AI inference server port %d on %s — unauthenticated callers may exfiltrate weights, run unauthorized inference, or leak prompts.", p.PID, p.Name, aiPort, aiExp),
+					Remediation: "Bind AI inference servers to 127.0.0.1 and front them with an authenticated TLS gateway or service mesh policy.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			}
+		}
+
+		// 14. Unsafe Python pickle model weights (.pkl/.pt/.pth) loaded by live AI/ML workload
+		if isAIRuntime(p.Runtime) || p.Runtime == "python" {
+			if pickleHits := DetectUnsafePickleArtifacts(p); len(pickleHits) > 0 {
+				add(model.SecurityFinding{
+					CheckID:     "unsafe-ml-pickle",
+					Severity:    "HIGH",
+					Title:       fmt.Sprintf("Unsafe pickle ML model artifact (%s) referenced by live workload %s", pickleHits[0], firstStr(p.AppName, p.Name)),
+					Detail:      fmt.Sprintf("PID %d (%s) references Python pickle-serialized model weights (%s) which can execute arbitrary code on deserialization.", p.PID, p.Name, strings.Join(pickleHits, ", ")),
+					Remediation: "Convert model weights to .safetensors or .gguf format and enforce weights_only=True / safe deserialization.",
+					PID:         p.PID,
+					ProcessName: p.Name,
+					AppName:     p.AppName,
+					ServedDir:   p.ServedDir,
+				})
+			}
+		}
 	}
 
 	return findings
