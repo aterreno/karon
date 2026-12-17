@@ -2,6 +2,17 @@
 
 All notable changes to Karon are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] — 2026-12-17
+### Multi-Cloud, Kubernetes & Polyglot Field Hardening (Verified Live Across AWS, GCP/GKE, Azure & IBM Z)
+All 9 fixes in `v1.2.1` were caught and verified against real multi-cloud infrastructure via the open-source OpenTofu testbed [`karon-sh/karon-cloud-lab`](https://github.com/karon-sh/karon-cloud-lab) (15 live hosts, 48 apps, 21 live runtimes, zero seeded demo data):
+- **Fixed Kubernetes multi-pod `WORKDIR /app` SBOM collision** (`internal/agent/sbom.go`, `internal/server/db.go`): Scoped directory deduplication per application and container mount namespace (`/proc/<pid>/root<dir>` checked first on Linux) and stamped `karon:app` on extracted CycloneDX components so multiple pods sharing `/app` on the same K8s node each receive their own SBOMs and CVE attribution.
+- **Fixed Kubernetes DaemonSet display hostname** (`internal/agent/osinfo.go`): Set `HostInfo.Hostname = NODE_NAME` when running as a K8s DaemonSet so the Hosts inventory shows actual Kubernetes node names instead of ephemeral `karon-agent-xxxxx` pod names.
+- **Fixed JVM/Kotlin/Scala `/lib` classpath lockfile discovery** (`internal/agent/sbom.go`): Check parent directory for `pom.xml` and `gradle.lockfile` when `served_dir` resolves to a `/lib`, `/libs`, `/target`, `/build`, or `/dist` subdirectory.
+- **Added native pure-Go AWS ambient credentials for `--aws-lambda-only`** (`internal/agent/aws_lambda.go`): Added zero-SDK EC2 IMDSv2, ECS Task Role, and EKS IRSA (`AssumeRoleWithWebIdentity`) credential resolution alongside static env credentials.
+- **Hardened OSV.dev batch CVE enrichment** (`internal/server/cve.go`): Skip empty/generic PURLs, prioritize application ecosystems (`npm`, `PyPI`, `Maven`, `Go`, `NuGet`, `Cargo`, `Packagist`, `RubyGems`, `Hex`) ahead of OS distro package lists, reduce batch size to 100, and preserve partial matches when a later batch times out.
+- **Added Windows cloud platform DMI detection & NuGet lockfile extraction** (`internal/agent/osinfo.go`, `internal/agent/windows.go`): Query Windows BIOS registry (`HKLM\HARDWARE\DESCRIPTION\System\BIOS`) so Windows EC2/GCE/Azure VMs report `aws`/`gcp`/`azure` instead of `bare-metal`, and extract `pkg:nuget/...` dependencies from `packages.lock.json`.
+- **Published dual GHCR tags & cleaner Helm agent-only notes** (`.github/workflows/docker.yml`, `deploy/helm/karon/templates/NOTES.txt`): Publish both `:vX.Y.Z` and `:X.Y.Z` tags on GHCR, and display the target central `agent.serverUrl` when `server.enabled=false`.
+
 ## [1.2.0] — 2026-12-16
 ### Brand, Organization & Zero-Friction Distribution (`karon.sh`)
 - Migrated repository, Go module (`github.com/karon-sh/karon`), GHCR container registry (`ghcr.io/karon-sh/*`), and Sigstore Cosign identities to the dedicated **`karon-sh`** GitHub organization.

@@ -39,9 +39,10 @@
 - **Homepage, Docs & Direct Installers (`karon.sh`)**: [https://karon.sh](https://karon.sh) · `curl -fsSL https://karon.sh/install.sh | sudo sh`
 - **Interactive Live Landscape Console**: [https://demo.karon.sh](https://demo.karon.sh)
 - **Zero-Clone OCI Helm Chart**: `helm upgrade --install karon oci://ghcr.io/karon-sh/charts/karon -n karon-system --create-namespace`
+- **Reproducible Multi-Cloud & Mainframe Verification Lab**: [github.com/karon-sh/karon-cloud-lab](https://github.com/karon-sh/karon-cloud-lab) *(OpenTofu testbed: AWS, GCP/GKE, Azure, Windows IIS, RHEL 9 SELinux, IBM Z `s390x`/z/OS, and 21 live runtimes — zero demo data)*
 - **Executive, InfoSec & Contributing Docs**: [Executive Brief (CISO/CIO/CTO)](./docs/EXECUTIVE_BRIEF.md) · [Security Policy & Threat Model](./SECURITY.md) · [3rd-Party Integrations](./docs/INTEGRATIONS.md) · [Contributing & DCO](./CONTRIBUTING.md) · [Changelog](./CHANGELOG.md)
 
-**Karon (`v1.2.0`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago — across **Kubernetes (zero-config pod attribution), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **End-of-Life (EOL)** intelligence.
+**Karon (`v1.2.1`)** is a lightweight, open-source runtime discovery daemon (`karon-agent`), central HA inventory & CVE server (`karon-server`), and React web console that maps **what is actually running in production** — including software deployed years ago — across **Kubernetes (zero-config pod attribution), Docker, VMware vCenter/ESXi, AWS/GCP/Azure serverless, Windows Server (IIS/.NET Service), Linux VMs & bare metal, IBM AIX, and IBM Z mainframes (`s390x` & agentless z/OSMF/Zowe)**, joined automatically with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **End-of-Life (EOL)** intelligence.
 
 ---
 
