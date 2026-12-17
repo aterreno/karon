@@ -11,12 +11,13 @@ const TARGETS = [
   { id: 'windows', label: 'Windows Server / IIS' },
   { id: 'k8s', label: 'Kubernetes (Helm / DaemonSet)' },
   { id: 'docker', label: 'Docker' },
-  { id: 'aws', label: 'AWS Lambda' },
-  { id: 'gcp', label: 'GCP Functions / Cloud Run' },
-  { id: 'azure', label: 'Azure Functions' },
+  { id: 'aws', label: 'AWS Lambda & PaaS' },
+  { id: 'gcp', label: 'GCP Serverless & PaaS' },
+  { id: 'azure', label: 'Azure Functions & PaaS' },
   { id: 'vcenter', label: 'VMware vCenter / ESXi' },
   { id: 'aix', label: 'IBM AIX 7.2 / 7.3' },
   { id: 'mainframe', label: 'IBM Z / z/OS & COBOL' },
+  { id: 'enroll', label: '1-Click mTLS Enroll' },
 ];
 
 export function OnboardModal({ open, onClose }: Props) {
@@ -62,11 +63,13 @@ export function OnboardModal({ open, onClose }: Props) {
       case 'docker':
         return `docker run --rm --pid=host \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_APP_NAME="${cleanApp}" \\\n  -e KARON_ENV="${cleanEnv}" \\\n  -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/karon-sh/karon-agent:latest --once${dryFlag}`;
       case 'aws':
-        return `docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\\n  -e KARON_AWS_LAMBDA_ONLY="true" \\\n  -e KARON_APP_NAME="${cleanApp}" -e KARON_ENV="${cleanEnv}" -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/karon-sh/karon-agent:latest --once${dryFlag}`;
+        return `# AWS Lambda + Managed PaaS (RDS/Aurora, MSK Kafka, ElastiCache & EKS EOL):\ndocker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\\n  -e KARON_SERVER_URL="${cleanServer}" \\\n  -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\\n  -e KARON_AWS_PAAS_REGIONS="eu-west-2" \\\n  -e KARON_AWS_LAMBDA_ONLY="true" \\\n  -e KARON_APP_NAME="${cleanApp}" -e KARON_ENV="${cleanEnv}" -e KARON_TEAM="${cleanTeam}" \\\n  ghcr.io/karon-sh/karon-agent:latest --once${dryFlag}`;
       case 'gcp':
-        return `karon-agent --gcp-only --gcp-project="my-gcp-project" --gcp-region="europe-west2" \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
+        return `# GCP Cloud Functions, Cloud Run + Cloud SQL, Memorystore & GKE EOL:\nkaron-agent --gcp-only --gcp-project="my-gcp-project" --gcp-region="europe-west2" --gcp-paas="my-gcp-project" \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
       case 'azure':
-        return `karon-agent --azure-only --azure-subscription="00001111-2222-3333-4444-555566667777" \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
+        return `# Azure Functions, App Service + Managed PostgreSQL, Redis & AKS EOL:\nkaron-agent --azure-only --azure-subscription="00001111-2222-3333-4444-555566667777" \\\n  --azure-paas="00001111-2222-3333-4444-555566667777" \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
+      case 'enroll':
+        return `# 1-Click Bootstrap mTLS Enrollment (mint token in Integrations -> 1-Click Agent mTLS Enrollment):\nkaron-agent --server="${cleanServer}" \\\n  --enroll-token="krn_enroll_REPLACE_ME" \\\n  --enroll-dir="/var/lib/karon/pki" \\\n  --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}"`;
       case 'vcenter':
         return `karon-agent --vcenter-only --vcenter-url="https://vcenter.corp.internal" \\\n  --vcenter-user="karon-ro@vsphere.local" --vcenter-password="..." --vcenter-insecure \\\n  --server="${cleanServer}" --app="${cleanApp}" --env="${cleanEnv}" --team="${cleanTeam}" --once${dryFlag}`;
       case 'aix':

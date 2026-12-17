@@ -26,6 +26,7 @@ docker pull ghcr.io/karon-sh/karon-agent:latest
 | **ECS Fargate / EKS Fargate** | Sidecar container | Sample: [`deploy/cloud/aws-ecs-fargate-sidecar.json`](../deploy/cloud/aws-ecs-fargate-sidecar.json) (`pidMode: task`). |
 | **Amazon EC2** | Static Linux binary (`systemd` / `cron`) | Roll out via AWS Systems Manager (SSM Run Command), `scripts/install-agent.sh`, or `deploy/ansible/karon-agent.yml`. |
 | **AWS Lambda** *(Serverless)* | **Agentless API Collector** *(built-in)* | Sample: [`deploy/cloud/aws-lambda-cronjob.yaml`](../deploy/cloud/aws-lambda-cronjob.yaml) — polls `lambda:ListFunctions` read-only across regions, catching EOL runtimes (`nodejs18.x`, `python3.8`, `dotnet6`), Layers, and `LastModified` age. |
+| **AWS RDS / Aurora · MSK · ElastiCache · EKS** *(Managed PaaS)* | **Agentless SigV4 Collector** (`--aws-paas`) | `karon-agent --cloud-paas-only --aws-paas=eu-west-2 --once` — captures Postgres/MySQL/Kafka/Redis/Valkey/EKS engine versions, EOL status, public RDS exposure, and MSK plaintext listeners. |
 
 ### Running the Built-In AWS Lambda Collector
 
@@ -57,6 +58,7 @@ karon-agent --aws-lambda-only --aws-region=eu-west-2 \
 | **GKE Autopilot** | Sidecar (`shareProcessNamespace: true`) | Add `ghcr.io/karon-sh/karon-agent:latest` sidecar to workload Pods. |
 | **Compute Engine (GCE)** | Static binary (`systemd` / `cron`) | Install via GCE startup-script, OS Config VM Manager, or `deploy/ansible/karon-agent.yml`. |
 | **Cloud Functions (v2) & Cloud Run** *(Serverless)* | **Agentless API Collector** *(built-in)* or sidecar | Sample: [`deploy/cloud/gcp-serverless-cronjob.yaml`](../deploy/cloud/gcp-serverless-cronjob.yaml) — automatically authenticates via GKE Workload Identity / GCE metadata server or `GCP_ACCESS_TOKEN`. |
+| **Cloud SQL · Memorystore · GKE Control Plane** *(Managed PaaS)* | **Agentless REST Collector** (`--gcp-paas`) | `karon-agent --cloud-paas-only --gcp-paas=my-gcp-prod --gcp-region=europe-west2 --once` — discovers Postgres/MySQL/Redis & GKE master versions for Karon's EOL Radar. |
 
 ### Running the Built-In GCP Serverless Collector
 
@@ -87,6 +89,7 @@ docker run --rm \
 | **Azure VMs / VMSS** | Static binary (`systemd` / `cron`) | Deploy via Azure Custom Script Extension (`scripts/install-agent.sh`), cloud-init, or Ansible. |
 | **Azure Container Apps** | Sidecar container | Sidecar snippet included in [`deploy/cloud/azure-functions-cronjob.yaml`](../deploy/cloud/azure-functions-cronjob.yaml). |
 | **Azure Functions & App Service** *(Serverless)* | **Agentless ARM API Collector** *(built-in)* | Sample: [`deploy/cloud/azure-functions-cronjob.yaml`](../deploy/cloud/azure-functions-cronjob.yaml) — polls `Microsoft.Web/sites` using AKS Managed Identity IMDS (`169.254.169.254`) or `AZURE_ACCESS_TOKEN`, catching EOL `DOTNET-ISOLATED|6.0`, `NODE|18-lts`, `PYTHON|3.9`. |
+| **Azure PostgreSQL · Cache for Redis · AKS** *(Managed PaaS)* | **Agentless ARM Collector** (`--azure-paas`) | `karon-agent --cloud-paas-only --azure-paas=<subscription-id> --once` — discovers managed database, cache, and AKS Kubernetes versions automatically. |
 
 ### Running the Built-In Azure Functions Collector
 

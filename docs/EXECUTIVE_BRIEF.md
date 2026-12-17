@@ -12,10 +12,10 @@ Most enterprises know what is in Git, and have partial visibility into cloud VMs
 ## What Karon Delivers (Open-Source · Apache-2.0 · Zero Vendor Lock-In)
 Karon is a single, self-hosted **zero-CGO Go platform** (`karon-agent` + `karon-server` + React console) that provides continuous **ground-truth runtime, SBOM, EOL, and vulnerability intelligence** across your entire estate:
 
-- **Full-Estate Coverage in One Atlas**: Kubernetes (zero-config DaemonSet pod auto-attribution), Docker, Linux VMs/bare metal (RHEL, Rocky, SLES, Debian, Ubuntu, Alpine), Windows Server (IIS/.NET native Windows Service), VMware vCenter/ESXi (agentless), AWS/GCP/Azure Serverless (agentless), IBM AIX (`ppc64`), IBM Z Linux (`s390x` compiled COBOL), IBM z/OS (agentless z/OSMF/Zowe), and ultra-legacy POSIX hosts (Kernel 2.6 / AIX 7.1).
-- **Signal Over Noise (Top 1% Exploitable Risk)**: Joins live CycloneDX 1.5 SBOMs with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, and **live TCP exposure + Attack-Path graphs** so security and engineering fix actively exploited internet/lateral paths first.
-- **Compliance & Governance Built In**: Continuous technical control packs with tamper-evident SHA-256 digests for **EU DORA**, **PCI-DSS 4.0**, **ISO 27001:2022**, and **EU NIS2**; OpenVEX v0.2.0 time-boxed risk waivers; SPDX copyleft (`AGPL`/`BSL`) license governance; and SHA-256 hash-chained SIEM audit logs.
-- **Fits Your Existing Stack**: Native integrations for **Slack / MS Teams**, **ServiceNow** (idempotent CMDB CI + P0 Incident upsert), **DX (`getdx.com`)**, **Backstage**, **Mend Renovate** (org-wide live preset), **Claude Code & GitHub Copilot** (built-in read-only MCP server), **Prometheus / Grafana**, **OpenTelemetry (OTLP)**, and **Enterprise OIDC SSO** (Google Workspace, Microsoft Entra ID, Okta, Keycloak).
+- **Full-Estate Coverage in One Atlas**: Kubernetes (zero-config DaemonSet pod attribution + `/version` control-plane EOL), Docker, Linux VMs/bare metal, backend brokers & datastores (**Kafka, RabbitMQ, Elasticsearch/OpenSearch, Valkey, NATS, ClickHouse, Cassandra, etcd, Vault, Consul, Traefik, Kong, Keycloak, Jenkins, Spark/Flink, Prometheus/Grafana** with 30 backend EOL lifecycles), **AI/LLM & Shadow AI** (**Ollama, vLLM, Triton, TGI, llama.cpp, Qdrant/Milvus/Weaviate** + CycloneDX 1.5 ML-BOM), **Managed Cloud Serverless & PaaS** (AWS Lambda/RDS/MSK/ElastiCache/EKS, GCP Cloud Run/SQL/Memorystore/GKE, Azure Functions/Postgres/Redis/AKS), Windows Server (IIS/.NET Service), VMware vCenter/ESXi (agentless), IBM AIX (`ppc64`), IBM Z Linux (`s390x` compiled COBOL), IBM z/OS (agentless z/OSMF/Zowe), and ultra-legacy POSIX hosts (Kernel 2.6 / AIX 7.1).
+- **Signal Over Noise (Top 1% Exploitable Risk & Top-3 Fixes)**: Joins live CycloneDX 1.5 SBOMs & ML-BOMs with **OSV.dev**, **Anchore Grype**, **CISA KEV**, **FIRST.org EPSS**, passive **in-memory loaded reachability** (`/proc/<pid>/maps` + `/proc/<pid>/fd` → `CONFIRMED LOADED`), **live TCP/conntrack Attack-Path graphs**, **SBOM Drift Diff**, and the **"Top-3 Fixes" Blast-Radius Impact Simulator** so security and engineering eliminate actively exploited paths first.
+- **Compliance & Governance Built In**: Continuous technical control packs with tamper-evident SHA-256 digests for **EU DORA**, **PCI-DSS 4.0**, **ISO 27001:2022**, and **EU NIS2**; 14 passive hardening checks (including mutable `:latest` tags, Kafka plaintext, Shadow AI, unsafe `.pkl` weights); OpenVEX v0.2.0 time-boxed waivers; SPDX copyleft (`AGPL`/`BSL`) license governance; and SHA-256 hash-chained SIEM audit logs.
+- **Fits Your Existing Stack**: Native integrations for **Slack**, **Microsoft Teams Adaptive Cards**, **Jira Remediation Epics**, **PagerDuty KEV Escalation**, **Bidirectional ServiceNow CMDB & Auto-Closing Incidents**, **DX (`getdx.com`)**, **Backstage**, **Mend Renovate** (org-wide live preset), **Claude Code & GitHub Copilot** (built-in read-only MCP server), **Prometheus / Grafana**, **OpenTelemetry (OTLP)**, **OIDC SSO + SCIM 2.0**, **1-Click Agent mTLS Enrollment**, **Multi-Enclave Hub-and-Spoke Federation**, and **PostgreSQL 16 Row-Level Security (RLS)**.
 
 ---
 
@@ -32,11 +32,11 @@ Karon is a single, self-hosted **zero-CGO Go platform** (`karon-agent` + `karon-
 
 ## Measured Scale & Operational Safety
 
-Benchmarked on `v1.2.0` (`internal/server/scale_bench_test.go`, `internal/agent/v101_coverage_test.go`):
+Benchmarked on `v2.0.0` (`make bench-budget`, `internal/server/scale_bench_test.go`):
 - **2,500 hosts / 25,000 live SBOM components**:
   - `ListApps`: **37 ms** · `GlobalSearch ("log4j")`: **44 ms** · `Overview`: **70 ms**
   - Snapshot Ingestion: **1.14 ms/op** (~875 snapshots/sec) · Org Renovate Preset: **0.67 ms/op**
-- **Agent Footprint**: Single-core capped (`GOMAXPROCS=1`), strictly read-only, on-host secret redaction before JSON leaves the host, ~18 KB/op classification overhead, bounded disk spool resilience during server restarts.
+- **Agent Footprint**: Single-core capped (`GOMAXPROCS=1`), strictly read-only, on-host secret redaction before JSON leaves the host, **`0.00 MB` retained heap delta / `21 ms`** across a 500-process sweep (CI-gated), bounded disk spool resilience during server restarts.
 - **Enterprise Security**: Non-root server container (`UID 10001`), strict X.509 mTLS agent auth with automated cert-expiry radar, PostgreSQL multi-replica HA advisory locks, CSRF + rate limiting, Cosign-signed releases & CycloneDX SBOM, `0` npm vulnerabilities & continuous `govulncheck`.
 
 ---

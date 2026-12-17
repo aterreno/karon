@@ -517,9 +517,9 @@ irm https://karon.sh/install.ps1 | iex`,
       title: 'Built-In Agentless Cloud Collectors',
       headers: ['Cloud', 'Collector Flag', 'Minimum Read-Only Permission', 'What Karon Extracts'],
       rows: [
-        ['AWS Lambda', '--aws-lambda-only', 'lambda:ListFunctions', 'Runtime (nodejs18.x, python3.9, java11), Architecture, Layers, Memory, LastModified age.'],
-        ['Google Cloud', '--gcp-only', 'roles/cloudfunctions.viewer + roles/run.viewer', 'Cloud Functions v2 runtimes & Cloud Run images, regions, update timestamps.'],
-        ['Microsoft Azure', '--azure-only', 'Reader (Microsoft.Web/sites)', 'Azure Functions & App Service linuxFxVersion / netFrameworkVersion, region, last modified.'],
+        ['AWS Lambda & PaaS', '--aws-lambda-only / --aws-paas', 'lambda:ListFunctions, rds:DescribeDBInstances, kafka:ListClusters, elasticache:DescribeCacheClusters, eks:ListClusters', 'Lambda runtimes & age + RDS/Aurora, MSK Kafka, ElastiCache & EKS versions, public exposure, plaintext MSK.'],
+        ['Google Cloud & PaaS', '--gcp-only / --gcp-paas', 'roles/cloudfunctions.viewer, run.viewer, cloudsql.viewer, redis.viewer, container.viewer', 'Cloud Functions v2, Cloud Run, Cloud SQL (Postgres/MySQL), Memorystore Redis & GKE control-plane EOL.'],
+        ['Microsoft Azure & PaaS', '--azure-only / --azure-paas', 'Reader (Web, PostgreSQL, Cache/redis, AKS)', 'Azure Functions, App Service, Managed PostgreSQL, Cache for Redis & AKS Kubernetes control-plane EOL.'],
       ],
     },
     sections: [
@@ -586,10 +586,33 @@ docker run --rm \\
           },
         ],
       },
+      {
+        id: 'managed-cloud-paas',
+        title: '4. Agentless Managed Cloud PaaS (RDS · MSK · Cloud SQL · Redis · EKS/GKE/AKS)',
+        summary:
+          'Discover managed data services and Kubernetes control-plane versions across AWS, GCP, and Azure with zero agents installed — feeding directly into Karon’s 30-product Backend EOL Radar and public-exposure checks.',
+        codeBlocks: [
+          {
+            label: 'Poll AWS RDS/MSK/ElastiCache/EKS, GCP Cloud SQL/GKE & Azure Postgres/AKS',
+            language: 'bash',
+            code: `# 1. AWS Managed Data Services & EKS (SigV4 via IAM role / IRSA / IMDSv2):
+karon-agent --cloud-paas-only --aws-paas="eu-west-2" \\
+  --server="https://karon.internal:8080" --app="aws-prod-paas" --env="prod" --once
+
+# 2. GCP Cloud SQL, Memorystore for Redis & GKE (Workload Identity / GCP_ACCESS_TOKEN):
+karon-agent --cloud-paas-only --gcp-paas="my-gcp-prod" --gcp-region="europe-west2" \\
+  --server="https://karon.internal:8080" --app="gcp-prod-paas" --env="prod" --once
+
+# 3. Azure Managed PostgreSQL, Cache for Redis & AKS (Managed Identity / AZURE_ACCESS_TOKEN):
+karon-agent --cloud-paas-only --azure-paas="00001111-2222-3333-4444-555566667777" \\
+  --server="https://karon.internal:8080" --app="azure-prod-paas" --env="prod" --once`,
+          },
+        ],
+      },
     ],
     verifyChecklist: [
-      'Filter Hosts & OS by aws-lambda, gcp-serverless, or azure-functions to confirm discovered serverless inventory.',
-      'Check Legacy & EOL Radar for functions still running deprecated runtimes (e.g. nodejs18.x, dotnet6, python3.8).',
+      'Filter Hosts & OS by aws-lambda, aws-paas, gcp-serverless, gcp-paas, azure-functions, or azure-paas to confirm agentless inventory.',
+      'Check Legacy & EOL Radar for deprecated serverless runtimes, outdated Postgres/Redis/Kafka engines, and nearing-EOL EKS/GKE/AKS clusters.',
     ],
     demoTab: 'hosts',
   },
@@ -1128,9 +1151,14 @@ curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
         ['KARON_AUDIT_LOG', '(in-memory)', 'Append-only SHA-256 hash-chained JSONL SIEM audit file (0600) + GET /api/v1/audit?format=jsonl.'],
         ['KARON_OIDC_ISSUER / CLIENT_ID / SECRET', '(demo mode)', 'Provider-agnostic OpenID Connect SSO (Entra ID, Okta, Keycloak, Auth0, Google). Legacy KARON_GOOGLE_* flags also supported.'],
         ['KARON_OIDC_ALLOWED_DOMAINS', '(any)', 'Comma-separated corporate email domain allow-list (e.g. example.org).'],
-        ['KARON_WEBHOOK_URL / KARON_DIGEST_INTERVAL', '(none)', 'Slack / JSON webhook real-time CRITICAL/KEV alerts + scheduled weekly Slack Block Kit executive digests (e.g. 168h).'],
-        ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD', '(preview)', 'Optional live ServiceNow Table API credentials for idempotent cmdb_ci_appl & P0 security incident sync.'],
-        ['KARON_DX_API_TOKEN / KARON_DX_API_URL', '(preview)', 'Optional native DX (getdx.com) catalog push via POST /api/v1/integrations/dx/sync.'],
+        ['KARON_WEBHOOK_URL / KARON_DIGEST_INTERVAL / KARON_ALERT_COOLDOWN', '(none / 6h)', 'Real-time KEV, Shadow IT, TLS (<=14d) & mTLS (<=30d) drift alerts with deduplication cooldowns + weekly Block Kit digests.'],
+        ['KARON_TEAMS_WEBHOOK_URL / KARON_JIRA_* / KARON_PAGERDUTY_ROUTING_KEY', '(preview)', 'Microsoft Teams Adaptive Cards 1.4, idempotent Jira remediation epics (with AI fix prompts), and PagerDuty Events API v2 KEV escalation.'],
+        ['KARON_SERVICENOW_INSTANCE / USER / PASSWORD / _SYNC_INTERVAL', '(preview)', 'Bidirectional ServiceNow CMDB ownership pull, idempotent cmdb_ci_appl & incident sync, and cleared-CVE auto-close (HA advisory-locked).'],
+        ['KARON_DX_API_TOKEN / KARON_DX_API_URL / _SYNC_INTERVAL', '(preview)', 'Native DX (getdx.com) catalog push via POST /api/v1/integrations/dx/sync or scheduled HA-locked --dx-sync-interval.'],
+        ['KARON_EOL_SYNC_INTERVAL', '(offline)', 'Optional periodic live refresh of Karon’s 30+ backend & runtime EOL lifecycles from endoflife.date (e.g. 24h) with offline fallback.'],
+        ['KARON_ENROLL_CA_CERT / KARON_ENROLL_CA_KEY', '(off)', 'Enables 1-click short-lived bootstrap enrollment tokens (POST /api/v1/enrollment/tokens) & zero-restart agent mTLS cert rotation.'],
+        ['KARON_HUB_URL / KARON_HUB_ENCLAVE_ID / KARON_HUB_SIGNING_SECRET', '(off)', 'Multi-enclave hub-and-spoke federation shipping HMAC-SHA256-signed gzipped delta rollups from PCI/air-gapped enclaves.'],
+        ['KARON_SCIM_TOKEN / KARON_ENABLE_POSTGRES_RLS', '(off)', 'RFC 7643/7644 SCIM 2.0 dynamic group-to-RBAC sync (/scim/v2/Users, /Groups) and multi-tenant PostgreSQL 16 Row-Level Security.'],
         ['KARON_OTLP_ENDPOINT / KARON_OTLP_INTERVAL', '(off)', 'OpenTelemetry OTLP/HTTP metrics push (Datadog, Dynatrace, New Relic, Grafana Cloud).'],
         ['KARON_POLICY_FILE', '(built-in)', 'Optional YAML file overriding Karon’s 8 built-in runtime governance policy rules (/api/v1/policies/evaluate).'],
         ['KARON_RBAC_FILE', '(open/admin)', 'Optional YAML file mapping Google SSO users/domains to admin, security_auditor, or team_member roles.'],
@@ -1244,9 +1272,11 @@ curl -fsS -X POST -H "Content-Type: application/json" \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "https://karon.internal:8080/api/v1/mcp" | jq '.result.tools[].name'
 curl -fsS "https://karon.internal:8080/api/v1/audit?format=jsonl&limit=100"
 
-# 6. OpenVEX v0.2.0 export, Boardroom PDF/HTML Briefing, Slack Digest & ServiceNow Preview:
+# 6. OpenVEX v0.2.0 export, Boardroom PDF/HTML Briefing, SBOM Drift Diff & Top-3 Fixes Simulator:
 curl -fsS "https://karon.internal:8080/api/v1/vex?format=openvex" -o karon-openvex.json
 curl -fsS "https://karon.internal:8080/api/v1/briefing?format=html" -o karon-boardroom-briefing.html
+curl -fsS "https://karon.internal:8080/api/v1/apps/warehouse-erp-legacy::prod/sbom-diff" | jq '{added_count, removed_count, upgraded_count}'
+curl -fsS "https://karon.internal:8080/api/v1/remediation/impact?limit=3" | jq '{headline: .summary.headline, top: [.top_fixes[] | {pkg: .package_name, fix: .recommended_version, kevs: .kev_eliminated}]}'
 curl -fsS -X POST "https://karon.internal:8080/api/v1/integrations/slack/digest" | jq '{sent, delivery_note}'
 curl -fsS "https://karon.internal:8080/api/v1/integrations/servicenow/preview" | jq '{cmdb: (.cmdb_records|length), incidents: (.incidents|length)}'`,
           },
@@ -1255,10 +1285,101 @@ curl -fsS "https://karon.internal:8080/api/v1/integrations/servicenow/preview" |
     ],
     verifyChecklist: [
       'Confirm /api/v1/health reports tls_enabled: true, mtls_enabled: true, audit_log_file: true, and mcp_enabled: true.',
-      'Confirm /api/v1/auth/me returns sso_enabled: true once Google OAuth env vars are configured.',
-      'Run make fuzz && make bench to verify parser resilience and local throughput before scaling out.',
+      'Confirm /api/v1/auth/me returns sso_enabled: true once OIDC env vars are configured.',
+      'Run make fuzz && make bench-budget to verify parser resilience and <25MB 500-proc overhead budget.',
     ],
     demoTab: 'compliance',
+  },
+  {
+    slug: 'backend-ai-reachability',
+    category: 'Operations & Security',
+    title: 'Backend Brokers, AI/LLM ML-BOM, In-Memory Reachability & Top-3 Fixes',
+    shortTitle: 'Kafka · AI ML-BOM · Reachability',
+    subtitle:
+      'Go beyond application languages: audit live Kafka/RabbitMQ/Elasticsearch/Vault fleets, detect Shadow AI LLMs & unsafe pickle weights, cut CVE noise with passive /proc/<pid>/maps in-memory reachability, and simulate Top-3 Fixes blast-radius reduction.',
+    readTime: '6 min',
+    audiences: ['AppSec', 'Platform / SRE', 'AI Security', 'CISO / Eng Leadership'],
+    table: {
+      title: 'v2.0.0 Signal-Over-Noise & Infrastructure Capabilities',
+      headers: ['Capability', 'Passive Mechanism (Zero Mutate)', 'Console / API Surface'],
+      rows: [
+        ['Backend Infra & Brokers', 'Passive JAR/binary/config inspection for Kafka, RabbitMQ, ES/OpenSearch, Valkey, NATS, ClickHouse, Cassandra, etcd, Vault, Consul, Traefik, Kong, Keycloak, Jenkins, Spark/Flink, Prometheus/Grafana.', 'Runtimes Matrix, Legacy & EOL Radar (30 backend lifecycles), Runtime Hardening (kafka-plaintext, search-unauthenticated, infra-control-exposed).'],
+        ['In-Memory Loaded Reachability', 'Read-only Linux /proc/<pid>/maps & /proc/<pid>/fd scan stamps karon:loaded_in_memory=true on actively loaded .jar/.so/.node/.py artifacts.', 'Vulnerabilities -> Loaded in Memory (N) filter + emerald CONFIRMED LOADED / IN MEMORY badges.'],
+        ['AI / LLM & Shadow AI + ML-BOM', 'Detects Ollama, vLLM, Triton, TGI, llama.cpp, LiteLLM, Qdrant, Milvus, Weaviate, ChromaDB + --model/.gguf weights + /dev/nvidia* GPUs.', 'CycloneDX 1.5 machine-learning-model components (pkg:huggingface/...) + Hardening (shadow-ai-exposed, unsafe-ml-pickle).'],
+        ['SBOM Drift Diff & Top-3 Fixes', 'Diffs consecutive stored SBOM snapshots per app & ranks package upgrades by KEVs + Confirmed-Loaded CVEs + live Attack Paths broken.', 'App Detail -> SBOM Drift Diff (GET /api/v1/apps/{id}/sbom-diff) & Vulnerabilities -> Top-3 Fixes card (GET /api/v1/remediation/impact).'],
+      ],
+    },
+    sections: [
+      {
+        id: 'backend-eol-sync',
+        title: '1. Enable Live Backend EOL Sync & Conntrack Flow Capture',
+        summary:
+          'Karon ships with 30 offline-first backend infrastructure EOL lifecycles built in and can optionally refresh them daily from endoflife.date. On Linux hosts with bursty short-lived DB/broker connections, enable read-only --net-conntrack.',
+        codeBlocks: [
+          {
+            label: 'Server live EOL sync + agent read-only conntrack mode',
+            language: 'bash',
+            code: `# 1. Start karon-server with 24h background endoflife.date refresh (offline-safe fallback):
+./bin/karon-server --addr=:8080 --db="$KARON_DB" --web-dir=web/dist \\
+  --eol-sync-interval=24h --alert-cooldown=6h
+
+# 2. On Linux brokers / Kubernetes nodes, enable opt-in read-only /proc/net/nf_conntrack capture:
+karon-agent --server="https://karon.internal:8080" --net-conntrack --app="data-platform" --env="prod"`,
+          },
+        ],
+      },
+      {
+        id: 'in-memory-reachability-impact',
+        title: '2. Cut CVE Noise with In-Memory Reachability & Top-3 Fixes Simulator',
+        summary:
+          'On Linux hosts, karon-agent automatically inspects /proc/<pid>/maps and /proc/<pid>/fd (bounded read-only) to confirm which vulnerable JARs, shared objects, and packages are actually loaded in live process memory — then ranks the highest-leverage upgrades across your estate.',
+        callout: {
+          tone: 'security',
+          title: 'Zero Debugger Attach · Zero Workload Overhead',
+          body: 'Karon never calls ptrace, never attaches JVM agents, and never slows down target workloads — it passively reads kernel /proc maps & FD symlinks under strict 4 MiB / 512-FD caps.',
+        },
+        codeBlocks: [
+          {
+            label: 'Query Confirmed-Loaded CVEs, SBOM Drift Diff & Top-3 Fixes via API',
+            language: 'bash',
+            code: `# 1. Fetch only CVEs confirmed loaded in live process memory:
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/vulnerabilities?severity=LOADED" | jq '.[].id'
+
+# 2. Simulate the Top-3 highest-impact package upgrades (CISA KEVs + Attack Paths broken):
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/remediation/impact?limit=3" | jq '.summary'
+
+# 3. Inspect side-by-side SBOM additions, removals, and version bumps since the last sweep:
+curl -fsS -H "Authorization: Bearer \${KARON_READ_API_KEY}" \\
+  "https://karon.internal:8080/api/v1/apps/payments-api::prod/sbom-diff" | jq '{added, upgraded, removed}'`,
+          },
+        ],
+      },
+      {
+        id: 'shadow-ai-ml-bom',
+        title: '3. Audit Shadow AI Inference Servers & Unsafe Pickle Model Weights',
+        summary:
+          'Detect unauthorized Ollama (:11434), vLLM (:8000), Triton, TGI, llama.cpp, LiteLLM, and vector DB instances across GPU/CPU fleets automatically — emitting CycloneDX 1.5 ML-BOM entries and flagging exposed endpoints or arbitrary-code-execution .pkl/.pt weights.',
+        codeBlocks: [
+          {
+            label: 'Dry-run AI/LLM & ML-BOM discovery on a GPU host',
+            language: 'bash',
+            code: `# Inspect live AI runtimes, served models, ML-BOM PURLs & Shadow AI findings locally:
+karon-agent --once --dry-run --app="ml-inference-gpu" --env="prod" | \\
+  jq '{ai_procs: [.processes[] | {runtime, framework, model: .entrypoint, exposure}],
+       ml_bom: [.sbom.components[] | select(.type=="machine-learning-model") | {name, purl}],
+       ai_findings: [.security_findings[] | select(.check_id | test("ai|pickle")) | {check_id, severity, title}]}'`,
+          },
+        ],
+      },
+    ],
+    verifyChecklist: [
+      'Open Vulnerabilities (CVEs) to inspect the Top-3 Fixes Blast-Radius Impact Simulator card and toggle Loaded in Memory (N).',
+      'Open any Application -> SBOM Drift Diff tab to verify side-by-side dependency additions, removals, and version bumps.',
+      'Open Runtime Hardening to review kafka-plaintext, search-unauthenticated, infra-control-exposed, shadow-ai-exposed, and unsafe-ml-pickle findings.',
+    ],
+    demoTab: 'vulnerabilities',
   },
 ];
 

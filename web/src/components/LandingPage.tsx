@@ -65,18 +65,19 @@ kubectl -n karon-system port-forward svc/karon-server 8080:8080`,
   {
     id: 'cloud',
     label: 'AWS / GCP / Azure Serverless',
-    cmd: `# 1. AWS Lambda (agentless SigV4 across regions — catches EOL Node 18 / Python 3.8 + LastModified):
+    cmd: `# 1. AWS Lambda + Managed PaaS (RDS/Aurora, MSK Kafka, ElastiCache & EKS EOL):
 docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \\
   -e KARON_SERVER_URL="https://karon.internal:8080" -e KARON_AWS_LAMBDA_REGIONS="eu-west-2,us-east-1" \\
   -e KARON_AWS_LAMBDA_ONLY="true" ghcr.io/karon-sh/karon-agent:latest --once
+karon-agent --cloud-paas-only --aws-paas=eu-west-2 --server=https://karon.internal:8080 --once
 
-# 2. Google Cloud Functions & Cloud Run (Workload Identity or GCP_ACCESS_TOKEN):
-karon-agent --gcp-only --gcp-project=my-gcp-prod --gcp-region=europe-west2 \\
+# 2. Google Cloud Functions, Cloud Run + Cloud SQL / Memorystore / GKE EOL:
+karon-agent --gcp-only --gcp-project=my-gcp-prod --gcp-region=europe-west2 --gcp-paas=my-gcp-prod \\
   --server=https://karon.internal:8080 --once
 
-# 3. Microsoft Azure Functions & App Service (Managed Identity IMDS or AZURE_ACCESS_TOKEN):
+# 3. Microsoft Azure Functions, App Service + Azure Postgres / Redis / AKS EOL:
 karon-agent --azure-only --azure-subscription=00001111-2222-3333-4444-555566667777 \\
-  --server=https://karon.internal:8080 --once
+  --azure-paas=00001111-2222-3333-4444-555566667777 --server=https://karon.internal:8080 --once
 
 # Full AWS / GCP / Azure guides & sidecar samples: ${GITHUB_URL}/blob/main/docs/CLOUD_DEPLOYMENT.md`,
   },
@@ -144,8 +145,8 @@ claude mcp add --transport http karon https://karon.internal:8080/api/v1/mcp \\
 #      "extends": ["https://karon.internal:8080/api/v1/renovate-preset.json"] }
 curl -fsS https://karon.internal:8080/api/v1/renovate-preset.json | jq '.packageRules | length'
 
-# 3. Block vulnerable / AGPL / EOL builds in GitHub Actions before deploy (5 lines):
-#    - uses: karon-sh/karon/.github/actions/policy-gate@v1.2.0
+# 3. Block vulnerable / AGPL / EOL / :latest builds in GitHub Actions before deploy (5 lines):
+#    - uses: karon-sh/karon/.github/actions/policy-gate@v2.0.0
 #      with: { target: "dir:.", server-url: "https://karon.internal:8080", app-name: "order-api", fail-on: "high" }
 karon-agent --scan-image="dir:." --server=https://karon.internal:8080 --app=order-api --policy-fail-on=high`,
   },
@@ -174,7 +175,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
   const appVersion = (
     overview?.server_version ||
     (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '') ||
-    '1.2.0'
+    '2.0.0'
   ).replace(/^v/, '');
 
   const handleCopy = () => {
@@ -276,8 +277,10 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
               </h1>
 
               <p className="mt-5 max-w-xl text-base leading-relaxed text-slate-400">
-                Strictly read-only runtime discovery, CycloneDX 1.5 SBOMs, CISA KEV attack paths, and EOL radar — from
-                Kubernetes and cloud serverless down to forgotten VMs, Windows IIS, IBM AIX, and IBM Z COBOL.
+                Strictly read-only runtime discovery, CycloneDX 1.5 SBOMs &amp; ML-BOMs, passive in-memory loaded
+                reachability, CISA KEV attack paths, and full EOL radar — from Kubernetes, backend brokers (Kafka,
+                RabbitMQ, Elasticsearch), AI/LLM servers, and managed cloud PaaS down to forgotten VMs, Windows IIS,
+                IBM AIX, and IBM Z COBOL.
               </p>
 
               {/* Direct 2-Command Quick Install Card */}
@@ -337,7 +340,7 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                   <Check className="h-3.5 w-3.5 text-emerald-400" /> Secret-redacted on-host
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Renovate · MCP Server · Slack · ServiceNow · DX
+                  <Check className="h-3.5 w-3.5 text-emerald-400" /> Renovate · MCP Server · Slack · Teams · Jira · PagerDuty · ServiceNow · DX
                 </span>
               </div>
             </div>
@@ -395,50 +398,50 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                 {
                   badge: '01 · DISCOVER',
                   color: 'text-amber-300',
-                  title: 'Live Runtime Archaeology',
+                  title: 'Full-Stack & AI Archaeology',
                   items: [
                     'Top 10 languages + COBOL, CICS, IIS & SPA bundles',
-                    'Exact served folders, artifact age & Shadow IT',
-                    'K8s, Cloud Serverless, VMware, AIX & IBM Z',
-                    'Git commit provenance & listening-port exposure',
+                    'Kafka, RabbitMQ, ES/OpenSearch, Vault & 30+ backend EOLs',
+                    'AI/LLM Shadow AI & ML-BOM (Ollama, vLLM, Triton, Qdrant)',
+                    'K8s /version, Cloud Serverless & PaaS (RDS, MSK, GKE/AKS)',
                   ],
                   tab: 'legacy',
                 },
                 {
                   badge: '02 · PRIORITIZE',
                   color: 'text-rose-300',
-                  title: 'Risk & Attack-Path Graph',
+                  title: 'In-Memory Reachability & Graph',
                   items: [
-                    'OSV.dev + Anchore Grype + CISA KEV + EPSS',
-                    'Live Service Topology & Tier-1 attack paths',
-                    'Passive hardening audit (root, JDWP, secrets)',
-                    'TLS cert expiry radar, SPDX licenses & OpenVEX',
+                    'OSV.dev + Grype + CISA KEV + EPSS + CONFIRMED LOADED',
+                    'Live Topology Graph (protocol filters, Blast-Radius, SVG/PNG)',
+                    '14 hardening checks (:latest tags, Kafka, Shadow AI, pickle)',
+                    'SBOM Drift Diff Viewer, TLS expiry, SPDX & OpenVEX',
                   ],
                   tab: 'map',
                 },
                 {
                   badge: '03 · FIX FAST',
                   color: 'text-fuchsia-300',
-                  title: 'Renovate, AI & MCP Server',
+                  title: 'Impact Simulator, Renovate & MCP',
                   items: [
+                    'Top-3 Fixes Blast-Radius Impact Simulator (-% KEVs & paths)',
                     'Org-wide & per-app Mend Renovate presets',
-                    'Read-only MCP server (HTTP + stdio) for IDEs',
-                    'Sanitized Claude Code & GitHub Copilot prompts',
+                    'Read-only MCP server (HTTP + stdio) & Claude/Copilot kits',
                     'Pre-deploy CI image gate (karon-agent --scan-image)',
                   ],
-                  tab: 'integrations',
+                  tab: 'vulnerabilities',
                 },
                 {
                   badge: '04 · GOVERN',
                   color: 'text-emerald-300',
-                  title: 'Enterprise Stack Ready',
+                  title: 'Enterprise Stack & Scale Ready',
                   items: [
-                    'Slack real-time KEV alerts & weekly digests',
-                    'ServiceNow CMDB (cmdb_ci_appl) & P0 incidents',
-                    'DX (getdx.com) scorecards & Backstage YAML',
-                    'OIDC SSO + RBAC, mTLS & SHA-256 SIEM audit',
+                    'Slack, MS Teams Adaptive Cards, Jira Epics & PagerDuty',
+                    'Bidirectional ServiceNow CMDB + HA-locked DX syncs',
+                    '1-Click Agent mTLS Enrollment, Federation & SCIM 2.0',
+                    'OIDC SSO + Postgres 16 RLS + SHA-256 SIEM audit log',
                   ],
-                  tab: 'scorecards',
+                  tab: 'integrations',
                 },
               ].map((pillar) => (
                 <div
@@ -574,7 +577,9 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
                   'Swift & Elixir',
                   'React / Angular / Vue SPA',
                   'COBOL / CICS / Db2 / MQ',
-                  'Nginx / Envoy / Postgres / Redis',
+                  'Kafka / RabbitMQ / ES / OpenSearch / Vault / NATS',
+                  'Ollama / vLLM / Triton / TGI / Qdrant (ML-BOM)',
+                  'Nginx / Envoy / Traefik / Kong / Postgres / Valkey',
                 ].map((tag) => (
                   <span key={tag} className="rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 text-slate-300">
                     {tag}
@@ -588,9 +593,11 @@ export function LandingPage({ overview, onLaunchDemo, onOpenDocs }: Props) {
               </div>
               <div className="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
                 {[
-                  'Kubernetes (EKS / GKE / AKS)',
+                  'Kubernetes (EKS / GKE / AKS + /version EOL)',
                   'Docker (GHCR)',
-                  'AWS Lambda · GCP Run · Azure Functions',
+                  'AWS Lambda · RDS · MSK · ElastiCache',
+                  'GCP Run · Cloud SQL · Memorystore',
+                  'Azure Functions · Postgres · Redis · AKS',
                   'VMware ESXi / vCenter',
                   'RHEL / OL / SLES / Ubuntu / Alpine',
                   'Windows Server & IIS',
