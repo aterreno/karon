@@ -180,11 +180,20 @@ func (s *Store) GetServiceTopology(ctx context.Context) (*ServiceTopologyRespons
 			if targetID == "" && tgtHost != "" {
 				targetID = hostToApp[strings.ToLower(tgtHost)]
 			}
-			// Match by app name prefix if target_host looks like a service name (e.g. "order-fulfilment-api")
+			// Match by app name prefix if target_host looks like a service name or K8s DNS (e.g. "order-fulfilment-api.prod.svc.cluster.local")
 			if targetID == "" && tgtHost != "" {
-				lowHost := strings.ToLower(tgtHost)
+				lowHost := strings.ToLower(strings.TrimSpace(tgtHost))
+				// Normalize "namespace/service" or "service.namespace.svc.cluster.local" -> "service"
+				svcBase := lowHost
+				if idx := strings.Index(svcBase, "/"); idx >= 0 {
+					svcBase = svcBase[idx+1:]
+				}
+				if idx := strings.Index(svcBase, "."); idx > 0 {
+					svcBase = svcBase[:idx]
+				}
 				for _, a := range apps {
-					if strings.ToLower(a.Name) == lowHost || strings.HasPrefix(lowHost, strings.ToLower(a.Name)+".") {
+					lowApp := strings.ToLower(a.Name)
+					if lowApp == lowHost || lowApp == svcBase || strings.HasPrefix(lowHost, lowApp+".") {
 						targetID = a.ID
 						break
 					}

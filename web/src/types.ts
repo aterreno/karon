@@ -567,6 +567,11 @@ export interface ServiceNowPreviewResponse {
   cmdb_records: Record<string, unknown>[];
   incidents: Record<string, unknown>[];
   synced_count?: number;
+  created_count?: number;
+  updated_count?: number;
+  pulled_cmdb_count?: number;
+  closed_incidents_count?: number;
+  closed_correlation_ids?: string[];
   sync_note?: string;
 }
 

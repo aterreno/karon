@@ -1,0 +1,55 @@
+name: Nightly Overhead & Scale Benchmarks
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-overhead-budget:
+    name: Agent 500-Process Overhead Budget (<25MB / <1% CPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+      - name: Assert 500-process agent memory & CPU budget
+        run: |
+          go test -v -run TestAgent500ProcessOverheadBudget ./internal/agent/...
+          go test -bench=BenchmarkAgent500ProcessSweep -benchmem -benchtime=5x ./internal/agent/...
+
+  server-10k-host-scale:
+    name: Server 10,000-Host Scale Benchmark (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: karon
+          POSTGRES_PASSWORD: karon_bench_password
+          POSTGRES_DB: karon_bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+      - name: Run 500-host latency SLA + 10,000-host scale benchmark
+        env:
+          KARON_TEST_POSTGRES_DSN: postgres://karon:karon_bench_password@127.0.0.1:5432/karon_bench?sslmode=disable
+          KARON_RUN_10K_SCALE: "1"
+        run: |
+          go test -v -run "TestEnterpriseScale500HostsLatencyBudget|TestEnterpriseScale10000HostsOptional" ./internal/server/...
+          go test -bench=BenchmarkEnterprise2500HostsOverview -benchmem -benchtime=3x ./internal/server/...

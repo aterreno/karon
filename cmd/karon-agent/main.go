@@ -52,6 +52,9 @@ func main() {
 		azureOnly       = flag.Bool("azure-only", false, "Only poll configured Azure Functions targets (skip local host crawl)")
 		scanImage       = flag.String("scan-image", os.Getenv("KARON_SCAN_IMAGE"), "Pre-deploy CI mode: scan a container image or dir:<path> and evaluate against Karon Runtime Policies")
 		policyFailOn    = flag.String("policy-fail-on", "high", "Severity threshold for --scan-image CI gate (critical, high, medium, low)")
+		netConntrack    = flag.Bool("net-conntrack", false, "Opt-in read-only Linux conntrack (/proc/net/nf_conntrack) capture for short-lived outbound TCP flows")
+		enrollToken     = flag.String("enroll-token", os.Getenv("KARON_ENROLL_TOKEN"), "Optional short-lived bootstrap token for 1-click host-scoped mTLS certificate enrollment")
+		enrollDir       = flag.String("enroll-dir", os.Getenv("KARON_ENROLL_DIR"), "Directory to persist enrolled mTLS client cert/key & CA for zero-restart rotation")
 		once            = flag.Bool("once", false, "Run a single discovery & submission cycle and exit")
 		dryRun          = flag.Bool("dry-run", false, "Print discovered snapshot JSON to stdout instead of submitting")
 	)
@@ -163,6 +166,39 @@ func main() {
 	if *azureOnly {
 		cfg.AzureOnly = true
 	}
+	if *netConntrack {
+		cfg.Scan.NetConntrack = true
+	}
+
+	// Optional 1-click bootstrap enrollment: mints host-scoped mTLS client cert & persists under --enroll-dir.
+	if strings.TrimSpace(*enrollToken) != "" {
+		dir := strings.TrimSpace(*enrollDir)
+		if dir == "" {
+			dir = "/var/lib/karon/pki"
+		}
+		hostname, _ := os.Hostname()
+		eCtx, eCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		res, err := agent.EnrollAgent(eCtx, cfg.ServerURL, *enrollToken, hostname, dir, nil)
+		eCancel()
+		if err != nil {
+			log.Fatalf("karon-agent --enroll-token: %v", err)
+		}
+		cfg.TLS.ClientCert = res.ClientCertPath
+		cfg.TLS.ClientKey = res.ClientKeyPath
+		if res.CACertPath != "" {
+			cfg.TLS.CACert = res.CACertPath
+		}
+		if res.AppName != "" && *appName == "" {
+			cfg.App.Name = res.AppName
+		}
+		if res.Environment != "" && *envName == "" {
+			cfg.App.Environment = res.Environment
+		}
+		if res.Team != "" && *teamName == "" {
+			cfg.App.Team = res.Team
+		}
+		log.Printf("[karon-agent] enrolled mTLS identity cn=%s expires=%s dir=%s", res.CommonName, res.NotAfter.Format(time.RFC3339), dir)
+	}
 
 	crawler := agent.NewProcessCrawler(cfg)
 	sbomCollector := agent.NewSBOMCollector(cfg)
@@ -221,6 +257,14 @@ func main() {
 			scanCount++
 			if scanCount%20 == 0 {
 				crawler.ResetCaches()
+			}
+			// Zero-restart automated mTLS certificate rotation check before expiry
+			if dir := strings.TrimSpace(*enrollDir); dir != "" && scanCount%10 == 1 {
+				if rotated, rerr := agent.RotateAgentCertIfNeeded(ctx, client, dir, 14*24*time.Hour); rerr != nil {
+					log.Printf("[karon-agent] mTLS auto-rotation warning: %v", rerr)
+				} else if rotated {
+					log.Printf("[karon-agent] rotated mTLS client certificate seamlessly in %s (zero restart)", dir)
+				}
 			}
 
 			if !cfg.ZOSMFOnly && !cfg.VCenterOnly && !cfg.AWSLambdaOnly && !cfg.GCPOnly && !cfg.AzureOnly {

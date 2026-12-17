@@ -87,6 +87,16 @@ func main() {
 		dxSyncInterval    = flag.Duration("dx-sync-interval", envDuration("KARON_DX_SYNC_INTERVAL", 0), "Optional scheduled GetDX catalog sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
 		snowSyncInterval  = flag.Duration("servicenow-sync-interval", envDuration("KARON_SERVICENOW_SYNC_INTERVAL", 0), "Optional scheduled ServiceNow CMDB/Incident sync interval with HA advisory lock (e.g. 1h; 0 disabled)")
 		alertCooldown     = flag.Duration("alert-cooldown", envDuration("KARON_ALERT_COOLDOWN", 6*time.Hour), "Per-finding deduplication cooldown for real-time KEV, shadow drift, TLS & mTLS webhook alerts")
+		enrollCACert      = flag.String("enroll-ca-cert", os.Getenv("KARON_ENROLL_CA_CERT"), "Optional CA cert PEM path for 1-click agent enrollment & automated mTLS cert rotation (auto-generated if missing)")
+		enrollCAKey       = flag.String("enroll-ca-key", os.Getenv("KARON_ENROLL_CA_KEY"), "Optional CA private key PEM path for 1-click agent enrollment & automated mTLS cert rotation")
+		scimToken         = flag.String("scim-token", os.Getenv("KARON_SCIM_TOKEN"), "Optional Bearer token enabling SCIM 2.0 /scim/v2/Users & /Groups dynamic RBAC sync")
+		hubURL            = flag.String("hub-url", os.Getenv("KARON_HUB_URL"), "Optional central Karon hub URL for multi-enclave spoke relay delta rollups")
+		hubEnclaveID      = flag.String("hub-enclave-id", os.Getenv("KARON_HUB_ENCLAVE_ID"), "Unique enclave identifier when relaying signed rollups to a central hub")
+		hubRegion         = flag.String("hub-region", os.Getenv("KARON_HUB_REGION"), "Optional enclave region/zone label (e.g. pci-cde-eu, mainframe-dmz)")
+		hubAPIKey         = flag.String("hub-api-key", os.Getenv("KARON_HUB_API_KEY"), "Optional Bearer API key when shipping rollups to central hub")
+		hubSigningSecret  = flag.String("hub-signing-secret", os.Getenv("KARON_HUB_SIGNING_SECRET"), "HMAC-SHA256 shared secret signing/verifying multi-enclave federation rollups")
+		hubSyncInterval   = flag.Duration("hub-sync-interval", envDuration("KARON_HUB_SYNC_INTERVAL", 5*time.Minute), "Spoke-to-hub signed delta rollup interval when --hub-url is set")
+		enablePostgresRLS = flag.Bool("enable-postgres-rls", os.Getenv("KARON_ENABLE_POSTGRES_RLS") == "true" || os.Getenv("KARON_ENABLE_POSTGRES_RLS") == "1", "Enable PostgreSQL Row-Level Security (RLS) tenant_id isolation policies on startup")
 		webDir            = flag.String("web-dir", "", "Path to built frontend directory (e.g. web/dist)")
 		seedDemo          = flag.Bool("seed-demo", defaultSeed, "Seed sample multi-platform enterprise landscape if DB is empty")
 		enableGrype       = flag.Bool("enable-grype", defaultGrype, "Enable Anchore Grype CVE matching when grype binary is installed")
@@ -243,6 +253,36 @@ func main() {
 		BaseURL:  os.Getenv("KARON_DX_API_URL"),
 		APIToken: os.Getenv("KARON_DX_API_TOKEN"),
 	}
+	teamsCfg := server.TeamsConfig{
+		WebhookURL:     os.Getenv("KARON_TEAMS_WEBHOOK_URL"),
+		ConsoleBaseURL: os.Getenv("KARON_CONSOLE_URL"),
+	}
+	jiraCfg := server.JiraConfig{
+		BaseURL:    os.Getenv("KARON_JIRA_URL"),
+		Email:      os.Getenv("KARON_JIRA_EMAIL"),
+		APIToken:   os.Getenv("KARON_JIRA_TOKEN"),
+		ProjectKey: os.Getenv("KARON_JIRA_PROJECT"),
+		IssueType:  os.Getenv("KARON_JIRA_ISSUE_TYPE"),
+	}
+	pagerDutyCfg := server.PagerDutyConfig{
+		RoutingKey: os.Getenv("KARON_PAGERDUTY_ROUTING_KEY"),
+		EventsURL:  os.Getenv("KARON_PAGERDUTY_EVENTS_URL"),
+	}
+	if *enablePostgresRLS {
+		if err := store.EnsurePostgresRLS(context.Background()); err != nil {
+			log.Fatalf("karon-server --enable-postgres-rls: %v", err)
+		}
+		log.Printf("[karon-server] PostgreSQL Row-Level Security (RLS) tenant isolation policies verified")
+	}
+	var enrollCA *server.EnrollmentCA
+	if *enrollCACert != "" || *enrollCAKey != "" {
+		var caErr error
+		enrollCA, caErr = server.LoadOrCreateEnrollmentCA(*enrollCACert, *enrollCAKey)
+		if caErr != nil {
+			log.Fatalf("karon-server enrollment CA error: %v", caErr)
+		}
+		log.Printf("[karon-server] 1-click agent mTLS enrollment CA ready (cn=%s)", enrollCA.Cert.Subject.CommonName)
+	}
 
 	srv := server.NewServerWithOptions(store, enricher, server.ServerOptions{
 		APIKey:           *apiKey,
@@ -259,9 +299,15 @@ func main() {
 		OTLPEnabled:      otlpExporter != nil,
 		ServiceNow:       serviceNowCfg,
 		DX:               dxCfg,
+		Teams:            teamsCfg,
+		Jira:             jiraCfg,
+		PagerDuty:        pagerDutyCfg,
 		Advisor:          advisor,
 		Auth:             authMgr,
 		Notifier:         notifier,
+		EnrollmentCA:     enrollCA,
+		HubSigningSecret: *hubSigningSecret,
+		SCIMToken:        *scimToken,
 	})
 	defer srv.Close()
 
@@ -412,6 +458,37 @@ func main() {
 						log.Printf("[karon-server] scheduled ServiceNow sync warning: %v", err)
 					} else if res != nil {
 						log.Printf("[karon-server] scheduled ServiceNow sync complete: %s", res.SyncNote)
+					}
+				}
+			}
+		}()
+	}
+
+	// Optional Multi-Enclave Spoke-to-Hub signed delta rollup relay
+	if *hubURL != "" && *hubEnclaveID != "" && *hubSyncInterval > 0 {
+		hubCfg := server.FederationHubConfig{
+			HubURL:        *hubURL,
+			EnclaveID:     *hubEnclaveID,
+			Region:        *hubRegion,
+			APIKey:        *hubAPIKey,
+			SigningSecret: *hubSigningSecret,
+		}
+		log.Printf("[karon-server] multi-enclave spoke relay enabled (enclave=%s -> %s every %s)", hubCfg.EnclaveID, hubCfg.HubURL, hubSyncInterval.String())
+		go func() {
+			ticker := time.NewTicker(*hubSyncInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					fCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					b, err := store.ShipEnclaveRollup(fCtx, hubCfg, nil)
+					cancel()
+					if err != nil {
+						log.Printf("[karon-server] enclave rollup ship warning: %v", err)
+					} else if b != nil {
+						log.Printf("[karon-server] shipped signed rollup enclave=%s snapshots=%d apps=%d", b.EnclaveID, len(b.Snapshots), b.AppsCount)
 					}
 				}
 			}

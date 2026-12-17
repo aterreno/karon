@@ -57,6 +57,7 @@ type ScanConfig struct {
 	ScanOSPackages  bool     `yaml:"scan_os_packages"`
 	ScanServedDirs  bool     `yaml:"scan_served_dirs"`
 	ScanTLSCerts    bool     `yaml:"scan_tls_certs"`
+	NetConntrack    bool     `yaml:"net_conntrack,omitempty"` // Opt-in read-only Linux /proc/net/nf_conntrack short-lived TCP flow capture
 	UseSyft         bool     `yaml:"use_syft"`
 	SyftPath        string   `yaml:"syft_path"`
 	IncludeAllProcs bool     `yaml:"include_all_procs"` // false = only detected runtimes/services
@@ -188,6 +189,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv("KARON_SPOOL_DIR")); v != "" {
 		cfg.SpoolDir = v
+	}
+	if strings.EqualFold(os.Getenv("KARON_NET_CONNTRACK"), "true") || os.Getenv("KARON_NET_CONNTRACK") == "1" {
+		cfg.Scan.NetConntrack = true
 	}
 	if v := strings.TrimSpace(os.Getenv("KARON_ZOSMF_URL")); v != "" {
 		zosApp := cfg.App

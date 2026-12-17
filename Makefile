@@ -107,5 +107,12 @@ mainframe-lab: build-linux
 mainframe-lab-down:
 	./testenv/mainframe-lab/stop.sh
 
+bench-budget:
+	go test -v -run TestAgent500ProcessOverheadBudget ./internal/agent/...
+	go test -bench=BenchmarkAgent500ProcessSweep -benchmem -benchtime=5x ./internal/agent/...
+
+record-demo:
+	node scripts/record-demo.mjs --url=$${KARON_DEMO_URL:-http://127.0.0.1:8080/app} --out-dir=$${KARON_DEMO_OUT_DIR:-./demo-out}
+
 clean:
 	rm -rf bin/ web/dist/ karon.db karon.db-wal karon.db-shm

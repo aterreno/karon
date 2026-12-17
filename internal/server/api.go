@@ -87,6 +87,9 @@ type ServerOptions struct {
 	WebhookURL       string              // Optional Slack / MS Teams webhook URL for alerts & executive digests
 	ServiceNow       ServiceNowConfig    // Optional live ServiceNow REST credentials (zero creds required for preview)
 	DX               DXConfig            // Optional live DX (getdx.com) Web API credentials for catalog upsert
+	Teams            TeamsConfig         // Optional Microsoft Teams Adaptive Card webhook configuration
+	Jira             JiraConfig          // Optional Jira remediation epic/issue sync configuration
+	PagerDuty        PagerDutyConfig     // Optional PagerDuty Events API v2 KEV escalation configuration
 	AuditLogPath     string              // Optional append-only SHA-256 hash-chained JSONL SIEM audit log file path
 	RequireAgentMTLS bool                // Require a verified mTLS client certificate on agent ingest & CI gate endpoints
 	TLSEnabled       bool                // True when karon-server is serving HTTPS
@@ -96,6 +99,10 @@ type ServerOptions struct {
 	Advisor          *RemediationAdvisor // Optional remediation & AI modernization advisor
 	Auth             *AuthManager        // Optional OAuth2/OIDC SSO manager (Google, Entra ID, Okta, Keycloak)
 	Notifier         *AlertNotifier      // Optional shared webhook notifier for KEV, shadow drift, TLS & mTLS expiry alerts
+	TenantResolver   TenantResolver      // Optional multi-tenant request resolver hook for commercial/SaaS control planes (defaults to "default")
+	EnrollmentCA     *EnrollmentCA       // Optional internal CA for 1-click agent enrollment tokens & zero-restart mTLS cert rotation
+	HubSigningSecret string              // Optional HMAC-SHA256 signing secret verifying multi-enclave federation rollups
+	SCIMToken        string              // Optional Bearer token enabling SCIM 2.0 /scim/v2/Users & /Groups dynamic RBAC sync
 }
 
 // Server wires HTTP routes to Store and CVEEnricher.
@@ -112,6 +119,13 @@ type Server struct {
 	webhookURL        string
 	serviceNow        ServiceNowConfig
 	dx                DXConfig
+	teams             TeamsConfig
+	jira              JiraConfig
+	pagerDuty         PagerDutyConfig
+	tenantResolver    TenantResolver
+	enrollCA          *EnrollmentCA
+	hubSigningSecret  string
+	scimToken         string
 	apiKey            string
 	readAPIKey        string
 	corsOrigin        string
@@ -183,6 +197,13 @@ func NewServerWithOptions(store *Store, enricher *CVEEnricher, opts ServerOption
 		webhookURL:       strings.TrimSpace(opts.WebhookURL),
 		serviceNow:       opts.ServiceNow,
 		dx:               opts.DX,
+		teams:            opts.Teams,
+		jira:             opts.Jira,
+		pagerDuty:        opts.PagerDuty,
+		tenantResolver:   opts.TenantResolver,
+		enrollCA:         opts.EnrollmentCA,
+		hubSigningSecret: strings.TrimSpace(opts.HubSigningSecret),
+		scimToken:        strings.TrimSpace(opts.SCIMToken),
 		apiKey:           opts.APIKey,
 		readAPIKey:       opts.ReadAPIKey,
 		corsOrigin:       strings.TrimSpace(opts.CORSOrigin),
@@ -252,6 +273,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Multi-tenant context propagation (defaults to "default" in single-tenant OSS; pluggable for Karon Cloud)
+	if s.tenantResolver != nil {
+		r = r.WithContext(WithTenant(r.Context(), s.tenantResolver(r)))
+	}
+
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -299,6 +325,33 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/integrations/servicenow/preview", s.withReadAuth(s.handleServiceNowPreview))
 	s.mux.HandleFunc("POST /api/v1/integrations/servicenow/sync", s.withReadAuth(s.handleServiceNowSync))
 	s.mux.HandleFunc("POST /api/v1/integrations/dx/sync", s.withReadAuth(s.handleDXSync))
+	s.mux.HandleFunc("GET /api/v1/integrations/teams/digest", s.withReadAuth(s.handleTeamsDigest))
+	s.mux.HandleFunc("POST /api/v1/integrations/teams/digest", s.withReadAuth(s.handleSendTeamsDigest))
+	s.mux.HandleFunc("GET /api/v1/integrations/jira/preview", s.withReadAuth(s.handleJiraPreview))
+	s.mux.HandleFunc("POST /api/v1/integrations/jira/sync", s.withReadAuth(s.handleJiraSync))
+	s.mux.HandleFunc("GET /api/v1/integrations/pagerduty/preview", s.withReadAuth(s.handlePagerDutyPreview))
+	s.mux.HandleFunc("POST /api/v1/integrations/pagerduty/trigger", s.withReadAuth(s.handlePagerDutyTrigger))
+
+	// 1-Click Agent Enrollment & Automated mTLS Rotation (v2.0)
+	s.mux.HandleFunc("POST /api/v1/enrollment/tokens", s.withReadAuth(s.handleCreateEnrollmentToken))
+	s.mux.HandleFunc("POST /api/v1/enrollment/enroll", s.withRateLimit(s.authLimiter, s.handleAgentEnroll))
+	s.mux.HandleFunc("POST /api/v1/enrollment/rotate", s.withRateLimit(s.authLimiter, s.handleAgentCertRotate))
+
+	// Multi-Enclave Hub-and-Spoke Federation (v2.0)
+	s.mux.HandleFunc("POST /api/v1/federation/rollup", s.handleFederationRollupIngest)
+	s.mux.HandleFunc("GET /api/v1/federation/enclaves", s.withReadAuth(s.handleListFederationEnclaves))
+
+	// Enterprise SCIM 2.0 Provisioning & Dynamic Group-to-RBAC Sync (v2.0)
+	s.mux.HandleFunc("GET /scim/v2/Users", s.withSCIMAuth(s.handleSCIMListUsers))
+	s.mux.HandleFunc("POST /scim/v2/Users", s.withSCIMAuth(s.handleSCIMCreateUser))
+	s.mux.HandleFunc("GET /scim/v2/Users/{id}", s.withSCIMAuth(s.handleSCIMGetUser))
+	s.mux.HandleFunc("PUT /scim/v2/Users/{id}", s.withSCIMAuth(s.handleSCIMUpdateUser))
+	s.mux.HandleFunc("PATCH /scim/v2/Users/{id}", s.withSCIMAuth(s.handleSCIMPatchUser))
+	s.mux.HandleFunc("DELETE /scim/v2/Users/{id}", s.withSCIMAuth(s.handleSCIMDeleteUser))
+	s.mux.HandleFunc("GET /scim/v2/Groups", s.withSCIMAuth(s.handleSCIMListGroups))
+	s.mux.HandleFunc("POST /scim/v2/Groups", s.withSCIMAuth(s.handleSCIMCreateGroup))
+	s.mux.HandleFunc("PUT /scim/v2/Groups/{id}", s.withSCIMAuth(s.handleSCIMUpdateGroup))
+	s.mux.HandleFunc("DELETE /scim/v2/Groups/{id}", s.withSCIMAuth(s.handleSCIMDeleteGroup))
 	s.mux.HandleFunc("GET /api/v1/runtimes", s.withReadAuth(s.handleListRuntimes))
 	s.mux.HandleFunc("GET /api/v1/legacy", s.withReadAuth(s.handleListLegacyRadar))
 	s.mux.HandleFunc("GET /api/v1/changes", s.withReadAuth(s.handleListChanges))
@@ -334,9 +387,13 @@ func (s *Server) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		// If Google SSO is enabled, require a verified signed session cookie
+		// If Google/OIDC SSO is enabled, require a verified signed session cookie & enforce instant SCIM deprovisioning
 		if s.auth.Enabled() {
-			if s.auth.CurrentUser(r) != nil {
+			if user := s.auth.CurrentUser(r); user != nil {
+				if _, _, revoked := s.store.ResolveSCIMAccess(r.Context(), user.Email); revoked {
+					writeError(w, http.StatusForbidden, "account deprovisioned via SCIM")
+					return
+				}
 				next(w, r)
 				return
 			}
@@ -363,7 +420,13 @@ func (s *Server) accessContext(r *http.Request) AccessContext {
 			RBACEnabled: true,
 		}
 	}
-	return s.rbac.Resolve(r, s.auth.CurrentUser(r), s.auth.Enabled())
+	user := s.auth.CurrentUser(r)
+	if s.auth.Enabled() && user != nil {
+		if scimAcc, found, revoked := s.store.ResolveSCIMAccess(r.Context(), user.Email); revoked || found {
+			return scimAcc
+		}
+	}
+	return s.rbac.Resolve(r, user, s.auth.Enabled())
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
@@ -1302,6 +1365,131 @@ func (s *Server) handleDXSync(w http.ResponseWriter, r *http.Request) {
 		Target:   "dx-catalog",
 		Status:   status,
 		Details:  map[string]any{"synced": synced},
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleTeamsDigest(w http.ResponseWriter, r *http.Request) {
+	res, err := s.store.BuildTeamsDigest(r.Context(), s.teams)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSendTeamsDigest(w http.ResponseWriter, r *http.Request) {
+	acc, ok := s.requireAdminRole(w, r, "POST /api/v1/integrations/teams/digest")
+	if !ok {
+		return
+	}
+	res, err := s.store.SendTeamsDigestWithClient(r.Context(), s.teams, r.URL.Query().Get("team"), nil)
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	s.audit.Record(AuditEvent{
+		Action:   "teams.digest.sent",
+		Actor:    s.requestActor(r),
+		Role:     acc.Role,
+		SourceIP: requestSourceIP(r),
+		Target:   "teams-webhook",
+		Status:   status,
+		Details:  map[string]any{"sent": res != nil && res.Sent},
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleJiraPreview(w http.ResponseWriter, r *http.Request) {
+	res, err := s.store.BuildJiraRemediationPreview(r.Context(), s.jira, r.URL.Query().Get("app_id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	acc := s.accessContext(r)
+	if acc.IsTeamScoped() {
+		filtered := make([]JiraIssuePreview, 0, len(res.Issues))
+		for _, iss := range res.Issues {
+			if acc.CanAccessTeam(iss.Team) {
+				filtered = append(filtered, iss)
+			}
+		}
+		res.Issues = filtered
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleJiraSync(w http.ResponseWriter, r *http.Request) {
+	acc, ok := s.requireAdminRole(w, r, "POST /api/v1/integrations/jira/sync")
+	if !ok {
+		return
+	}
+	res, err := s.store.PushJiraIssuesWithClient(r.Context(), s.jira, r.URL.Query().Get("app_id"), nil)
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	s.audit.Record(AuditEvent{
+		Action:   "jira.synced",
+		Actor:    s.requestActor(r),
+		Role:     acc.Role,
+		SourceIP: requestSourceIP(r),
+		Target:   firstNonEmpty(s.jira.ProjectKey, "jira-preview"),
+		Status:   status,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePagerDutyPreview(w http.ResponseWriter, r *http.Request) {
+	res, err := s.store.BuildPagerDutyPreview(r.Context(), s.pagerDuty)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	acc := s.accessContext(r)
+	if acc.IsTeamScoped() {
+		filtered := make([]map[string]any, 0, len(res.Events))
+		for _, ev := range res.Events {
+			if pm, ok := ev["payload"].(map[string]any); ok {
+				if team, _ := pm["group"].(string); acc.CanAccessTeam(team) {
+					filtered = append(filtered, ev)
+				}
+			}
+		}
+		res.Events = filtered
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePagerDutyTrigger(w http.ResponseWriter, r *http.Request) {
+	acc, ok := s.requireAdminRole(w, r, "POST /api/v1/integrations/pagerduty/trigger")
+	if !ok {
+		return
+	}
+	res, err := s.store.TriggerPagerDutyWithClient(r.Context(), s.pagerDuty, nil)
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	s.audit.Record(AuditEvent{
+		Action:   "pagerduty.triggered",
+		Actor:    s.requestActor(r),
+		Role:     acc.Role,
+		SourceIP: requestSourceIP(r),
+		Target:   "pagerduty-events-v2",
+		Status:   status,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, res)

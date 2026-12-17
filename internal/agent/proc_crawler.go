@@ -179,6 +179,14 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 					info.ImageSigned = &signed
 				}
 			}
+			// Enrich outbound TCP edges targeting Kubernetes ClusterIPs or backing Pod IPs.
+			for i := range info.OutboundConns {
+				if info.OutboundConns[i].RemoteHost == "" {
+					if targetHost, ok := c.k8sMapper.ResolveTargetIP(info.OutboundConns[i].RemoteIP); ok {
+						info.OutboundConns[i].RemoteHost = targetHost
+					}
+				}
+			}
 		}
 		if len(c.cfg.AppMappings) > 0 && !matched {
 			info.IsUnmapped = true
@@ -188,7 +196,48 @@ func (c *ProcessCrawler) Crawl() ([]model.ProcessInfo, error) {
 		results = append(results, *info)
 	}
 
+	// Optional read-only Linux conntrack short-lived TCP flow enrichment (opt-in via --net-conntrack).
+	if c.cfg.Scan.NetConntrack && len(results) > 0 {
+		if ctConns := CollectConntrackOutbound(collectLocalInterfaceIPs()); len(ctConns) > 0 {
+			existing := make(map[string]bool)
+			for _, proc := range results {
+				for _, oc := range proc.OutboundConns {
+					existing[fmt.Sprintf("%s:%d", oc.RemoteIP, oc.RemotePort)] = true
+				}
+			}
+			for _, oc := range ctConns {
+				k := fmt.Sprintf("%s:%d", oc.RemoteIP, oc.RemotePort)
+				if existing[k] {
+					continue
+				}
+				if c.k8sMapper != nil && oc.RemoteHost == "" {
+					if targetHost, ok := c.k8sMapper.ResolveTargetIP(oc.RemoteIP); ok {
+						oc.RemoteHost = targetHost
+					}
+				}
+				existing[k] = true
+				if len(results[0].OutboundConns) < 40 {
+					results[0].OutboundConns = append(results[0].OutboundConns, oc)
+				}
+			}
+		}
+	}
+
 	return results, nil
+}
+
+func collectLocalInterfaceIPs() []string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var ips []string
+	for _, a := range addrs {
+		if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP != nil && !ipNet.IP.IsLoopback() {
+			ips = append(ips, ipNet.IP.String())
+		}
+	}
+	return ips
 }
 
 // detectArtifactModTime determines when the served application artifact (JAR, package manifest, binary, or folder)

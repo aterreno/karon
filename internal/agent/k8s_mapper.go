@@ -30,18 +30,30 @@ type K8sPodMeta struct {
 	ImageSigned   *bool
 }
 
+// K8sServiceTarget maps a Kubernetes ClusterIP or backing PodIP to its resolved Service & App identity.
+type K8sServiceTarget struct {
+	Namespace    string
+	ServiceName  string
+	ClusterIP    string
+	AppName      string
+	IngressHosts []string
+}
+
 // K8sPodMapper maps Linux process PIDs on a Kubernetes DaemonSet node to their owning Pod, App label,
 // Team label, and exact container image digest by joining /proc/<pid>/cgroup container IDs against
-// read-only node-scoped Pod metadata from the Kubernetes API.
+// read-only node-scoped Pod metadata from the Kubernetes API, and resolves Kubernetes Service ClusterIPs,
+// Endpoints, and Ingress backends to target application names for Org Topology enrichment.
 type K8sPodMapper struct {
 	apiBaseURL string
 	nodeName   string
 	token      string
 	httpClient *http.Client
 
-	mu        sync.RWMutex
-	lastFetch time.Time
-	byCID     map[string]K8sPodMeta
+	mu          sync.RWMutex
+	lastFetch   time.Time
+	byCID       map[string]K8sPodMeta
+	byServiceIP map[string]K8sServiceTarget
+	byPodIP     map[string]string
 }
 
 var (
@@ -97,8 +109,31 @@ func NewInClusterK8sPodMapper() *K8sPodMapper {
 				},
 			},
 		},
-		byCID: map[string]K8sPodMeta{},
+		byCID:       map[string]K8sPodMeta{},
+		byServiceIP: map[string]K8sServiceTarget{},
+		byPodIP:     map[string]string{},
 	}
+}
+
+func (m *K8sPodMapper) fetchK8sPath(ctx context.Context, path, token string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(m.apiBaseURL, "/")+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("k8s API %s returned HTTP %d", path, resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 }
 
 func bytesTrimSpace(b []byte) []byte {
@@ -118,34 +153,14 @@ func (m *K8sPodMapper) Refresh(ctx context.Context) error {
 		return nil
 	}
 
-	endpoint := fmt.Sprintf("%s/api/v1/pods?fieldSelector=%s",
-		strings.TrimRight(m.apiBaseURL, "/"),
-		url.QueryEscape("spec.nodeName="+m.nodeName),
-	)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
 	token := m.token
 	if freshBytes, rerr := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token"); rerr == nil {
 		if trimmed := strings.TrimSpace(string(freshBytes)); trimmed != "" {
 			token = trimmed
 		}
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("Accept", "application/json")
 
-	resp, err := m.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("k8s pod API returned HTTP %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := m.fetchK8sPath(ctx, "/api/v1/pods?fieldSelector="+url.QueryEscape("spec.nodeName="+m.nodeName), token)
 	if err != nil {
 		return err
 	}
@@ -154,11 +169,230 @@ func (m *K8sPodMapper) Refresh(ctx context.Context) error {
 		return err
 	}
 
+	// Best-effort read-only Service / Endpoints / Ingress topology lookup (gracefully skipped on 403 RBAC).
+	svcRaw, _ := m.fetchK8sPath(ctx, "/api/v1/services", token)
+	epRaw, _ := m.fetchK8sPath(ctx, "/api/v1/endpoints", token)
+	ingRaw, _ := m.fetchK8sPath(ctx, "/apis/networking.k8s.io/v1/ingresses", token)
+	svcIdx, podIPIdx := BuildK8sTopologyIndex(raw, svcRaw, epRaw, ingRaw)
+
 	m.mu.Lock()
 	m.byCID = idx
+	if len(svcIdx) > 0 {
+		m.byServiceIP = svcIdx
+	}
+	if len(podIPIdx) > 0 {
+		m.byPodIP = podIPIdx
+	}
 	m.lastFetch = time.Now()
 	m.mu.Unlock()
 	return nil
+}
+
+// ResolveTargetIP maps a Kubernetes Service ClusterIP or backing PodIP to a canonical service/app target hostname
+// for enriching outbound TCP edges in Org Topology Map.
+func (m *K8sPodMapper) ResolveTargetIP(ip string) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	cleanIP := strings.TrimSpace(ip)
+	if cleanIP == "" {
+		return "", false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if svc, ok := m.byServiceIP[cleanIP]; ok {
+		if svc.AppName != "" {
+			return fmt.Sprintf("%s.%s.svc.cluster.local", svc.AppName, firstStr(svc.Namespace, "default")), true
+		}
+		if svc.ServiceName != "" {
+			return fmt.Sprintf("%s.%s.svc.cluster.local", svc.ServiceName, firstStr(svc.Namespace, "default")), true
+		}
+	}
+	if app, ok := m.byPodIP[cleanIP]; ok && app != "" {
+		return app, true
+	}
+	return "", false
+}
+
+// BuildK8sTopologyIndex correlates Kubernetes Services, Endpoints, Ingresses, and Pods into
+// ClusterIP -> K8sServiceTarget and PodIP -> AppName maps.
+func BuildK8sTopologyIndex(podsRaw, servicesRaw, endpointsRaw, ingressesRaw []byte) (map[string]K8sServiceTarget, map[string]string) {
+	svcByIP := map[string]K8sServiceTarget{}
+	podIPToApp := map[string]string{}
+	podNameToApp := map[string]string{}
+
+	// 1. Parse Pods for PodIP & PodName -> AppName mappings
+	if len(podsRaw) > 0 {
+		var podList struct {
+			Items []struct {
+				Metadata struct {
+					Name        string            `json:"name"`
+					Namespace   string            `json:"namespace"`
+					Labels      map[string]string `json:"labels"`
+					Annotations map[string]string `json:"annotations"`
+				} `json:"metadata"`
+				Status struct {
+					PodIP string `json:"podIP"`
+				} `json:"status"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(podsRaw, &podList) == nil {
+			for _, pod := range podList.Items {
+				app := inferK8sAppName(pod.Metadata.Name, pod.Metadata.Labels, pod.Metadata.Annotations)
+				if app == "" {
+					continue
+				}
+				if ip := strings.TrimSpace(pod.Status.PodIP); ip != "" {
+					podIPToApp[ip] = app
+				}
+				if pod.Metadata.Name != "" {
+					podNameToApp[pod.Metadata.Namespace+"/"+pod.Metadata.Name] = app
+				}
+			}
+		}
+	}
+
+	// 2. Parse Ingresses to map ns/service -> external Ingress hostnames
+	ingressBySvc := map[string][]string{}
+	if len(ingressesRaw) > 0 {
+		var ingList struct {
+			Items []struct {
+				Metadata struct {
+					Namespace string `json:"namespace"`
+				} `json:"metadata"`
+				Spec struct {
+					Rules []struct {
+						Host string `json:"host"`
+						HTTP *struct {
+							Paths []struct {
+								Backend struct {
+									Service *struct {
+										Name string `json:"name"`
+									} `json:"service"`
+									ServiceName string `json:"serviceName"`
+								} `json:"backend"`
+							} `json:"paths"`
+						} `json:"http"`
+					} `json:"rules"`
+				} `json:"spec"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(ingressesRaw, &ingList) == nil {
+			for _, ing := range ingList.Items {
+				for _, rule := range ing.Spec.Rules {
+					if rule.HTTP == nil {
+						continue
+					}
+					for _, p := range rule.HTTP.Paths {
+						svcName := p.Backend.ServiceName
+						if p.Backend.Service != nil && p.Backend.Service.Name != "" {
+							svcName = p.Backend.Service.Name
+						}
+						if svcName != "" && rule.Host != "" {
+							key := ing.Metadata.Namespace + "/" + svcName
+							ingressBySvc[key] = append(ingressBySvc[key], rule.Host)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Parse Endpoints to resolve ns/service -> backing pod AppName & PodIPs
+	svcBackingApp := map[string]string{}
+	if len(endpointsRaw) > 0 {
+		var epList struct {
+			Items []struct {
+				Metadata struct {
+					Name      string `json:"name"`
+					Namespace string `json:"namespace"`
+				} `json:"metadata"`
+				Subsets []struct {
+					Addresses []struct {
+						IP        string `json:"ip"`
+						TargetRef *struct {
+							Kind      string `json:"kind"`
+							Name      string `json:"name"`
+							Namespace string `json:"namespace"`
+						} `json:"targetRef"`
+					} `json:"addresses"`
+				} `json:"subsets"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(endpointsRaw, &epList) == nil {
+			for _, ep := range epList.Items {
+				key := ep.Metadata.Namespace + "/" + ep.Metadata.Name
+				for _, sub := range ep.Subsets {
+					for _, addr := range sub.Addresses {
+						app := podIPToApp[strings.TrimSpace(addr.IP)]
+						if app == "" && addr.TargetRef != nil && addr.TargetRef.Name != "" {
+							ns := firstStr(addr.TargetRef.Namespace, ep.Metadata.Namespace)
+							app = podNameToApp[ns+"/"+addr.TargetRef.Name]
+							if app == "" {
+								app = inferK8sAppName(addr.TargetRef.Name, nil, nil)
+							}
+						}
+						if app != "" {
+							if svcBackingApp[key] == "" {
+								svcBackingApp[key] = app
+							}
+							if ip := strings.TrimSpace(addr.IP); ip != "" && podIPToApp[ip] == "" {
+								podIPToApp[ip] = app
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 4. Parse Services to map ClusterIP (+ ClusterIPs) -> backing AppName + Ingress hosts
+	if len(servicesRaw) > 0 {
+		var svcList struct {
+			Items []struct {
+				Metadata struct {
+					Name        string            `json:"name"`
+					Namespace   string            `json:"namespace"`
+					Labels      map[string]string `json:"labels"`
+					Annotations map[string]string `json:"annotations"`
+				} `json:"metadata"`
+				Spec struct {
+					ClusterIP  string            `json:"clusterIP"`
+					ClusterIPs []string          `json:"clusterIPs"`
+					Selector   map[string]string `json:"selector"`
+				} `json:"spec"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(servicesRaw, &svcList) == nil {
+			for _, svc := range svcList.Items {
+				key := svc.Metadata.Namespace + "/" + svc.Metadata.Name
+				app := svcBackingApp[key]
+				if app == "" {
+					// Fall back to selector app labels, then service labels, then service name
+					app = inferK8sAppName(svc.Metadata.Name, svc.Spec.Selector, svc.Metadata.Annotations)
+					if app == "" {
+						app = inferK8sAppName(svc.Metadata.Name, svc.Metadata.Labels, svc.Metadata.Annotations)
+					}
+				}
+				ips := append([]string{svc.Spec.ClusterIP}, svc.Spec.ClusterIPs...)
+				for _, rawIP := range ips {
+					ip := strings.TrimSpace(rawIP)
+					if ip == "" || strings.EqualFold(ip, "None") {
+						continue
+					}
+					svcByIP[ip] = K8sServiceTarget{
+						Namespace:    svc.Metadata.Namespace,
+						ServiceName:  svc.Metadata.Name,
+						ClusterIP:    ip,
+						AppName:      app,
+						IngressHosts: ingressBySvc[key],
+					}
+				}
+			}
+		}
+	}
+
+	return svcByIP, podIPToApp
 }
 
 // LookupPID resolves a Linux process PID to its Kubernetes Pod metadata via /proc/<pid>/cgroup.

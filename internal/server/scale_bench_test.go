@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -172,4 +173,49 @@ func BenchmarkEnterprise2500HostsGlobalSearch(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// TestEnterpriseScale10000HostsOptional validates 10,000-host enterprise fleet scale (used by nightly CI benchmarks).
+func TestEnterpriseScale10000HostsOptional(t *testing.T) {
+	if os.Getenv("KARON_RUN_10K_SCALE") != "1" {
+		t.Skip("set KARON_RUN_10K_SCALE=1 to run the 10,000-host scale benchmark test")
+	}
+	dsn := os.Getenv("KARON_TEST_POSTGRES_DSN")
+	var store *Store
+	var err error
+	if dsn != "" {
+		store, err = OpenStore(dsn)
+	} else {
+		store, err = OpenStore(":memory:")
+	}
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	// Seed 10,000 simulated hosts efficiently using seedScaleEstate helper on in-memory store or Postgres
+	ctx := context.Background()
+	startSeed := time.Now()
+	now := time.Now().UTC()
+	for i := 0; i < 10000; i++ {
+		snap := &model.Snapshot{
+			SchemaVersion: "1.0",
+			AgentID:       fmt.Sprintf("scale10k-%05d", i),
+			CollectedAt:   now,
+			App:           model.AppMeta{Name: fmt.Sprintf("svc-%04d", i%500), Environment: "prod", Team: fmt.Sprintf("team-%02d", i%20)},
+			Host:          model.HostInfo{Hostname: fmt.Sprintf("node-%05d", i), MachineID: fmt.Sprintf("mid10k-%05d", i), OS: "linux", Platform: "kubernetes"},
+			Processes:     []model.ProcessInfo{{PID: int32(1000 + (i % 5000)), Name: "java", Runtime: "java", RuntimeVersion: "21.0.4", ServedDir: "/app"}},
+		}
+		if _, err := store.IngestSnapshot(ctx, snap); err != nil {
+			t.Fatalf("IngestSnapshot(%d): %v", i, err)
+		}
+	}
+	t.Logf("[10k-host scale] ingested 10,000 hosts in %s", time.Since(startSeed))
+
+	startOv := time.Now()
+	ov, err := store.GetOverview(ctx)
+	if err != nil {
+		t.Fatalf("GetOverview at 10k hosts: %v", err)
+	}
+	t.Logf("[10k-host scale] GetOverview (hosts=%d apps=%d) completed in %s", ov.TotalHosts, ov.TotalApps, time.Since(startOv))
 }

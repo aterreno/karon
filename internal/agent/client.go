@@ -100,11 +100,19 @@ func NewClientWithTLS(serverURL, apiKey string, tlsCfg TLSConfig) (*Client, erro
 		tcfg.RootCAs = pool
 	}
 	if tlsCfg.ClientCert != "" && tlsCfg.ClientKey != "" {
-		cert, err := tls.LoadX509KeyPair(tlsCfg.ClientCert, tlsCfg.ClientKey)
-		if err != nil {
+		// Validate keypair upfront (fail-fast on bad paths), then use GetClientCertificate to hot-reload
+		// automatically after zero-restart mTLS certificate rotation.
+		if _, err := tls.LoadX509KeyPair(tlsCfg.ClientCert, tlsCfg.ClientKey); err != nil {
 			return nil, fmt.Errorf("load mTLS client keypair: %w", err)
 		}
-		tcfg.Certificates = []tls.Certificate{cert}
+		certFile, keyFile := tlsCfg.ClientCert, tlsCfg.ClientKey
+		tcfg.GetClientCertificate = func(_ *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+			if err != nil {
+				return nil, err
+			}
+			return &cert, nil
+		}
 	}
 
 	// Clone http.DefaultTransport to preserve corporate HTTP_PROXY/HTTPS_PROXY/NO_PROXY and dial/TLS timeouts.

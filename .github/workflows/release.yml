@@ -77,3 +77,25 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --title "Karon ${GITHUB_REF_NAME}" \
             --generate-notes
+
+      - name: Publish updated Homebrew Tap formula (karon-sh/homebrew-tap)
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN secret not configured; skipping automated karon-sh/homebrew-tap PR/push."
+            exit 0
+          fi
+          VER="${GITHUB_REF_NAME#v}"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/karon-sh/homebrew-tap.git" /tmp/homebrew-tap
+          sh scripts/update-homebrew-formula.sh "${VER}" dist/checksums.txt /tmp/homebrew-tap/Formula/karon-agent.rb
+          cd /tmp/homebrew-tap
+          git config user.name "karon-release-bot"
+          git config user.email "hello@karon.sh"
+          if git diff --quiet Formula/karon-agent.rb; then
+            echo "Homebrew formula already up to date for v${VER}."
+            exit 0
+          fi
+          git add Formula/karon-agent.rb
+          git commit -m "chore(homebrew): bump karon-agent to v${VER}"
+          git push origin main

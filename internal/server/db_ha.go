@@ -14,7 +14,7 @@ import (
 )
 
 // CurrentSchemaVersion tracks the audited database schema revision for safe zero-downtime upgrades.
-const CurrentSchemaVersion = 10
+const CurrentSchemaVersion = 11
 
 // Stable 64-bit PostgreSQL advisory lock IDs coordinating multi-replica karon-server HA deployments.
 const (

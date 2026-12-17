@@ -168,6 +168,15 @@ func (s *Store) migrate() error {
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_score REAL NOT NULL DEFAULT 0`)
 		_, _ = s.db.Exec(`ALTER TABLE vulnerabilities ADD COLUMN epss_percentile REAL NOT NULL DEFAULT 0`)
 	}
+	// Idempotent multi-tenant tenant_id column migrations (defaults to 'default' for single-tenant OSS)
+	for _, tbl := range TenantScopedTables {
+		if s.dialect == dialectPostgres {
+			_, _ = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default'`, tbl))
+		} else {
+			_, _ = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'default'`, tbl))
+		}
+		_, _ = s.db.Exec(fmt.Sprintf(`CREATE INDEX IF NOT EXISTS idx_%s_tenant ON %s(tenant_id)`, tbl, tbl))
+	}
 	s.recordSchemaMigration(context.Background())
 	return nil
 }
@@ -207,22 +216,27 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 	}
 	defer tx.Rollback()
 
+	tenantID := TenantFromContext(ctx)
+	if err := s.ApplyPostgresTenantSession(ctx, tx); err != nil {
+		return "", fmt.Errorf("apply postgres tenant session: %w", err)
+	}
+
 	// 1. Upsert Host
 	ipsJSON, _ := json.Marshal(snap.Host.IPAddresses)
 	_, err = s.txExec(ctx, tx, `
 		INSERT INTO hosts (id, hostname, os, os_name, os_version, os_distro, kernel_version, arch, platform,
-		                   container_id, k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                   container_id, k8s_namespace, k8s_pod, k8s_node, ip_addresses_json, cpus, memory_mb, last_seen_at, tenant_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			hostname=excluded.hostname, os=excluded.os, os_name=excluded.os_name, os_version=excluded.os_version,
 			os_distro=excluded.os_distro, kernel_version=excluded.kernel_version, arch=excluded.arch,
 			platform=excluded.platform, container_id=excluded.container_id, k8s_namespace=excluded.k8s_namespace,
 			k8s_pod=excluded.k8s_pod, k8s_node=excluded.k8s_node, ip_addresses_json=excluded.ip_addresses_json,
-			cpus=excluded.cpus, memory_mb=excluded.memory_mb, last_seen_at=excluded.last_seen_at
+			cpus=excluded.cpus, memory_mb=excluded.memory_mb, last_seen_at=excluded.last_seen_at, tenant_id=excluded.tenant_id
 	`, hostID, snap.Host.Hostname, snap.Host.OS, snap.Host.OSName, snap.Host.OSVersion, snap.Host.OSDistro,
 		snap.Host.KernelVersion, snap.Host.Arch, snap.Host.Platform, snap.Host.ContainerID,
 		snap.Host.K8sNamespace, snap.Host.K8sPod, snap.Host.K8sNode, string(ipsJSON),
-		snap.Host.CPUs, snap.Host.MemoryMB, nowStr)
+		snap.Host.CPUs, snap.Host.MemoryMB, nowStr, tenantID)
 	if err != nil {
 		return "", fmt.Errorf("upsert host: %w", err)
 	}
@@ -310,12 +324,13 @@ func (s *Store) IngestSnapshot(ctx context.Context, snap *model.Snapshot) (strin
 			crit = "tier-2"
 		}
 		_, err = s.txExec(ctx, tx, `
-			INSERT INTO apps (id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO apps (id, name, environment, team, owner, business_unit, criticality, tags_json, last_seen_at, tenant_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				team=excluded.team, owner=excluded.owner, business_unit=excluded.business_unit,
-				criticality=excluded.criticality, tags_json=excluded.tags_json, last_seen_at=excluded.last_seen_at
-		`, aid, meta.Name, meta.Environment, meta.Team, meta.Owner, meta.BusinessUnit, crit, string(tagsJSON), nowStr)
+				criticality=excluded.criticality, tags_json=excluded.tags_json, last_seen_at=excluded.last_seen_at,
+				tenant_id=excluded.tenant_id
+		`, aid, meta.Name, meta.Environment, meta.Team, meta.Owner, meta.BusinessUnit, crit, string(tagsJSON), nowStr, tenantID)
 		if err != nil {
 			return "", fmt.Errorf("upsert app %s: %w", aid, err)
 		}

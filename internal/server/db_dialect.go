@@ -285,6 +285,53 @@ func schemaStatements(dialect dbDialect) []string {
 			first_seen_at TEXT NOT NULL,
 			last_seen_at TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS enrollment_tokens (
+			token_hash TEXT PRIMARY KEY,
+			label TEXT NOT NULL DEFAULT '',
+			app_name TEXT NOT NULL DEFAULT '',
+			environment TEXT NOT NULL DEFAULT 'prod',
+			team TEXT NOT NULL DEFAULT '',
+			max_uses INTEGER NOT NULL DEFAULT 1,
+			used_count INTEGER NOT NULL DEFAULT 0,
+			expires_at TEXT NOT NULL,
+			revoked INTEGER NOT NULL DEFAULT 0,
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS federation_enclaves (
+			enclave_id TEXT PRIMARY KEY,
+			region TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
+			apps_count INTEGER NOT NULL DEFAULT 0,
+			hosts_count INTEGER NOT NULL DEFAULT 0,
+			processes_count INTEGER NOT NULL DEFAULT 0,
+			kev_count INTEGER NOT NULL DEFAULT 0,
+			critical_cves INTEGER NOT NULL DEFAULT 0,
+			eol_processes INTEGER NOT NULL DEFAULT 0,
+			payload_sha256 TEXT NOT NULL DEFAULT '',
+			last_rollup_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS scim_users (
+			id TEXT PRIMARY KEY,
+			user_name TEXT NOT NULL UNIQUE,
+			email TEXT NOT NULL DEFAULT '',
+			display_name TEXT NOT NULL DEFAULT '',
+			active INTEGER NOT NULL DEFAULT 1,
+			external_id TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS scim_groups (
+			id TEXT PRIMARY KEY,
+			display_name TEXT NOT NULL UNIQUE,
+			karon_role TEXT NOT NULL DEFAULT 'security_auditor',
+			karon_team TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS scim_group_members (
+			group_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			PRIMARY KEY(group_id, user_id)
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_app_host ON processes(app_id, host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_runtime ON processes(runtime, runtime_version)`,
 		`CREATE INDEX IF NOT EXISTS idx_processes_host ON processes(host_id)`,
