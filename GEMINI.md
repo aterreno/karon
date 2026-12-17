@@ -21,6 +21,7 @@ Karon is an enterprise runtime discovery daemon (`karon-agent`), central SBOM/CV
 3. **Read-only inspection**: The agent only *observes* running processes and served directories; never mutate target application files or signal target workloads.
 4. **Standard CycloneDX 1.5 SBOMs**: Every extracted dependency must emit valid PURLs (e.g., `pkg:npm/%40scope/name@ver`, `pkg:maven/group/artifact@ver`, `pkg:golang/mod@vX.Y.Z`, `pkg:pypi/name@ver`) so OSV.dev and Grype matching remain accurate.
 5. **Graceful offline fallbacks**: Syft (agent) and Grype/OSV.dev (server) are optional at runtime; native extractors and cached DB state must always keep the system functional offline.
+6. **Narrated demo videos**: Never publish silent walkthrough/demo videos. Every video must include synchronized spoken voiceover (normalized to `-14 LUFS`), verified non-silent audio (`ffmpeg -af volumedetect`), custom thumbnail, and synchronized English `.srt` captions before upload.
 
 ## Agentic SDLC Verification Gates
 
