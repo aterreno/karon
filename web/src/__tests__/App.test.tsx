@@ -281,6 +281,44 @@ describe('Karon Landing Page & Landscape Dashboard', () => {
     expect(parseRoute('/app', 'demo.karon.sh')).toEqual({ kind: 'app' });
     expect(parseRoute('/', 'karon.sh')).toEqual({ kind: 'home' });
     expect(parseRoute('/', 'localhost')).toEqual({ kind: 'home' });
+    expect(parseRoute('/platform', 'karon.sh')).toEqual({ kind: 'platform' });
+    expect(parseRoute('/insights', 'karon.sh')).toEqual({ kind: 'insights' });
+    expect(parseRoute('/insights/in-memory-reachability', 'karon.sh')).toEqual({
+      kind: 'insights',
+      slug: 'in-memory-reachability',
+    });
+  });
+
+  it('navigates between landing showcase, /platform architecture, and /insights articles', async () => {
+    window.history.pushState({}, '', '/');
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/actually running in production/i)).toBeInTheDocument();
+    });
+
+    // Switch live showcase tab on landing page
+    fireEvent.click(screen.getByRole('button', { name: 'Attack Paths' }));
+    expect(screen.getByText(/Passive TCP socket correlation/i)).toBeInTheDocument();
+
+    // Open Platform & Architecture page
+    fireEvent.click(screen.getAllByRole('button', { name: 'Platform' })[0]);
+    await waitFor(() => {
+      expect(screen.getByText('Architecture and technical specifications.')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/platform');
+    });
+
+    // Open Insights index and drill into an engineering article
+    fireEvent.click(screen.getAllByRole('button', { name: 'Insights' })[0]);
+    await waitFor(() => {
+      expect(screen.getByText('Deep dives, field reports, and architecture notes.')).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/insights');
+    });
+
+    fireEvent.click(screen.getByText(/Why Disk-Only SBOMs Over-Alert/i));
+    await waitFor(() => {
+      expect(screen.getByText(/Passive verification using Linux/i)).toBeInTheDocument();
+      expect(window.location.pathname).toBe('/insights/in-memory-reachability');
+    });
   });
 
   it('pushes shareable URL history for tabs and apps and restores state on browser popstate', async () => {

@@ -3,28 +3,28 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Check,
   CheckCircle2,
   Copy,
-  Github,
   Info,
   Search,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
 import { DOC_GUIDES, findDocGuide, type DocGuide } from '../data/docsGuides';
-import { IS_STATIC_SITE, withBase } from '../routes';
+import { IS_STATIC_SITE } from '../routes';
+import { SiteHeader } from './SiteHeader';
 
 interface Props {
   slug: string;
   version: string;
   onSelectGuide: (slug: string) => void;
   onGoHome: () => void;
+  onOpenPlatform?: () => void;
+  onOpenInsights?: (slug?: string) => void;
   onLaunchDemo: (tab?: string) => void;
 }
 
-const GITHUB_URL = 'https://github.com/karon-sh/karon';
 const CATEGORIES: DocGuide['category'][] = [
   'Start Here',
   'Deployment Playbooks',
@@ -67,7 +67,15 @@ function CodeCard({ label, language, code }: { label: string; language: string; 
   );
 }
 
-export function DocsPage({ slug, version, onSelectGuide, onGoHome, onLaunchDemo }: Props) {
+export function DocsPage({
+  slug,
+  version,
+  onSelectGuide,
+  onGoHome,
+  onOpenPlatform,
+  onOpenInsights,
+  onLaunchDemo,
+}: Props) {
   const [search, setSearch] = useState('');
   const guide = findDocGuide(slug);
   const currentIdx = DOC_GUIDES.findIndex((g) => g.slug === guide.slug);
@@ -87,55 +95,21 @@ export function DocsPage({ slug, version, onSelectGuide, onGoHome, onLaunchDemo 
   }, [search]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Sticky Engineering Docs Header */}
-      <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-3.5">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={onGoHome}
-              className="flex items-center gap-2 rounded-lg text-left transition hover:opacity-90"
-            >
-              <img
-                src={withBase('/karon-icon-512.png')}
-                alt="karon.sh logo"
-                className="h-8 w-8 rounded-lg shadow-lg shadow-sky-500/15 ring-1 ring-indigo-400/35"
-              />
-              <span className="text-sm font-bold tracking-tight text-white">karon.sh</span>
-            </button>
-            <span className="text-slate-600">/</span>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-cyan-300">
-              <BookOpen className="h-3 w-3" /> Engineering Docs
-            </span>
-            <span className="hidden rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline">
-              v{version}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={onGoHome}
-              className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 sm:inline-flex"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" /> Home
-            </button>
-            <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-800 md:inline-flex"
-            >
-              <Github className="h-3.5 w-3.5" /> GitHub
-            </a>
-            <button
-              onClick={() => onLaunchDemo(guide.demoTab || 'overview')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg shadow-indigo-600/25 transition hover:bg-indigo-500"
-            >
-              Launch Live Demo <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+    <div className="min-h-screen bg-[#09090b] text-zinc-100">
+      <SiteHeader
+        active="docs"
+        onGoHome={onGoHome}
+        onOpenPlatform={() => onOpenPlatform?.()}
+        onOpenInsights={(s) => onOpenInsights?.(s)}
+        onOpenDocs={(s) => onSelectGuide(s || 'getting-started')}
+        onLaunchDemo={(t) => onLaunchDemo(t || guide.demoTab || 'overview')}
+      />
+      <div className="border-b border-white/[0.06] bg-white/[0.015]">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-2 font-mono text-[11px] text-zinc-500">
+          <span>Documentation / {guide.category} / {guide.shortTitle}</span>
+          <span>v{version}</span>
         </div>
-      </header>
+      </div>
 
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-6 py-8 lg:grid-cols-12">
         {/* Left Navigation Sidebar */}

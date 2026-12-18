@@ -919,24 +919,21 @@ beforeEach(() => {
 });
 
 describe('End-to-End Karon UI Flows', () => {
-  it('switches across all Landing Page Quick Start tabs and shows live server version', async () => {
+  it('switches across Landing Page workflow and quick start tabs and shows live telemetry summary', async () => {
     window.history.pushState({}, '', '/');
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByText(/v0\.9\.0 · Apache-2\.0/)).toBeInTheDocument();
+      expect(screen.getByText(/Live Demo Active · 3 apps/i)).toBeInTheDocument();
     });
 
-    for (const label of [
-      'Docker (Public GHCR)',
-      'Kubernetes (EKS/GKE/AKS)',
-      'AWS / GCP / Azure Serverless',
-      'Bare Metal / VMware (Legacy)',
-      'IBM Z / Mainframe & COBOL',
-      'vCenter / AIX / Kernel 2.6',
-    ]) {
-      fireEvent.click(screen.getByText(label));
-    }
-    expect(screen.getByText(/karon-legacy-probe\.sh/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Prioritize/i }));
+    expect(screen.getByText(/Cut 500 alerts down to the three that matter/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kubernetes (Helm)' }));
+    expect(screen.getByText(/oci:\/\/ghcr\.io\/karon-sh\/charts\/karon/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Docker' }));
+    expect(screen.getByText(/ghcr\.io\/karon-sh\/karon-server:latest/)).toBeInTheDocument();
   });
 
   it('drills into Applications -> azure-billing-functions -> all 4 sub-tabs -> Back -> partner-portal-spa', async () => {
@@ -1129,12 +1126,12 @@ describe('End-to-End Karon UI Flows', () => {
     });
   });
 
-  it('navigates from shiny Home Page into Engineering Docs, filters guides, switches pages, and returns Home', async () => {
+  it('navigates from Home Page into Docs, switches guides, and returns Home via header brand', async () => {
     window.history.pushState({}, '', '/');
     render(<App />);
-    await waitFor(() => screen.getByText('Engineering How-Tos'));
+    await waitFor(() => screen.getAllByRole('button', { name: 'Docs' }));
 
-    fireEvent.click(screen.getByText('Engineering How-Tos'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Docs' })[0]);
     await waitFor(() => {
       expect(window.location.pathname).toBe('/docs/getting-started');
       expect(screen.getByText('Quick Start, Dry-Run & Local Multi-Runtime Labs')).toBeInTheDocument();
@@ -1155,11 +1152,10 @@ describe('End-to-End Karon UI Flows', () => {
     });
 
     // Return cleanly to Home Page
-    fireEvent.click(screen.getByText('Home'));
+    fireEvent.click(screen.getAllByRole('button', { name: /karon\.sh/i })[0]);
     await waitFor(() => {
       expect(window.location.pathname).toBe('/');
-      expect(screen.getByText(/Copy-paste playbooks for every environment/i)).toBeInTheDocument();
-      expect(screen.getByAltText('karon.sh emblem')).toBeInTheDocument();
+      expect(screen.getByText('See what is actually running in production.')).toBeInTheDocument();
     });
   });
 

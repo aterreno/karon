@@ -46,6 +46,8 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 
 // Route-level & tab-level code splitting keeps initial JS chunk lean (<250 KB gzipped)
 const LandingPage = lazy(() => import('./components/LandingPage').then((m) => ({ default: m.LandingPage })));
+const PlatformPage = lazy(() => import('./components/PlatformPage').then((m) => ({ default: m.PlatformPage })));
+const InsightsPage = lazy(() => import('./components/InsightsPage').then((m) => ({ default: m.InsightsPage })));
 const DocsPage = lazy(() => import('./components/DocsPage').then((m) => ({ default: m.DocsPage })));
 const AppsPage = lazy(() => import('./components/AppsPage').then((m) => ({ default: m.AppsPage })));
 const AppDetailPage = lazy(() => import('./components/AppDetailPage').then((m) => ({ default: m.AppDetailPage })));
@@ -284,6 +286,25 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
+  const openPlatform = () => {
+    setView({ kind: 'platform' });
+    const p = withBase('/platform');
+    if (`${window.location.pathname}${window.location.search}` !== p) {
+      window.history.pushState({}, '', p);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const openInsights = (slug?: string) => {
+    const cleanSlug = slug?.trim() || undefined;
+    setView({ kind: 'insights', slug: cleanSlug });
+    const p = cleanSlug ? withBase(`/insights/${cleanSlug}`) : withBase('/insights');
+    if (`${window.location.pathname}${window.location.search}` !== p) {
+      window.history.pushState({}, '', p);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
   const openDocs = (slug = 'getting-started') => {
     const cleanSlug = slug.trim() || 'getting-started';
     setView({ kind: 'docs', slug: cleanSlug });
@@ -309,7 +330,7 @@ export default function App() {
 
   const appVersion = (
     overview?.server_version ||
-    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '1.2.0')
+    (typeof __KARON_VERSION__ !== 'undefined' ? __KARON_VERSION__ : '2.0.0')
   ).replace(/^v/, '');
 
   const pageFallback = (
@@ -322,7 +343,44 @@ export default function App() {
   if (view.kind === 'home') {
     return (
       <Suspense fallback={pageFallback}>
-        <LandingPage overview={overview} onLaunchDemo={launchDemo} onOpenDocs={openDocs} />
+        <LandingPage
+          overview={overview}
+          onLaunchDemo={launchDemo}
+          onOpenPlatform={openPlatform}
+          onOpenInsights={openInsights}
+          onOpenDocs={openDocs}
+          onGoHome={goHome}
+        />
+      </Suspense>
+    );
+  }
+
+  if (view.kind === 'platform') {
+    return (
+      <Suspense fallback={pageFallback}>
+        <PlatformPage
+          version={appVersion}
+          onGoHome={goHome}
+          onOpenPlatform={openPlatform}
+          onOpenInsights={openInsights}
+          onOpenDocs={openDocs}
+          onLaunchDemo={launchDemo}
+        />
+      </Suspense>
+    );
+  }
+
+  if (view.kind === 'insights') {
+    return (
+      <Suspense fallback={pageFallback}>
+        <InsightsPage
+          slug={view.slug}
+          onGoHome={goHome}
+          onOpenPlatform={openPlatform}
+          onOpenInsights={openInsights}
+          onOpenDocs={openDocs}
+          onLaunchDemo={launchDemo}
+        />
       </Suspense>
     );
   }
@@ -335,6 +393,8 @@ export default function App() {
           version={appVersion}
           onSelectGuide={openDocs}
           onGoHome={goHome}
+          onOpenPlatform={openPlatform}
+          onOpenInsights={openInsights}
           onLaunchDemo={launchDemo}
         />
       </Suspense>
