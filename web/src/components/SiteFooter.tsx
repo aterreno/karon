@@ -102,6 +102,11 @@ export function SiteFooter({
                   Executive Brief
                 </a>
               </li>
+              <li>
+                <a href={withBase('/llms.txt')} className="font-mono transition hover:text-white">
+                  llms.txt (AI Index)
+                </a>
+              </li>
             </ul>
           </div>
 

@@ -99,7 +99,7 @@ make down-all     # destroys all cloud resources back to $0.00/hr`,
       'Container image and repository scanners flag every library sitting on disk, even dead JARs and unused build artifacts. Here is how Karon verifies whether a vulnerable package is actually loaded in memory without eBPF or ptrace.',
     heroImage: '/showcase/kev-blast-radius.webp',
     heroCaption: 'CISA KEV view joining live host attribution, served directories, and in-memory reachability.',
-    relatedDocSlug: 'security-operations',
+    relatedDocSlug: 'production-ops',
     relatedDemoTab: 'vulnerabilities',
     keyFacts: [
       { label: 'Kernel modules', value: 'None required' },
@@ -205,7 +205,7 @@ make mainframe-lab
       'Teams deploy local LLM servers, vector databases, and serialized model weights far faster than governance reviews can track them. Karon detects live AI runtimes and emits CycloneDX 1.5 ML-BOM entries automatically.',
     heroImage: '/showcase/attack-paths.webp',
     heroCaption: 'Live service topology mapping application workloads to datastores and exposed inference endpoints.',
-    relatedDocSlug: 'ai-paas-reachability',
+    relatedDocSlug: 'backend-ai-reachability',
     relatedDemoTab: 'posture',
     keyFacts: [
       { label: 'AI engines', value: 'Ollama, vLLM, Triton, TGI' },
@@ -244,7 +244,9 @@ make mainframe-lab
     title: 'Replacing CMDB Spreadsheets for EU DORA and PCI-DSS 4.0 Audits',
     summary:
       'Regulators increasingly ask for proof of what is running right now, not what was registered in a wiki six months ago. How continuous runtime snapshots, OpenVEX waivers, and hash-chained logs close the audit loop.',
-    relatedDocSlug: 'compliance-audit',
+    heroImage: '/showcase/compliance-dora-tls.webp',
+    heroCaption: 'EU DORA technical readiness view with SHA-256 evidence digest and passive 9-day Nginx TLS expiry detection.',
+    relatedDocSlug: 'production-ops',
     relatedDemoTab: 'compliance',
     keyFacts: [
       { label: 'Frameworks', value: 'DORA, PCI 4.0, ISO, NIS2' },

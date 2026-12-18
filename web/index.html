@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/favicon.png" />
+    <link rel="canonical" href="https://karon.sh/" />
+    <link rel="alternate" type="text/markdown" href="/llms.txt" title="Karon LLM Documentation Index" />
     <meta
       name="description"
       content="Karon — Read-only runtime discovery, CycloneDX 1.5 SBOMs, and reachable CVE paths across Kubernetes, Linux, Windows, cloud PaaS, and IBM Z."
@@ -27,9 +29,43 @@
     />
     <meta name="twitter:image" content="https://karon.sh/og-image.png" />
     <title>Karon — Production Runtime, SBOM &amp; CVE Atlas</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Karon",
+        "applicationCategory": "SecurityApplication",
+        "operatingSystem": "Linux, macOS, Windows, IBM AIX, IBM z/OS",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "url": "https://karon.sh",
+        "codeRepository": "https://github.com/karon-sh/karon",
+        "description": "Open-source, strictly read-only runtime discovery daemon, CycloneDX 1.5 SBOM & ML-BOM extractor, passive /proc/<pid>/maps reachability verifier, and CISA KEV attack-path atlas across Kubernetes, VMs, Windows IIS, cloud serverless/PaaS, IBM AIX, and IBM Z.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
   </head>
   <body class="bg-[#09090b] text-zinc-100 antialiased selection:bg-white/20">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:48px auto;padding:0 24px;font-family:system-ui,sans-serif;line-height:1.6;">
+        <h1>Karon — See what is actually running in production.</h1>
+        <p>
+          Open-source (Apache-2.0) read-only runtime discovery, CycloneDX 1.5 SBOMs &amp; ML-BOMs, passive in-memory
+          reachability, and CISA KEV attack paths across Kubernetes, Linux, Windows IIS, cloud PaaS, IBM AIX, and IBM Z.
+        </p>
+        <ul>
+          <li><a href="/llms.txt">LLM Documentation Index (/llms.txt)</a></li>
+          <li><a href="/llms-full.txt">Complete Single-File Technical Reference (/llms-full.txt)</a></li>
+          <li><a href="/platform.md">Platform Architecture &amp; Specs (/platform.md)</a></li>
+          <li><a href="https://demo.karon.sh/">Live Interactive Demo Console</a></li>
+          <li><a href="https://github.com/karon-sh/karon">GitHub Repository</a></li>
+        </ul>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
